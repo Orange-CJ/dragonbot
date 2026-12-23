@@ -5,7 +5,6 @@ import sys, os, json, io, time, contextlib, base64, subprocess, re, math
 
 root=Path(sys.argv[1]).resolve()
 project=root/'Irodori-TTS'
-ref=root/'references/iro.wav'
 ffmpeg=os.environ.get('ASTRA_FFMPEG','')
 protocol=sys.stdout.buffer
 style={
@@ -22,7 +21,7 @@ def emit(**values):
 def start():
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import tts_runtime
-    tts_runtime.setup(root, ref)
+    ref=tts_runtime.setup(root)
     os.chdir(project)
     sys.path.insert(0,str(project))
     import numpy as np, soundfile as sf, torch

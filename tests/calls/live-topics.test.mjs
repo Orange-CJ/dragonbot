@@ -8,6 +8,7 @@ import {answer} from '../../src/chat/model.mjs';
 import {createDialogue} from '../../src/chat/dialogue.mjs';
 import {initial} from '../../src/memory/memory.mjs';
 import {liveSession,listenSession} from '../../src/calls/live-model.mjs';
+import {topicPolicy} from '../../src/calls/call-options.mjs';
 
 function phone(){
   const window={};
@@ -53,6 +54,29 @@ test('No tight retries when an opportunity is declined. At most 30 checks even i
   assert.ok(opened.length<=30&&opened.length>1);
 });
 const clip={sound:'AA==',duration:100,fmt:'wav'};
+test('The browser separates quiet time, repeated checks and the cooldown after actual speech',()=>{
+  const {c,opened,tick}=phone();
+  c.configure(topicPolicy({topicsEnabled:false,topicQuiet:3,topicInterval:15,topicCooldown:120},3600000));
+  tick(8000);assert.equal(opened.length,0);
+  assert.equal(c.toggle(),true);
+  tick(2999);assert.equal(opened.length,0);tick(1);
+  assert.equal(opened.length,1);
+  tick(14999);assert.equal(opened.length,1);tick(1);
+  assert.equal(opened.length,2);
+  c.speaking();tick(1000,true);c.finished();
+  tick(90000);c.caller();tick(29999);assert.equal(opened.length,2);
+  tick(1);assert.equal(opened.length,3);
+  c.speaking();c.finished();tick(160000);
+  assert.equal(opened.length,3,'unanswered means no follow-up even after cooldown');
+});
+test('Longer video calls remain eligible past thirty checks. Zero extra cooldown still respects check intervals',()=>{
+  const {c,opened,tick}=phone();
+  c.configure(topicPolicy({topicQuiet:10,topicInterval:15,topicCooldown:0},60*60000));
+  tick(10000);c.speaking();c.finished();c.caller();tick(14999);assert.equal(opened.length,1);
+  tick(1);assert.equal(opened.length,2);
+  for(let i=0;i<250;i++)tick(15000);
+  assert.equal(opened.length,240);
+});
 const line={out:'它喜欢坐在你的书上吗？',ja:'その子、君の本が好きなの？',tone:'tease'};
 const fragment=(text,at=9000)=>({delta:text,start_ms:at,end_ms:at+900,event_id:String(at)});
 async function fixture(t,opts={}){
@@ -84,6 +108,19 @@ async function fixture(t,opts={}){
   assert.equal(offer(),false);ms+=6000;
   return {c,ac,asked,speaks,current,find,ack,offer,image,advance:dt=>ms+=dt};
 }
+test('The deep-mode server enforces timing even when early requests skip the browser controls',async t=>{
+  const topics=topicPolicy({topicQuiet:10,topicInterval:15,topicCooldown:120});
+  const {c,offer,advance,find,image,ack}=await fixture(t,{topics});
+  assert.equal(offer(),false);
+  advance(4000);assert.ok(offer());
+  await image(await find('frame'),null);await find('idle');
+  advance(14999);assert.equal(offer(),false);
+  advance(1);assert.ok(offer());
+  await image(await find('frame'));ack(await find('speak'));
+  advance(10000);c.listen(fragment('嗯，知道了。'));await image(await find('frame'));ack(await find('speak'));
+  advance(109999);assert.equal(offer(),false);
+  advance(1);assert.ok(offer());
+});
 for(const language of ['zh','ja'])test('Fresh '+language+' topic, one frame, no fake pair, next reply knows what she said',async t=>{
   const {c,asked,offer,image,ack,speaks,advance,find}=await fixture(t,{language});
   for(const bad of [{version:0},{after:0},{id:'x'},{version:2}])assert.equal(offer(bad),false);

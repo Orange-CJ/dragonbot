@@ -1,11 +1,18 @@
 """Shared offline model environment for the two call-scoped TTS workers."""
 import hashlib
 import os
+import re
 
 
-def setup(root, reference):
+def setup(root):
+    voice_id = os.environ.pop("ASTRA_REFERENCE_ID", "iro")
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{0,30}", voice_id):
+        raise RuntimeError("Invalid local reference identifier.")
+    reference = root / "references" / (voice_id + ".wav")
     expected = os.environ.pop("ASTRA_REFERENCE_SHA256", "")
-    if not expected or hashlib.sha256(reference.read_bytes()).hexdigest() != expected:
+    if (not expected or reference.resolve() != reference or not reference.is_file()
+            or reference.stat().st_size > 32 * 1024 * 1024
+            or hashlib.sha256(reference.read_bytes()).hexdigest() != expected):
         raise RuntimeError("Reference audio changed. Check local/config.json.")
     for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "PYTHONPATH"):
         os.environ.pop(key, None)
@@ -22,3 +29,4 @@ def setup(root, reference):
     extra = root / "bin" / "ffmpeg"
     if extra.is_dir():
         os.environ["PATH"] = str(extra) + os.pathsep + os.environ.get("PATH", "")
+    return reference

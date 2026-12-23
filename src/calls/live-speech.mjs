@@ -3,29 +3,32 @@ import {existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createInterface} from 'node:readline';
-import {voicePaths} from './voice-paths.mjs';
+import {voicePaths,referenceFor} from './voice-paths.mjs';
 
 const ROOT=voicePaths.ttsHome||'';
 const runners={
   ja:{entry:fileURLToPath(new URL('../../voice/live-irodori.py',import.meta.url)),exe:join(ROOT,'Irodori-TTS','.venv','Scripts','python.exe')},
   zh:{entry:fileURLToPath(new URL('../../voice/live-voxcpm.py',import.meta.url)),exe:join(ROOT,'VoxCPM','.venv','Scripts','python.exe')}
 };
-export function canSpeak(language='ja'){
-  if(!ROOT||!voicePaths.referenceSha256||(language!=='ja'&&language!=='zh'))return false;
+function hasModel(language){
+  if(!ROOT||(language!=='ja'&&language!=='zh'))return false;
   const {entry,exe}=runners[language];
-  return [entry,exe,join(ROOT,'references','iro.wav'),
+  return [entry,exe,
     ...(language==='zh'?[join(ROOT,'VoxCPM','src','voxcpm'),join(ROOT,'models','VoxCPM2','config.json')]:
       [join(ROOT,'Irodori-TTS','irodori_tts'),join(ROOT,'cache','hf','hub','models--Aratako--Irodori-TTS-v5-Small')])
   ].every(p=>existsSync(p));
 }
-function workerEnv(){
+export function canSpeak(language='ja',voiceId='iro'){
+  return hasModel(language)&&!!referenceFor(voiceId);
+}
+function workerEnv(reference){
   // Never inherit a provider key, QQ credential, cloud token, or Python import path.
   const env={};
   for(const [k,v] of Object.entries(process.env)){
     if(/^(localappdata|appdata|userprofile|windir|systemroot|systemdrive|homedrive|homepath|temp|tmp|comspec|processor_architecture|number_of_processors|pathext|path|programdata|programfiles(\(x86\))?|commonprogramfiles|public|os|lang|cuda_path|cuda_visible_devices|astra_ffmpeg)$/i.test(k))env[k]=v;
   }
   return {...env,HF_HUB_OFFLINE:'1',HF_HUB_DISABLE_TELEMETRY:'1',PYTHONUTF8:'1',
-    ASTRA_REFERENCE_SHA256:voicePaths.referenceSha256};
+    ASTRA_REFERENCE_ID:reference.id,ASTRA_REFERENCE_SHA256:reference.sha256};
 }
 const audio=m=>m&&['wav','mp3'].includes(m.fmt)&&Number.isFinite(m.duration)&&m.duration>=200&&m.duration<25000&&
   typeof m.sound==='string'&&m.sound.length>=100&&m.sound.length<3300000;
@@ -33,11 +36,12 @@ const shape=m=>({sound:m.sound,fmt:m.fmt,duration:m.duration,accelerated:m.accel
 
 // A single process owns this call's weights. No HTTP server, dynamic paths or
 // persistent audio files. One running inference and at most one pending job.
-export function openSpeech({signal,accelerated=true,language='ja'}={}){
-  if(!canSpeak(language)||signal?.aborted)throw new Error('voice missing');
+export function openSpeech({signal,accelerated=true,language='ja',voiceId='iro'}={}){
+  const reference=referenceFor(voiceId);
+  if(!reference||!hasModel(language)||signal?.aborted)throw new Error('voice missing');
   const {entry,exe}=runners[language];
   const child=spawn(exe,['-I','-B','-X','utf8','-u',entry,ROOT,...(accelerated===true?['--accelerated']:[])],{cwd:ROOT,windowsHide:true,
-    env:workerEnv(),stdio:['pipe','pipe','ignore']});
+    env:workerEnv(reference),stdio:['pipe','pipe','ignore']});
   let closed=false,warmed=false,pending,queued,id=0,resolve,reject,limit;
   const ready=new Promise((r,j)=>{resolve=r;reject=j;});
   ready.catch(()=>{});

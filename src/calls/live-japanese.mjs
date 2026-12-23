@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {sessionBudget} from './call-options.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
 import {voiceFeed,mandarinLine} from './live-hybrid.mjs';
 import {speechGate,privateRequest} from './live-interruption.mjs';
@@ -30,7 +31,8 @@ function mandarinBoundary(text){
 // Keep the next sentence rendering while this one plays, but never replace
 // a speech packet on the wire before the phone has acknowledged it.
 export function liveJapanese(options){return liveConversation({...options,language:'ja'});}
-export function liveConversation({voice,signal,translate,language='ja',remember=false,settleMs=720,waitMs=9500,captionGrace=225}){
+export function liveConversation({voice,signal,translate,language='ja',remember=false,settleMs=720,waitMs=9500,captionGrace=225,duration}){
+  const maxSegments=sessionBudget(250,duration);
   if(!['ja','zh'].includes(language))throw new Error('unsupported language');
   const chinese=language==='zh';
   const feed=voiceFeed(waitMs),seen=new Set(),history=[],queue=[],gate=speechGate(language);
@@ -138,7 +140,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     if(!textOK(raw,110)||queue.length>=5){continuation=null;return;}
     const now=Date.now();
     if(now-minute>60000){minute=now;count=0;}
-    if(++count>32||++total>250){
+    if(++count>32||++total>maxSegments){
       if(!queue.length)feed.publish({type:'error',kind:'pace'});
       return;
     }

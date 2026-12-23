@@ -1,0 +1,153 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash,randomBytes,webcrypto} from 'node:crypto';
+import {mkdtempSync,writeFileSync,mkdirSync,rmSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {createDialogue} from '../../src/chat/dialogue.mjs';
+import {openVault} from '../../src/memory/vault.mjs';
+import {acceptsCallOption,callChoices,callOptions,defaults,sessionBudget,topicPolicy} from '../../src/calls/call-options.mjs';
+import {referenceCatalog,referenceFor,readVoicePaths} from '../../src/calls/voice-paths.mjs';
+import {tunnelLifetime} from '../../src/calls/live-tunnel.mjs';
+import {createCalls} from '../../src/calls/live.mjs';
+
+const voices=[{id:'iro'},{id:'alto'},{id:'luna'}];
+const prefs={callMinutes:45,topicQuiet:10,topicInterval:15,topicCooldown:120,topicsEnabled:false,ttsZh:'alto',ttsJa:'luna'};
+function sandbox(t){
+  const folder=mkdtempSync(join(tmpdir(),'astra-calls-'));
+  t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  return folder;
+}
+test('Only enumerated call options and installed reference IDs are accepted',()=>{
+  assert.deepEqual(callOptions(),defaults);
+  assert.deepEqual(callOptions({...prefs,ttsZh:'removed'},voices),{...prefs,ttsZh:'iro'});
+  for(const [name,values] of Object.entries(callChoices)){
+    for(const value of values)assert(acceptsCallOption(name,value));
+    for(const value of [NaN,-1,9999,[],true,null,undefined,{},String(defaults[name]),[defaults[name]]]){
+      assert.equal(acceptsCallOption(name,value),false);
+    }
+  }
+  for(const name of ['__proto__','toString','constructor','voicePath','referenceSha256'])assert(!acceptsCallOption(name,'iro',voices));
+  assert(!acceptsCallOption('topicsEnabled',1));
+  assert.deepEqual(topicPolicy(),{enabled:true,quietMs:6000,intervalMs:30000,cooldownMs:30000,limit:30});
+  assert.equal(topicPolicy({topicInterval:15},3600000).limit,240);
+  assert.equal(sessionBudget(125,3600000),500);
+  assert.equal(sessionBudget(250),250);
+  assert.equal(tunnelLifetime(),26*60000);
+  assert.equal(tunnelLifetime(60*60000),71*60000);
+  assert.equal(tunnelLifetime(9000000),26*60000);
+});
+
+test('Call settings persist by owner, survive cold starts, and stay out of prompts, messages and failed writes',async t=>{
+  const root=sandbox(t),key=randomBytes(32);
+  let hooks,last,fail=false;
+  const start=owner=>{
+    const bot=createDialogue({owner,ttsVoices:voices,voiceFactory:input=>{hooks=input;return {stop(){}};},
+      report:(_,data)=>{last=data;},send:()=>assert.fail('no QQ'),ask:()=>assert.fail('no API'),
+      openStorage:id=>{
+        const db=openVault(root,key,'fixture',id);
+        return {load:db.load,save:value=>{if(fail)throw Error('full');db.save(value);}};
+      },recall:{mode:'fixture',prune(){},search:async()=>[]}});
+    assert.equal(bot.configure('callMinutes',10),'unavailable');
+    bot.ready();
+    return bot;
+  };
+  let bot=start('a');
+  assert.deepEqual(hooks.callTuning(),defaults);
+  for(const [name,value] of Object.entries(prefs))assert.equal(bot.configure(name,value),'ok');
+  assert.deepEqual(hooks.callTuning(),prefs);
+  for(const [name,value] of Object.entries(prefs))assert.equal(last[name],value);
+  for(const id of ['../alto','alto.wav','C:\\temp\\alto.wav','other',null,'',true,1,{}]){
+    assert.equal(bot.configure('ttsJa',id),'invalid');
+  }
+  for(const name of Object.keys(prefs))assert(!(name in await hooks.readContext()));
+  bot.disconnect();assert.deepEqual(hooks.callTuning(),defaults);
+  bot=start('b');assert.deepEqual(hooks.callTuning(),defaults);bot.disconnect();
+  bot=start('a');assert.deepEqual(hooks.callTuning(),prefs);
+  fail=true;assert.equal(bot.configure('callMinutes',1),'storage');bot.disconnect();
+  fail=false;bot=start('a');assert.deepEqual(hooks.callTuning(),prefs);bot.disconnect();
+});
+
+test('Catalog entries require individual hashes and cannot select arbitrary local files',t=>{
+  const root=sandbox(t),dir=join(root,'tts/references');
+  mkdirSync(dir,{recursive:true});
+  const marker=Buffer.from('RIFF----WAVE'+'fixture.'.repeat(10));
+  const sha256=createHash('sha256').update(marker).digest('hex');
+  for(const id of ['iro','alto','other'])writeFileSync(join(dir,id+'.wav'),marker);
+  function read(extra){
+    writeFileSync(join(root,'config.json'),JSON.stringify({referenceSha256:sha256,referenceVoices:extra}));
+    return readVoicePaths(root);
+  }
+  const ok={id:'alto',name:'示例',sha256};
+  const paths=read([ok]);
+  assert.deepEqual(referenceCatalog(paths).map(v=>v.id),['iro','alto']);
+  assert.equal(referenceFor('other',paths),null);
+  assert.equal(referenceFor('../alto',paths),null);
+  writeFileSync(join(dir,'alto.wav'),Buffer.concat([marker,Buffer.from('changed')]));
+  assert.equal(referenceFor('alto',paths),null);
+  assert.deepEqual(referenceCatalog(paths).map(v=>v.id),['iro']);
+  for(const value of [true,{},[ok,ok],[{...ok,name:''}],[{...ok,sha256:'bad'}],
+    ...['..','CON','con','iro','nested/file','a.wav','abc\\def','http:','__proto__'].map(id=>[{...ok,id}])]){
+    assert(read(value).error);
+  }
+});
+
+const sdp='v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fingerprint:sha-256 F1:02\r\na=ice-ufrag:Test\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n';
+const control=randomBytes(24).toString('hex');
+for(const desktop of [false,true])for(const mode of ['live','deep']){
+  test((desktop?'Desktop':'Phone')+' / '+mode+' pins voice and timing to each invitation, including redial',async t=>{
+    let time=1000,saved={...prefs},tunnelMs,usedTopics;
+    const spawned=[],connections=[];
+    const calls=createCalls({now:()=>time,callTuning:()=>saved,callDefaults:()=>({callMode:mode}),
+      prewarm:true,available:()=>true,converterAvailable:()=>false,
+      speech:({language,voiceId,accelerated})=>{
+        spawned.push([language,voiceId,accelerated]);
+        return {ready:Promise.resolve({accelerated:true}),close(){}};
+      },
+      expose:async({port,duration})=>{tunnelMs=duration;return {origin:'http://127.0.0.1:'+port,stop(){}};},
+      verify:async()=>{},readContext:()=>({}),
+      makeConversation:o=>{usedTopics=o.topics;return {start(){}};},
+      provider:async options=>{connections.push(options);return {sdp:'answer',close(){}};}
+    });
+    t.after(()=>calls.stop());
+    const pair=await webcrypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},false,['deriveKey']);
+    const pub=Buffer.from(await webcrypto.subtle.exportKey('raw',pair.publicKey)).toString('base64');
+    const next=async preferred=>{
+      const {origin,hash}=new URL(await calls.invite({desktop,preferred}));
+      return async (route,params={})=>{
+        const result=await fetch(origin+'/api/'+route,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+          body:JSON.stringify({token:hash.slice(1),...params})});
+        assert(result.ok,route+' status '+result.status);return result.json();
+      };
+    };
+    const post=await next('ja');
+    saved={...defaults,callMinutes:5};
+    const data=await post('check',{callMinutes:60,topicCooldown:0});
+    assert.equal(data.duration,45*60000);
+    assert.equal(data.remaining,5*60000);
+    assert.deepEqual(data.topics,topicPolicy(prefs,data.duration));
+    assert.doesNotMatch(JSON.stringify(data),/alto|luna|sha256|ttsZh|ttsJa/);
+    assert.equal(tunnelMs,desktop?undefined:data.duration);
+    await post('warm',{language:'zh',revision:1,voiceId:'luna'});
+    await post('warm',{language:'ja',revision:2});
+    await post('warm',{language:'zh',revision:3});
+    assert.deepEqual(spawned,[['ja','luna',true],['zh','alto',true],['ja','luna',true],['zh','alto',true]]);
+    const answer=await post('session',{sdp,pub,control,mode:'zh',duration:100,callMinutes:60,ttsZh:'luna'});
+    assert.equal(answer.remaining,data.duration);
+    assert.equal(answer.realtime,mode==='live');
+    assert.equal(connections[0].topicQuietMs,10000);
+    assert.deepEqual(usedTopics,mode==='live'?undefined:data.topics);
+    assert.deepEqual(connections[0].context,{});
+    // Keep the heartbeat current and check both sides of the selected deadline.
+    for(let n=0;n<90;n++){
+      time+=30000;
+      if(n===89)time--;
+      const beat=await post('ping',{control});
+      if(n===89)assert.equal(beat.remaining,1);
+    }
+    time++;
+    const second=await next('zh');
+    assert.equal((await second('check')).duration,300000);
+    assert.deepEqual(spawned.at(-1),['zh','iro',true]);
+  });
+}

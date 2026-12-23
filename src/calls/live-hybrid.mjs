@@ -1,6 +1,7 @@
 import {webcrypto,randomBytes} from 'node:crypto';
 import {sensitive,restorable} from '../memory/memory.mjs';
 import {speechGate,privateRequest} from './live-interruption.mjs';
+import {sessionBudget,topicPolicy} from './call-options.mjs';
 const {subtle}=webcrypto;
 const enc=new TextEncoder();
 const curve={name:'ECDH',namedCurve:'P-256'};
@@ -76,7 +77,8 @@ export function mandarinLine(text){
     .replace(/(\p{Script=Han})[ \u3000]+(?=\p{Script=Han})/gu,'$1');
 }
 
-export function conversation({voice,delegate,signal,language='ja',remember=false,settleMs=620,frameMs=2400,waitMs=9500,now=Date.now}){
+export function conversation({voice,delegate,signal,language='ja',remember=false,settleMs=620,frameMs=2400,waitMs=9500,now=Date.now,
+  duration,topics=topicPolicy({},duration)}){
   if(!['ja','zh'].includes(language))throw new Error('unsupported language');
   const chinese=language==='zh';
   const history=[],seen=new Set(),feed=voiceFeed(waitMs),gate=speechGate(language);
@@ -87,7 +89,10 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
   // Only the phone can offer a quiet moment. Never pair an unsolicited line
   // with a fabricated user turn or reuse its camera frame for a real question.
   let topic=null,unanswered='',previousTopic='',quietUntil=0,nextTopic=0,checks=0;
-  const resetQuiet=()=>{quietUntil=now()+5500;};
+  const maxTurns=sessionBudget(125,duration);
+  // The phone measures playback locally. Allow for its acknowledgement
+  // reaching us slightly later, without accepting immediate follow-ups.
+  const resetQuiet=()=>{quietUntil=now()+topics.quietMs-500;};
   function clearFrame(){
     clearTimeout(capture?.ttl);
     frameJob?.resolve(null);frameJob=null;capture=null;
@@ -189,8 +194,8 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
     if(!begun||!camera||camera!==d.version||typeof d.id!=='string'||!/^[a-f0-9]{48}$/.test(d.id))return false;
     if(topic?.id===d.id)return true;
     if(d.after!==feed.version||turn||staged||fragments.length||unanswered||now()<quietUntil||
-        now()<nextTopic||checks>=30||feed.type!=='idle')return false;
-    checks++;nextTopic=now()+30000;
+        now()<nextTopic||checks>=topics.limit||feed.type!=='idle')return false;
+    checks++;nextTopic=now()+topics.intervalMs;
     clearFrame();
     const job=turn=new AbortController();
     const slot=topic={id:d.id,timer:setTimeout(dropTopic,14000)};
@@ -223,7 +228,7 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
     const job=turn=new AbortController();
     const alive=()=>!ended&&revision===rev&&!job.signal.aborted;
     if(Date.now()-windowAt>60000){windowAt=Date.now();received=0;}
-    if(++received>14||++turns>125){shift();publish({type:'error',kind:'pace'});return;}
+    if(++received>14||++turns>maxTurns){shift();publish({type:'error',kind:'pace'});return;}
     let stage='thinking';
     try{
       const safe=validText(question,1300)&&!question.startsWith('/');
@@ -277,7 +282,7 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       if(topic){
         if(staged.started&&d.action==='played'){
           previousTopic=unanswered=staged.zh;
-          nextTopic=now()+30000;
+          nextTopic=Math.max(nextTopic,now()+topics.cooldownMs);
         }
         clearTimeout(topic.timer);topic=null;
       }else if(d.action==='played'&&staged.pair)unanswered='';

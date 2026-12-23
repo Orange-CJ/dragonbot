@@ -4,7 +4,6 @@ from pathlib import Path
 
 ROOT = Path(sys.argv[1]).resolve()
 PROJECT = ROOT / 'VoxCPM'
-REFERENCE = ROOT / 'references' / 'iro.wav'
 STYLE = '自然的标准普通话，音色清冷空灵，带些柔和的气声，语速自然，吐字清晰。'
 HELLO = '喂，听得见吗？我在呢。'
 PIPE = sys.stdout.buffer
@@ -62,7 +61,7 @@ def graphs(model):
 def start():
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import tts_runtime
-    tts_runtime.setup(ROOT, REFERENCE)
+    reference = tts_runtime.setup(ROOT)
     os.chdir(PROJECT)
     sys.path.insert(0, str(PROJECT / 'src'))
     import numpy as np, soundfile as sf, torch
@@ -74,7 +73,7 @@ def start():
     model = VoxCPM.from_pretrained(str(ROOT / 'models' / 'VoxCPM2'), device='cuda', optimize=False,
                                    load_denoiser=False, local_files_only=True)
     lm = model.tts_model
-    prompt = lm.build_prompt_cache(reference_wav_path=str(REFERENCE))
+    prompt = lm.build_prompt_cache(reference_wav_path=str(reference))
     accelerated = False
     if sys.argv[2:] == ['--accelerated'] and torch.cuda.mem_get_info()[0] >= 1536 * 1024**2:
         try:

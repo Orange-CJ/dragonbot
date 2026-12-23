@@ -153,6 +153,7 @@ function Write-State([string]$phase) {
     } catch {}
 }
 $script:statNames='handled','bubbles','multiReply','webMode','searches','searchEngine','exaCalls','webCalls','calls','tokens','notes','turns','contextTurns','contextChars','contextWindow','contextTrigger','estimatedHistory','summaryTurns','compressions','lastInput','lastCached','lastWritten','lastTurns','lastMode','allInput','allCached','allWritten','temporary','summaryFailed','retrieval','hits','proactive','waiting','pushed','pushLimit','browsed','browseLimit','browseEnabled','result','code','browsePreference','voiceChoice','callMode','cameraMode','autoRecord','hasSilver','hasFrost','hasSugar','biliEnabled','biliSharing','biliReplies','biliComments','biliCount'
+$script:statNames+=@('callMinutes','topicsEnabled','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')
 # Keep the usual Windows caption behavior while drawing the header into the title bar.
 $chrome=[Windows.Shell.WindowChrome]::new()
 $chrome.GlassFrameThickness='0'
@@ -168,13 +169,13 @@ function Fit-Panel([double]$width,[double]$height){
     $uiCanvasRoot.LayoutTransform=[Windows.Media.ScaleTransform]::new($scale,$scale)
     $hero=[Math]::Min(238.0,[Math]::Max(140.0,[Math]::Floor($window.Height/$scale-478)))
     if($script:state -in @('qr','refresh')){$hero=[Math]::Min(165.0,$hero)}
-    if($script:tab -eq 'Live'){$hero=[Math]::Min(140.0,$hero)}
+    if($script:tab -in @('Live','LiveOptions')){$hero=[Math]::Min(140.0,$hero)}
     $uiHeroRow.Height=[Windows.GridLength]::new($hero)
     $chrome.CaptionHeight=$hero*$scale
     $compact=$window.Height/$scale -lt 620
     $uiMetricsRow.Height=if($compact){76}else{90}
     foreach($row in @($uiQuickRow1,$uiQuickRow2,$uiQuickRow3)){$row.MinHeight=if($compact){62}else{69}}
-    $uiViewPadding.Margin=if($script:tab -eq 'Live'){'24,10,24,10'}elseif($compact){'22,12,22,12'}else{'24,18,24,18'}
+    $uiViewPadding.Margin=if($script:tab -in @('Live','LiveOptions')){'24,10,24,10'}elseif($compact){'22,12,22,12'}else{'24,18,24,18'}
     $uiMeta.Visibility=if($hero -lt 183){'Collapsed'}else{'Visible'}
     $uiWordmark.FontSize=if($hero -lt 184){35}else{46}
     # Keep the optional banner at its original aspect ratio in compact layouts.
@@ -194,6 +195,10 @@ $script:connected=$false
 $script:pendingUpdate=$null
 $script:feedbackUntil=[datetime]::MinValue
 $script:hasReport=$false
+$script:callPickers=@($uiCallMinutes,$uiTopicQuiet,$uiTopicInterval,$uiTopicCooldown,$uiTtsZh,$uiTtsJa)
+$script:updatingPickers=$false
+$script:voiceClips=@{}
+$script:sampleKind=''
 $script:preferences=@($uiProactive,$uiMulti,$uiWebAuto,$uiWebManual,$uiWebOff,$uiEngineExa,$uiEngineOpen,$uiBrowse,$uiVoiceSilver,$uiVoiceFrost,$uiVoiceSugar,$uiVoiceMarin,$uiVoiceHarema,$uiModeLive,$uiModeDeep,$uiCameraOn,$uiCameraInvite,$uiCameraOff,$uiRecordOff,$uiRecordAudio,$uiRecordVideo,$uiBiliEnable,$uiBiliShare,$uiBiliReply,$uiBiliPost)
 $script:needsConnection=@('loading','qr','refresh','pair','noKey','badLogin','badScan','badVault','blocked','failed','noNode','noDeps','disconnected','memoryError','retry','connecting')
 $script:errorStates=@('pictureError','pushError','browseBlocked','webError','apiError','sendError','noSources')
@@ -210,18 +215,18 @@ function Clear-Feedback {
 }
 function Show-View([string]$name,[bool]$reset=$true){
     if($name -eq 'Help' -and $script:tab -ne 'Help'){$script:back=$script:tab}
-    if($name -ne 'Live' -and $script:sample){Stop-VoiceSample}
-    $refit=($name -ne $script:tab -and ($name -eq 'Live' -or $script:tab -eq 'Live'))
+    if($name -ne 'LiveOptions' -and $script:sample){Stop-VoiceSample}
+    $refit=($name -in @('Live','LiveOptions')) -ne ($script:tab -in @('Live','LiveOptions'))
     $script:tab=$name
     if($refit){Fit-WorkArea}
     $uiHomeTab.IsChecked=$name -eq 'Home'
     $uiUsageTab.IsChecked=$name -eq 'Usage'
     $uiSettingsTab.IsChecked=$name -eq 'Settings'
-    $uiLiveTab.IsChecked=$name -eq 'Live'
+    $uiLiveTab.IsChecked=$name -in @('Live','LiveOptions')
     $uiBiliTab.IsChecked=$name -eq 'Bili'
     $uiHelp.Foreground=if($name -eq 'Help'){'#6756BC'}else{'#536584'}
     $page=if(($name -eq 'Home' -or $name -eq 'Usage') -and !$script:connected){'Connect'}else{$name}
-    foreach($key in @('Home','Usage','Settings','Live','Bili','Help','Connect')){
+    foreach($key in @('Home','Usage','Settings','Live','LiveOptions','Bili','Help','Connect')){
         $control=$window.FindName($key+'View')
         $control.Visibility=if($key -eq $page){'Visible'}else{'Collapsed'}
     }
@@ -234,6 +239,11 @@ function Show-View([string]$name,[bool]$reset=$true){
 function Set-Available {
     $canEdit=$script:connected -and $script:hasReport -and !$script:pendingUpdate -and $script:state -notin $script:working
     foreach($control in $script:preferences){$control.IsEnabled=$canEdit}
+    $uiTopicsEnabled.IsEnabled=$canEdit
+    foreach($picker in $script:callPickers){
+        $picker.IsEnabled=$canEdit -and $picker.Items.Count -gt 0 -and
+            ($picker.Tag -notlike 'topic*' -or [bool]$uiTopicsEnabled.IsChecked)
+    }
     $uiVoiceSugar.IsEnabled=$canEdit -and [bool]$script:stats.hasSugar
     $uiVoiceFrost.IsEnabled=$canEdit -and [bool]$script:stats.hasFrost
     $uiVoiceSilver.IsEnabled=$canEdit -and [bool]$script:stats.hasSilver
@@ -273,7 +283,7 @@ function Sync-Statistics {
     $uiWebOff.IsChecked=$s.webMode -eq 'off'
     $uiEngineExa.IsChecked=$s.searchEngine -eq 'Exa'
     $uiEngineOpen.IsChecked=$s.searchEngine -eq 'OpenAI'
-    if($script:sample -and $script:sampleChoice -ne $s.voiceChoice){Stop-VoiceSample}
+    if($script:sample -and $script:sampleChoice -ne $s[$script:sampleKind]){Stop-VoiceSample}
     $uiVoiceSugar.IsChecked=$s.voiceChoice -eq 'sugar'
     $uiVoiceFrost.IsChecked=$s.voiceChoice -eq 'frost'
     $uiVoiceSilver.IsChecked=$s.voiceChoice -eq 'silver'
@@ -281,14 +291,13 @@ function Sync-Statistics {
     $uiVoiceMarin.IsChecked=$s.voiceChoice -notin @('silver','frost','sugar','harema')
     $uiModeLive.IsChecked=$s.callMode -cne 'deep'
     $uiModeDeep.IsChecked=$s.callMode -ceq 'deep'
-    $uiCallModeHint.Text=if($uiModeDeep.IsChecked){'由 QQ 里的 Astra 结合记忆和单帧画面回答。'}else{'她会留意画面变化，边看边聊。'}
     $uiCameraOn.IsChecked=$null -eq $s.cameraMode -or $s.cameraMode -ceq 'on'
     $uiCameraInvite.IsChecked=$s.cameraMode -ceq 'invite'
     $uiCameraOff.IsChecked=!$uiCameraOn.IsChecked -and !$uiCameraInvite.IsChecked
-    $uiCameraHint.Text=if($uiCameraOn.IsChecked){'每次接通都优先用前摄，通话中随时能关。'}elseif($uiCameraInvite.IsChecked){'只有视频邀请会自动开前摄，其他通话先用语音。'}else{'接听时只连语音，通话中可以手动开镜头。'}
     $uiRecordOff.IsChecked=$s.autoRecord -cnotin @('audio','video')
     $uiRecordAudio.IsChecked=$s.autoRecord -ceq 'audio'
     $uiRecordVideo.IsChecked=$s.autoRecord -ceq 'video'
+    Sync-CallOptions
     $uiVoiceSugar.ToolTip=if($s.hasSugar){'原创 AI 声线，清甜灵动，笑着逗你的元气银龙。下次选「原生」时生效。'}else{'找不到星糖的本地配置。'}
     $uiVoiceFrost.ToolTip=if($s.hasFrost){'原创 AI 声线，清冷、轻透，带日系动画的语调。下次选「原生」时生效。'}else{'找不到霜羽的本地配置。'}
     $uiVoiceSilver.ToolTip=if($s.hasSilver){'原创 AI 声线，清亮、松弛，略带笑意。下次选「原生」时生效。'}else{'找不到银月的本地配置。'}
@@ -594,13 +603,79 @@ function Set-SourceLinks($links) {
     }
     if($n -gt 0){$uiSourceCard.Visibility='Visible';$uiGoLinks.Visibility='Visible'}
 }
+function Format-CallSeconds([int]$seconds){
+    if($seconds -eq 0){return '不额外等待'}
+    if($seconds -ge 60 -and $seconds%60 -eq 0){return "$($seconds/60) 分钟"}
+    return "$seconds 秒"
+}
+function Add-CallChoice($picker,$key,[string]$text){
+    $option=[Windows.Controls.ComboBoxItem]::new()
+    $option.Tag=$key
+    $option.Content=$text
+    [void]$picker.Items.Add($option)
+}
+function Set-CallChoices($menu){
+    $script:updatingPickers=$true
+    try{
+        $script:voiceClips=@{}
+        foreach($picker in $script:callPickers){
+            $picker.Items.Clear()
+            $key=[string]$picker.Tag
+            if($key -like 'tts*'){
+                foreach($clip in $menu.voices){
+                    if($clip.id -cnotmatch '^[a-z][a-z0-9_-]{0,30}$' -or $clip.sha256 -notmatch '^[0-9a-f]{64}$'){continue}
+                    $script:voiceClips[$clip.id]=$clip
+                    Add-CallChoice $picker $clip.id $clip.name
+                }
+            }else{
+                foreach($number in $menu.choices.$key){
+                    $label=if($key -eq 'callMinutes'){"$number 分钟"}elseif($key -eq 'topicInterval'){"每 $(Format-CallSeconds $number) 判断一次"}else{Format-CallSeconds $number}
+                    Add-CallChoice $picker ([int]$number) $label
+                }
+            }
+        }
+    }finally{$script:updatingPickers=$false}
+    if($script:hasReport){Sync-CallOptions}
+    Set-Available
+}
+function Sync-CallOptions {
+    $s=$script:stats
+    $script:updatingPickers=$true
+    try{
+        $uiTopicsEnabled.IsChecked=$s.topicsEnabled -ne $false
+        foreach($picker in $script:callPickers){
+            $value=$s[$picker.Tag]
+            if($picker.SelectedItem -and $picker.SelectedItem.Tag -ceq $value){continue}
+            $index=-1
+            for($i=0;$i -lt $picker.Items.Count;$i++){
+                if($picker.Items[$i].Tag -ceq $value){$index=$i;break}
+            }
+            $picker.SelectedIndex=$index
+        }
+    }finally{$script:updatingPickers=$false}
+    $mode=if($s.callMode -ceq 'deep'){'深度'}else{'实时'}
+    $camera=if($uiCameraOn.IsChecked){'手机默认开前摄'}elseif($uiCameraInvite.IsChecked){'仅视频邀请开前摄'}else{'手机默认关镜头'}
+    $record=if($uiRecordVideo.IsChecked){'自动录视频'}elseif($uiRecordAudio.IsChecked){'自动录音'}else{'不自动录制'}
+    $uiLiveDefaults.Text="$mode   ·   $camera   ·   $record"
+    $native=switch($s.voiceChoice){'sugar'{'星糖'}'silver'{'银月'}'frost'{'霜羽'}'harema'{'Harema'}default{'Marin'}}
+    $zh=if($uiTtsZh.SelectedItem){$uiTtsZh.SelectedItem.Content}else{'未配置'}
+    $ja=if($uiTtsJa.SelectedItem){$uiTtsJa.SelectedItem.Content}else{'未配置'}
+    $uiLiveVoices.Text="中文  $zh   ·   日语  $ja   ·   原生  $native"
+    $uiVoiceHelp.Text=if(!$script:voiceClips.Count){'本机还没有可用的参考音，可以先选原生声线。'}else{'中文和日语可分别试听参考音，实际说话时会带上各自的语气。日语变声不受影响。'}
+    $uiTopicHint.Text=if($uiTopicsEnabled.IsChecked){'视频或共享屏幕时，有话题才开口，没接话就不追问。'}else{'默认关闭。通话时可以在画面上临时打开。'}
+    $uiLivePacing.Text=if(!$uiTopicsEnabled.IsChecked){'默认关闭，视频通话中可随时打开'}else{
+        $gap=if($s.topicCooldown){"说完冷却 $(Format-CallSeconds $s.topicCooldown)"}else{'说完不额外等待'}
+        "安静 $(Format-CallSeconds $s.topicQuiet) 后，每 $(Format-CallSeconds $s.topicInterval) 判断一次，$gap"
+    }
+}
 function Stop-VoiceSample {
     if($script:sample){
         try{$script:sample.Stop();$script:sample.Dispose()}catch{}
         $script:sample=$null
     }
-    $uiPreviewGlyph.Data='M3 1 L13 7 L3 13 Z'
-    $uiPreviewText.Text='试听'
+    foreach($glyph in @($uiPreviewGlyph,$uiGlyphZh,$uiGlyphJa)){$glyph.Data='M2 1 L12 7 L2 13 Z'}
+    foreach($label in @($uiPreviewText,$uiListenZh,$uiListenJa)){$label.Text='试听'}
+    $script:sampleKind=''
 }
 function Get-VoiceSamplePath {
     $file=switch($script:stats.voiceChoice){
@@ -612,20 +687,42 @@ function Get-VoiceSamplePath {
     }
     return Join-Path $localAssets $file
 }
-function Invoke-VoiceSample {
-    if($script:sample){Stop-VoiceSample;return}
+function Invoke-VoiceSample([string]$kind) {
+    if($script:sample){
+        $same=$kind -eq $script:sampleKind
+        Stop-VoiceSample
+        if($same){return}
+    }
     if($script:callPhase -in @('connecting','active') -or !$script:hasReport -or $script:pendingUpdate){return}
-    $script:sampleChoice=$script:stats.voiceChoice
+    $script:sampleKind=$kind
+    $script:sampleChoice=$script:stats[$kind]
     try{
-        $path=Get-VoiceSamplePath
+        if($kind -eq 'voiceChoice'){
+            $path=Get-VoiceSamplePath
+            $glyph=$uiPreviewGlyph
+            $label=$uiPreviewText
+        }else{
+            $clip=$script:voiceClips[$script:sampleChoice]
+            $path=$clip.file
+            if(!$path -or [IO.Path]::GetFileName($path) -cne ($clip.id+'.wav') -or
+               (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $clip.sha256){throw 'Reference changed'}
+            $glyph=if($kind -eq 'ttsZh'){$uiGlyphZh}else{$uiGlyphJa}
+            $label=if($kind -eq 'ttsZh'){$uiListenZh}else{$uiListenJa}
+        }
         $recording=Get-Item -LiteralPath $path -ErrorAction Stop
-        # Optional preview clips are mono, 24 kHz, 16-bit PCM.
+        # The reference clips use both 24 kHz and 48 kHz PCM.
+        $reader=[IO.BinaryReader]::new([IO.File]::OpenRead($path))
+        try{
+            $reader.BaseStream.Position=28
+            $byteRate=$reader.ReadUInt32()
+            if($byteRate -lt 8000 -or $byteRate -gt 3072000){throw 'Preview rate'}
+        }finally{$reader.Dispose()}
         $script:sample=[System.Media.SoundPlayer]::new($path)
         $script:sample.Load()
         $script:sample.Play()
-        $script:sampleUntil=[datetime]::UtcNow.AddSeconds(0.15+$recording.Length/48000.0)
-        $uiPreviewGlyph.Data='M2 1 H14 V13 H2 Z'
-        $uiPreviewText.Text='停止'
+        $script:sampleUntil=[datetime]::UtcNow.AddSeconds(0.15+$recording.Length/$byteRate)
+        $glyph.Data='M2 1 H14 V13 H2 Z'
+        $label.Text='停止'
     }catch{
         Stop-VoiceSample
         Show-Feedback '无法播放本地示例，请检查试听文件和声音输出。' $true
@@ -633,10 +730,16 @@ function Invoke-VoiceSample {
 }
 function Update-LiveButtons {
     $sampleExists=[IO.File]::Exists((Get-VoiceSamplePath))
-    $uiVoiceSample.IsEnabled=$sampleExists -and $script:hasReport -and !$script:pendingUpdate -and $script:callPhase -notin @('connecting','active')
+    $preview=$script:hasReport -and !$script:pendingUpdate -and $script:callPhase -notin @('connecting','active')
+    $uiVoiceSample.IsEnabled=$sampleExists -and $preview
+    $uiSampleZh.IsEnabled=$preview -and $null -ne $uiTtsZh.SelectedItem
+    $uiSampleJa.IsEnabled=$preview -and $null -ne $uiTtsJa.SelectedItem
     $uiVoiceSample.ToolTip=if($sampleExists){'播放本机试听片段'}else{'尚未添加这条声线的本地试听片段'}
-    if($script:sample -and !$uiVoiceSample.IsEnabled){Stop-VoiceSample}
+    if($script:sample -and !$preview){Stop-VoiceSample}
     $busy=$script:callPhase -in @('opening','ready','connecting','active')
+    $uiLiveOverviewTitle.Text=if($busy){'下次通话偏好'}else{'通话偏好'}
+    if(!$busy -and $script:stats.callMinutes){$uiLiveLimit.Text="最长 $($script:stats.callMinutes) 分钟"}
+    $uiCallSettingsHint.Text=if($busy){'时长、搭话和中日语声线下次拨打时生效'}else{'自动保存，下次拨打时生效'}
     foreach($button in @($uiDesktopVoice,$uiDesktopVideo,$uiLiveStart)){
         $button.Visibility=if($busy){'Collapsed'}else{'Visible'}
         $button.IsEnabled=$script:connected -and !$busy -and $script:hasReport -and !$script:pendingDesktop -and !$script:pendingUpdate
@@ -787,6 +890,10 @@ function Receive-Bili($item){
 }
 function Receive-State($item) {
     $phase=$item.type
+    if($phase -eq 'callMenu'){
+        Set-CallChoices $item
+        return
+    }
     if($phase -eq 'biliState'){
         Receive-Bili $item
         Write-State $script:state
@@ -840,6 +947,7 @@ function Receive-State($item) {
         elseif($script:pendingName -eq 'callMode'){Show-Feedback '回复方式已保存，下次接通时生效'}
         elseif($script:pendingName -eq 'cameraMode'){Show-Feedback '镜头设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -eq 'autoRecord'){Show-Feedback '录制设置已保存，下次打开通话邀请时生效'}
+        elseif($script:pendingName -in @('callMinutes','topicsEnabled','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')){Show-Feedback '通话设置已保存，下次拨打时生效'}
         else{Show-Feedback '设置已保存，下一条消息生效'}
         $script:pendingName=$null
         Write-State $script:state
@@ -1018,7 +1126,26 @@ $uiBiliSign.Add_Click({Send-BiliAction 'login'})
 $uiBiliCancel.Add_Click({Send-BiliAction 'cancel'})
 $uiBiliExit.Add_Click({Send-BiliAction 'logout'})
 $uiBiliResume.Add_Click({Send-BiliAction 'resume'})
-$uiLiveTab.Add_Checked({if($script:tab -ne 'Live'){Show-View 'Live'}})
+$uiLiveTab.Add_Checked({if($script:tab -notin @('Live','LiveOptions')){Show-View 'Live'}})
+$uiLiveTab.Add_Click({if($script:tab -eq 'LiveOptions'){Show-View 'Live'}})
+$uiOpenCallSettings.Add_Click({Show-View 'LiveOptions'})
+$uiBackToCall.Add_Click({Show-View 'Live'})
+$uiTopicsEnabled.Add_Click({Send-Preference 'topicsEnabled' ([bool]$uiTopicsEnabled.IsChecked)})
+foreach($picker in $script:callPickers){
+    $picker.Add_SelectionChanged({
+        param($sender,$e)
+        if($script:updatingPickers -or !$sender.IsEnabled -or $null -eq $sender.SelectedItem){return}
+        if($sender.Tag -like 'tts*'){Stop-VoiceSample}
+        Send-Preference $sender.Tag $sender.SelectedItem.Tag
+    })
+    $picker.Add_PreviewMouseWheel({
+        param($sender,$e)
+        if(!$sender.IsDropDownOpen){
+            $e.Handled=$true
+            $uiViewport.ScrollToVerticalOffset($uiViewport.VerticalOffset-$e.Delta/2)
+        }
+    })
+}
 $uiDesktopVoice.Add_Click({Send-LiveAction 'desktop-voice'})
 $uiDesktopVideo.Add_Click({Send-LiveAction 'desktop-video'})
 $uiLiveStart.Add_Click({Send-LiveAction 'new'})
@@ -1037,7 +1164,9 @@ $uiCameraOff.Add_Click({Send-Preference 'cameraMode' 'off'})
 $uiRecordOff.Add_Click({Send-Preference 'autoRecord' 'off'})
 $uiRecordAudio.Add_Click({Send-Preference 'autoRecord' 'audio'})
 $uiRecordVideo.Add_Click({Send-Preference 'autoRecord' 'video'})
-$uiVoiceSample.Add_Click({Invoke-VoiceSample})
+$uiVoiceSample.Add_Click({Invoke-VoiceSample 'voiceChoice'})
+$uiSampleZh.Add_Click({Invoke-VoiceSample 'ttsZh'})
+$uiSampleJa.Add_Click({Invoke-VoiceSample 'ttsJa'})
 $uiHelp.Add_Click({if($script:tab -eq 'Help'){Show-View $script:back}else{Show-View 'Help'}})
 $uiBack.Add_Click({Show-View $script:back})
 $uiGoLinks.Add_Click({Show-View 'Usage';$uiViewport.UpdateLayout();$uiSourceCard.BringIntoView();$uiViewport.ScrollToBottom()})

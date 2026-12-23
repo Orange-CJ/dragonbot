@@ -922,6 +922,8 @@ async function init(){
   try{
     const result=await post('check',{token});
     expiry=Date.now()+result.remaining;
+    topics.configure(result.topics);
+    $('topics').setAttribute('aria-checked',String(topics.enabled));
     cameraDefault=result.autoCamera===true;
     if(result.desktop===true)desktopLayout(result.remaining+result.duration);
     showRecordingChoice(result.autoRecord);

@@ -6,6 +6,7 @@ import {dirname} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {resolve4} from 'node:dns/promises';
 import {localRoot,tunnelExe as exe,tunnelSha256 as checksum} from '../paths.mjs';
+import {defaultDuration,longestDuration} from './call-options.mjs';
 
 const self=fileURLToPath(import.meta.url);
 const dir=dirname(exe);
@@ -26,7 +27,13 @@ export function supervisorOptions(){
 
 // A tiny supervisor holds a pipe to the owning worker. Closing the app or
 // abruptly losing that pipe kills this single tunnel, even on Windows.
-async function supervise(port){
+// Leave time for tunnel setup, the waiting invitation and negotiation.
+// The owner's pipe still closes the process immediately on hang-up.
+export function tunnelLifetime(duration){
+  const ms=Number(duration);
+  return (Number.isSafeInteger(ms)&&ms>0&&ms<=longestDuration?ms:defaultDuration)+11*60000;
+}
+async function supervise(port,duration){
   if(!/^\d{1,5}$/.test(port)||+port<1024||+port>65535)return process.exit(2);
   let child,stopped=false;
   const stop=()=>{
@@ -40,7 +47,7 @@ async function supervise(port){
   process.on('exit',()=>child?.kill());
   process.stdin.on('end',stop).on('error',stop).resume();
   process.stdout.on('error',stop);
-  setTimeout(stop,26*60000).unref();
+  setTimeout(stop,tunnelLifetime(duration)).unref();
   const hash=createHash('sha256');
   for await(const block of createReadStream(exe))hash.update(block);
   if(hash.digest('hex')!==checksum||stopped)return process.exit(3);
@@ -63,13 +70,13 @@ async function supervise(port){
   child.stderr.on('data',inspect);
 }
 if(process.argv[1]===self&&process.argv[2]==='--cloud-stdio'){
-  supervise(process.argv[3]).catch(()=>process.exit(3));
+  supervise(process.argv[3],process.argv[4]).catch(()=>process.exit(3));
 }
 
-export async function tunnel({port,signal,onExit}){
+export async function tunnel({port,signal,onExit,duration=defaultDuration}){
   signal.throwIfAborted();
   return new Promise((resolve,reject)=>{
-    const child=spawn(process.execPath,[self,'--cloud-stdio',String(port)],supervisorOptions());
+    const child=spawn(process.execPath,[self,'--cloud-stdio',String(port),String(duration)],supervisorOptions());
     const timer=setTimeout(stop,32000);
     let ready=false,stopped=false,line='';
     function stop(){

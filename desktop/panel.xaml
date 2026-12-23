@@ -155,6 +155,75 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <Style x:Key="CallPicker" TargetType="ComboBox">
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Foreground" Value="#403867"/>
+      <Setter Property="MaxDropDownHeight" Value="240"/>
+      <Setter Property="ItemContainerStyle">
+        <Setter.Value>
+          <Style TargetType="ComboBoxItem">
+            <Setter Property="Padding" Value="11,6"/>
+            <Setter Property="Foreground" Value="#434462"/>
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="ComboBoxItem">
+                  <Border x:Name="Item" Background="Transparent" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                    <ContentPresenter/>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsSelected" Value="True">
+                      <Setter TargetName="Item" Property="Background" Value="#EEEBFC"/>
+                      <Setter Property="Foreground" Value="#5D4BBC"/>
+                    </Trigger>
+                    <Trigger Property="IsHighlighted" Value="True">
+                      <Setter TargetName="Item" Property="Background" Value="#E6E3FC"/>
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+        </Setter.Value>
+      </Setter>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ComboBox">
+            <Grid>
+              <Border x:Name="Field" Background="#F6F5FB" BorderBrush="#E1DEEF" BorderThickness="1" CornerRadius="8"/>
+              <ToggleButton Focusable="False" Cursor="Hand" ClickMode="Press"
+                    IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+                <ToggleButton.Template>
+                  <ControlTemplate TargetType="ToggleButton">
+                    <Border Background="Transparent" Padding="0,0,12,0">
+                      <Path Data="M0 0 L4 4 8 0" Stroke="#756E9C" StrokeThickness="1.6" StrokeLineJoin="Round"
+                            VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                    </Border>
+                  </ControlTemplate>
+                </ToggleButton.Template>
+              </ToggleButton>
+              <ContentPresenter Margin="12,0,28,0" VerticalAlignment="Center" IsHitTestVisible="False"
+                                Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
+              <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" Focusable="False"
+                     IsOpen="{TemplateBinding IsDropDownOpen}" PopupAnimation="Fade">
+                <Border Background="White" BorderBrush="#D9D6EB" BorderThickness="1" Padding="4" Margin="0,3"
+                        MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}"
+                        MaxHeight="{TemplateBinding MaxDropDownHeight}" CornerRadius="9">
+                  <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                  </ScrollViewer>
+                </Border>
+              </Popup>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Field" Property="BorderBrush" Value="#AEA6E3"/></Trigger>
+              <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Field" Property="BorderBrush" Value="#8674D6"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.48"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
   </Window.Resources>
   <Grid Name="CanvasRoot" Background="#F5F5FA">
     <Grid.RowDefinitions>
@@ -523,27 +592,14 @@
                     </Border>
                     <TextBlock Name="LiveBadge" Text="电脑与手机" Margin="11,0,0,0" FontSize="13" Foreground="#5E6B86" VerticalAlignment="Center"/>
                   </StackPanel>
-                  <Button Name="VoicePersona" Style="{StaticResource Plain}" HorizontalAlignment="Right" Padding="8,3" Height="27" Foreground="#6453AF" Content="编辑语音人格" ToolTip="只改变通话时的语气和接话方式。用 UTF-8 保存，下一通生效。"/>
                 </Grid>
                 <TextBlock Name="LiveTitle" Text="和 Astra 打个电话" FontSize="21" FontWeight="SemiBold" Margin="0,8,0,4" TextWrapping="Wrap"/>
                 <TextBlock Name="LiveHint" FontSize="13.5" LineHeight="21" Foreground="#536381" TextWrapping="Wrap" MinHeight="43" Text="语音和视频会在电脑浏览器中打开。&#10;想用手机，可以扫码或在 QQ 里说「打个电话」。"/>
-                <StackPanel Orientation="Horizontal" Margin="0,9,0,0">
-                  <TextBlock VerticalAlignment="Center" FontSize="13" Foreground="#475475" Text="原生声线" Margin="0,0,6,0"/>
-                  <Border CornerRadius="9" Padding="3" Background="#F1F0F7" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal">
-                      <RadioButton Name="VoiceSugar" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="星糖" MinWidth="43" ToolTip="原创 AI 声线，清甜灵动，笑着逗你的元气银龙。下次选「原生」时生效。"/>
-                      <RadioButton Name="VoiceFrost" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="霜羽" MinWidth="43" ToolTip="原创 AI 声线，清冷、轻透，带日系动画的语调。下次选「原生」时生效。"/>
-                      <RadioButton Name="VoiceSilver" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="银月" MinWidth="43" ToolTip="原创 AI 声线，清亮、松弛，略带笑意。下次选「原生」时生效。"/>
-                      <RadioButton Name="VoiceHarema" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Harema" MinWidth="70" ToolTip="日语原声。你说中文，她用日语回答。下次选「原生」时生效。"/>
-                      <RadioButton Name="VoiceMarin" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Marin" MinWidth="55" ToolTip="原来的内置声线。下次选「原生」时生效。"/>
-                    </StackPanel>
-                  </Border>
-                  <Button Name="VoiceSample" Style="{StaticResource Plain}" Margin="4,0,0,0" Padding="4,6" Foreground="#6453AF" ToolTip="播放所选声线的 AI 合成示例，离线试听不产生 API 费用" AutomationProperties.Name="试听所选声线">
-                    <StackPanel Orientation="Horizontal">
-                      <Path Name="PreviewGlyph" Data="M3 1 L13 7 L3 13 Z" Fill="#6A58B3" VerticalAlignment="Center" Margin="0,0,7,0"/>
-                      <TextBlock Name="PreviewText" Text="试听"/>
-                    </StackPanel>
-                  </Button>
+                <StackPanel Orientation="Horizontal" Margin="0,10,0,5">
+                  <Path Data="M8 0 A8 8 0 1 1 7.99 0 M8 4 V8 L11.5 10" Stroke="#7163BC" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                  <TextBlock Name="LiveLimit" Foreground="#62539E" FontSize="13" Text="最长 15 分钟"/>
+                  <TextBlock Text="   ·   " Foreground="#A3A1B8"/>
+                  <TextBlock Name="LiveFoot" Style="{StaticResource Small}" Text="请保持电脑唤醒"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Margin="0,11,0,0">
                   <Button Name="DesktopVoice" Style="{StaticResource Primary}" MinWidth="118" Height="38" Padding="12,7" ToolTip="在这台电脑上打语音电话，只开启麦克风" AutomationProperties.Name="电脑语音通话">
@@ -583,55 +639,172 @@
               </Border>
             </Grid>
           </Border>
-          <Border Margin="0,10,0,0" Style="{StaticResource Card}" Padding="21,11">
+          <Border Style="{StaticResource Card}" Padding="22,12,20,14" Margin="0,12,0,0">
             <StackPanel>
+              <Grid Margin="0,0,0,6">
+                <TextBlock Name="LiveOverviewTitle" FontSize="16" FontWeight="SemiBold" Text="通话偏好" VerticalAlignment="Center"/>
+                <Button Name="OpenCallSettings" HorizontalAlignment="Right" Height="34" Padding="13,5" Style="{StaticResource Tool}"
+                        Foreground="#6250B1" Background="#F1EFFC" BorderBrush="#E8E4F9" AutomationProperties.Name="通话设置">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="通话设置" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <Path Data="M0 0 L4 4 0 8" Stroke="#7562C0" StrokeLineJoin="Round" StrokeThickness="1.6" VerticalAlignment="Center" Margin="9,0,0,0"/>
+                  </StackPanel>
+                </Button>
+              </Grid>
+              <Grid Height="34">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="29"/><ColumnDefinition Width="87"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Path Data="M0 6 V10 M4 3 V13 M8 0 V16 M12 3 V13 M16 6 V10" Stroke="#7163BC" StrokeThickness="1.55" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                <TextBlock Grid.Column="1" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" Text="声线"/>
+                <TextBlock Grid.Column="2" Name="LiveVoices" Style="{StaticResource Small}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Text="中文、日语和原生可分别选择"/>
+              </Grid>
+              <Grid Height="34">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="29"/><ColumnDefinition Width="87"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Path Data="M3 0 H13 Q16 0 16 3 V9 Q16 12 13 12 H8 L3 16 V12 Q0 12 0 9 V3 Q0 0 3 0 Z M4 5 H12 M4 8 H9" Stroke="#7163BC" StrokeThickness="1.55" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                <TextBlock Grid.Column="1" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" Text="主动搭话"/>
+                <TextBlock Grid.Column="2" Name="LivePacing" Style="{StaticResource Small}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Text="在视频或共享屏幕时，安静一会儿再开口"/>
+              </Grid>
+              <Grid Height="34">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="29"/><ColumnDefinition Width="87"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Path Data="M2 2 H9 Q11 2 11 4 V11 Q11 13 9 13 H2 Q0 13 0 11 V4 Q0 2 2 2 M11 6 L17 3 V12 L11 9" Stroke="#7163BC" StrokeThickness="1.55" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" VerticalAlignment="Center" HorizontalAlignment="Left"/>
+                <TextBlock Grid.Column="1" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" Text="接听偏好"/>
+                <TextBlock Grid.Column="2" Name="LiveDefaults" Style="{StaticResource Small}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Text="回复方式、手机镜头和自动录制"/>
+              </Grid>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+        <StackPanel Name="LiveOptionsView" Visibility="Collapsed">
+          <Grid Margin="0,0,0,8" Height="32">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Button Name="BackToCall" Style="{StaticResource Plain}" Foreground="#6756BC" Padding="5,3" Height="30" AutomationProperties.Name="返回通话中心">
+                <StackPanel Orientation="Horizontal">
+                  <Path Data="M5 0 L0 5 5 10" Stroke="#6756BC" StrokeThickness="1.8" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                  <TextBlock Text="通话中心"/>
+                </StackPanel>
+              </Button>
+              <Border Width="1" Background="#DBD9E7" Margin="10,6,14,6"/>
+              <TextBlock Text="通话设置" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+              <TextBlock Name="CallSettingsHint" Text="自动保存，下次拨打时生效" Style="{StaticResource Small}" Margin="14,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+                  <Button Name="VoicePersona" Style="{StaticResource Plain}" HorizontalAlignment="Right" Padding="8,3" Height="27" Foreground="#6453AF" Content="编辑语音人格" ToolTip="只改变通话时的语气和接话方式。用 UTF-8 保存，下一通生效。"/>
+          </Grid>
+          <Border Style="{StaticResource Card}" Padding="19,12">
             <Grid>
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
-                <TextBlock Style="{StaticResource Label}" Text="中文和日语的回复方式"/>
-                <TextBlock Name="CallModeHint" Style="{StaticResource Small}" Margin="0,3,0,0" Text="她会留意画面变化，边看边聊。"/>
-              </StackPanel>
-              <Border Grid.Column="1" CornerRadius="9" Padding="3" Background="#F1F0F7" VerticalAlignment="Center">
-                <UniformGrid Columns="2" Rows="1" Width="228">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="10"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <TextBlock Text="最长通话" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <ComboBox Grid.Column="1" Name="CallMinutes" Tag="callMinutes" Style="{StaticResource CallPicker}" AutomationProperties.Name="最长通话时间" ToolTip="电脑和手机通话共用。到时间后自动挂断，最后一分钟显示倒计时。"/>
+              </Grid>
+              <Grid Grid.Column="2">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <TextBlock Text="回复方式" Style="{StaticResource Label}" VerticalAlignment="Center" ToolTip="中文和日语共用。原生和日语变声始终由 Live 直接回答。"/>
+                <Border Grid.Column="1" CornerRadius="9" Padding="3" Background="#F1F0F7">
+                  <UniformGrid Columns="2" Rows="1">
                   <RadioButton Name="ModeLive" Style="{StaticResource Pill}" GroupName="CallMode" Content="实时" ToolTip="由 Live 直接回答，适合看动态画面。原生和日语变声始终用 Live。"/>
                   <RadioButton Name="ModeDeep" Style="{StaticResource Pill}" GroupName="CallMode" Content="深度" ToolTip="由 QQ 里的 Astra 结合记忆和单帧画面回答。原生和日语变声始终用 Live。"/>
-                </UniformGrid>
-              </Border>
+                  </UniformGrid>
+                </Border>
+              </Grid>
+              <Grid Grid.Row="2">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <TextBlock Text="手机镜头" Style="{StaticResource Label}" VerticalAlignment="Center" ToolTip="手机接听时是否自动打开前置摄像头"/>
+                <Border Grid.Column="1" CornerRadius="9" Padding="3" Background="#F1F0F7">
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="1.45*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                  <RadioButton Grid.Column="0" Name="CameraOn" Style="{StaticResource Pill}" GroupName="CameraMode" Content="每次" ToolTip="点「开视频接听」并接通后才会尝试开前摄。"/>
+                  <RadioButton Grid.Column="1" Name="CameraInvite" Style="{StaticResource Pill}" GroupName="CameraMode" Content="仅视频邀请" ToolTip="只有在 QQ 里明确邀请视频通话时才会自动开前摄。"/>
+                  <RadioButton Grid.Column="2" Name="CameraOff" Style="{StaticResource Pill}" GroupName="CameraMode" Content="关闭" ToolTip="接听时只连语音，通话中可以手动开镜头。"/>
+                  </Grid>
+                </Border>
+              </Grid>
+              <Grid Grid.Column="2" Grid.Row="2">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <TextBlock Text="自动录制" Style="{StaticResource Label}" VerticalAlignment="Center" ToolTip="接通前可取消，挂断后在通话页手动保存。"/>
+                <Border Grid.Column="1" CornerRadius="9" Padding="3" Background="#F1F0F7">
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="1.4*"/><ColumnDefinition Width="1.4*"/></Grid.ColumnDefinitions>
+                  <RadioButton Grid.Column="0" Name="RecordOff" Style="{StaticResource Pill}" GroupName="CallRecording" Content="关闭" ToolTip="需要时仍可在通话中手动录制"/>
+                  <RadioButton Grid.Column="1" Name="RecordAudio" Style="{StaticResource Pill}" GroupName="CallRecording" Content="只录声音" ToolTip="录下你和 Astra 的声音"/>
+                  <RadioButton Grid.Column="2" Name="RecordVideo" Style="{StaticResource Pill}" GroupName="CallRecording" Content="通话视频" ToolTip="录下通话画面和双方声音。不开镜头时显示 Astra 头像。"/>
+                  </Grid>
+                </Border>
+              </Grid>
             </Grid>
-            <Border Style="{StaticResource Rule}" Margin="0,7"/>
-            <Grid>
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
-                <TextBlock Style="{StaticResource Label}" Text="手机接听时开镜头"/>
-                <TextBlock Name="CameraHint" Style="{StaticResource Small}" Margin="0,3,0,0" Text="每次接通都优先用前摄，通话中随时能关。"/>
-              </StackPanel>
-              <Border Grid.Column="1" CornerRadius="9" Padding="3" Background="#F1F0F7" VerticalAlignment="Center">
-                <StackPanel Orientation="Horizontal">
-                  <RadioButton Name="CameraOn" Style="{StaticResource Pill}" GroupName="CameraMode" Content="每次" Width="65" ToolTip="点「开视频接听」并接通后才会尝试开前摄。"/>
-                  <RadioButton Name="CameraInvite" Style="{StaticResource Pill}" GroupName="CameraMode" Content="仅视频邀请" Width="98" ToolTip="只有在 QQ 里明确邀请视频通话时才会自动开前摄。"/>
-                  <RadioButton Name="CameraOff" Style="{StaticResource Pill}" GroupName="CameraMode" Content="关闭" Width="65" ToolTip="接听时只连语音，通话中可以手动开镜头。"/>
+          </Border>
+          <Border Style="{StaticResource Card}" Padding="19,9,19,14" Margin="0,10,0,0">
+            <StackPanel>
+              <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Style="{StaticResource Label}" Text="主动搭话" VerticalAlignment="Center"/>
+                  <TextBlock Name="TopicHint" Style="{StaticResource Small}" Margin="17,0,0,0" VerticalAlignment="Center" Text="视频或共享屏幕时，有话题才开口，没接话就不追问。"/>
                 </StackPanel>
-              </Border>
-            </Grid>
-            <Border Style="{StaticResource Rule}" Margin="0,7"/>
-            <Grid>
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
-                <TextBlock Style="{StaticResource Label}" Text="接通后自动录制"/>
-                <TextBlock Style="{StaticResource Small}" Margin="0,3,0,0" Text="接通前可以取消，挂断后请在通话页保存。"/>
-              </StackPanel>
-              <Border Grid.Column="1" CornerRadius="9" Padding="3" Background="#F1F0F7" VerticalAlignment="Center">
-                <StackPanel Orientation="Horizontal">
-                  <RadioButton Name="RecordOff" Style="{StaticResource Pill}" GroupName="CallRecording" Content="关闭" MinWidth="60" ToolTip="需要时仍可在通话中手动录制"/>
-                  <RadioButton Name="RecordAudio" Style="{StaticResource Pill}" GroupName="CallRecording" Content="只录声音" MinWidth="84" ToolTip="录下你和 Astra 的声音"/>
-                  <RadioButton Name="RecordVideo" Style="{StaticResource Pill}" GroupName="CallRecording" Content="通话视频" MinWidth="84" ToolTip="录下通话画面和双方声音。不开镜头时显示 Astra 头像。"/>
+                <CheckBox Name="TopicsEnabled" Style="{StaticResource Switch}" HorizontalAlignment="Right" ToolTip="控制下次通话的初始状态。通话中仍可随时开关。" AutomationProperties.Name="视频通话默认允许主动搭话"/>
+              </Grid>
+              <Grid Margin="0,5,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                  <TextBlock Text="安静多久再搭话" Foreground="#565676" FontSize="13" Margin="1,0,0,5" ToolTip="双方都安静这么久，才会考虑开口。"/>
+                  <ComboBox Name="TopicQuiet" Tag="topicQuiet" Style="{StaticResource CallPicker}" AutomationProperties.Name="安静多久再搭话" ToolTip="双方都安静这么久，才会考虑开口。"/>
                 </StackPanel>
-              </Border>
-            </Grid>
-            <WrapPanel Orientation="Horizontal" Margin="0,9,0,0">
-              <TextBlock Name="LiveFoot" Style="{StaticResource Small}" Text="请保持电脑唤醒" Foreground="#6352B0"/>
-              <TextBlock Style="{StaticResource Small}" Text="　·　每通最长 15 分钟，开镜头时费率较高。"/>
-            </WrapPanel>
+                <StackPanel Grid.Column="2">
+                  <TextBlock Text="搭话频率" Foreground="#565676" FontSize="13" Margin="1,0,0,5" ToolTip="每隔多久判断一次有没有合适的话题。间隔越短，用量可能越高。"/>
+                  <ComboBox Name="TopicInterval" Tag="topicInterval" Style="{StaticResource CallPicker}" AutomationProperties.Name="搭话频率" ToolTip="每隔多久判断一次有没有合适的话题。间隔越短，用量可能越高。"/>
+                </StackPanel>
+                <StackPanel Grid.Column="4">
+                  <TextBlock Text="说完后冷却" Foreground="#565676" FontSize="13" Margin="1,0,0,5" ToolTip="她主动说完一句后，至少等待这么久。你没接话，她会继续等。"/>
+                  <ComboBox Name="TopicCooldown" Tag="topicCooldown" Style="{StaticResource CallPicker}" AutomationProperties.Name="说完后冷却" ToolTip="她主动说完一句后，至少等待这么久。你没接话，她会继续等。"/>
+                </StackPanel>
+              </Grid>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Card}" Padding="19,13" Margin="0,10,0,0">
+            <StackPanel>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <Grid Grid.Column="0">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <TextBlock Text="中文声线" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                  <ComboBox Grid.Column="1" Name="TtsZh" Tag="ttsZh" Style="{StaticResource CallPicker}" AutomationProperties.Name="中文声线" ToolTip="VoxCPM 合成时使用的参考声音。实时和深度模式共用。"/>
+                  <Button Name="SampleZh" Style="{StaticResource Plain}" Grid.Column="2" Margin="6,0,0,0" Height="32" MinWidth="60" Foreground="#6756BC" Padding="5,4" ToolTip="播放所选的参考原音" AutomationProperties.Name="试听中文参考音">
+                    <StackPanel Orientation="Horizontal">
+                      <Path Name="GlyphZh" Data="M2 1 L12 7 L2 13 Z" Fill="#7664C4" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                      <TextBlock Name="ListenZh" Text="试听"/>
+                    </StackPanel>
+                  </Button>
+                </Grid>
+                <Grid Grid.Column="2">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <TextBlock Text="日语声线" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                  <ComboBox Grid.Column="1" Name="TtsJa" Tag="ttsJa" Style="{StaticResource CallPicker}" AutomationProperties.Name="日语声线" ToolTip="Irodori 合成时使用的参考声音。实时和深度模式共用。"/>
+                  <Button Name="SampleJa" Style="{StaticResource Plain}" Grid.Column="2" Margin="6,0,0,0" Height="32" MinWidth="60" Foreground="#6756BC" Padding="5,4" ToolTip="播放所选的参考原音" AutomationProperties.Name="试听日语参考音">
+                    <StackPanel Orientation="Horizontal">
+                      <Path Name="GlyphJa" Data="M2 1 L12 7 L2 13 Z" Fill="#7664C4" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                      <TextBlock Name="ListenJa" Text="试听"/>
+                    </StackPanel>
+                  </Button>
+                </Grid>
+              </Grid>
+              <Border Style="{StaticResource Rule}" Margin="0,11"/>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,0">
+                  <TextBlock VerticalAlignment="Center" FontSize="14" FontWeight="SemiBold" Text="原生声线" Width="76"/>
+                  <Border CornerRadius="9" Padding="3" Background="#F1F0F7" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal">
+                      <RadioButton Name="VoiceSugar" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="星糖" MinWidth="62" ToolTip="原创 AI 声线，清甜灵动，笑着逗你的元气银龙。下次选「原生」时生效。"/>
+                      <RadioButton Name="VoiceFrost" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="霜羽" MinWidth="62" ToolTip="原创 AI 声线，清冷、轻透，带日系动画的语调。下次选「原生」时生效。"/>
+                      <RadioButton Name="VoiceSilver" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="银月" MinWidth="62" ToolTip="原创 AI 声线，清亮、松弛，略带笑意。下次选「原生」时生效。"/>
+                      <RadioButton Name="VoiceHarema" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Harema" MinWidth="70" ToolTip="日语原声。你说中文，她用日语回答。下次选「原生」时生效。"/>
+                      <RadioButton Name="VoiceMarin" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Marin" MinWidth="55" ToolTip="原来的内置声线。下次选「原生」时生效。"/>
+                    </StackPanel>
+                  </Border>
+                  <Button Name="VoiceSample" Style="{StaticResource Plain}" Margin="9,0,0,0" Padding="4,6" Foreground="#6453AF" ToolTip="播放所选声线的 AI 合成示例，离线试听不产生 API 费用" AutomationProperties.Name="试听所选声线">
+                    <StackPanel Orientation="Horizontal">
+                      <Path Name="PreviewGlyph" Data="M3 1 L13 7 L3 13 Z" Fill="#6A58B3" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                      <TextBlock Name="PreviewText" Text="试听"/>
+                    </StackPanel>
+                  </Button>
+                </StackPanel>
+              <TextBlock Name="VoiceHelp" Style="{StaticResource Small}" Text="中文和日语可分别试听参考音，日语变声不受影响。" Margin="0,8,0,0"/>
             </StackPanel>
           </Border>
         </StackPanel>

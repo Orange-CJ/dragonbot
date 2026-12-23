@@ -1,6 +1,7 @@
 {
   "ttsHome": "tts",
   "referenceSha256": "",
+  "referenceVoices": [],
   "rvcHome": "rvc",
   "rvcWeights": "voice.pth"
 }

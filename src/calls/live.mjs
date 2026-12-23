@@ -11,12 +11,13 @@ import {liveConversation} from './live-japanese.mjs';
 import {canConvert,openConverter} from './live-vc-worker.mjs';
 import {conversionSession} from './live-vc.mjs';
 import {tunnel,verifyOrigin} from './live-tunnel.mjs';
+import {defaultDuration,defaults,callChoices,topicPolicy} from './call-options.mjs';
 
 const secret=()=>randomBytes(24).toString('hex');
 const valid=s=>typeof s==='string'&&/^[a-f0-9]{48}$/.test(s);
 const equal=(a,b)=>valid(a)&&valid(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const minutes=60000;
-export const invitationMs=5*minutes,callMs=15*minutes;
+export const invitationMs=5*minutes,callMs=defaultDuration;
 export const fallback='QQ 没让我贴通话链接。点电脑托盘里的星星，选「通话中心」，用手机相机扫一次性二维码。';
 export const inviteText=(url,accelerated=true,autoCamera=true)=>{
   const hello=(accelerated?'喂，靠窗的位置给你留着呢。':'这次日语用原版，咱们慢慢聊。')+
@@ -95,11 +96,26 @@ export const cameraOn=(mode,video)=>mode==='on'||(mode==='invite'&&video===true)
 export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefault=()=>'off',onCommit=()=>{},onStatus=()=>{},delegate,translate,
   provider=connectLive,expose=tunnel,verify=verifyOrigin,now=Date.now,artwork=loadArtwork,
   available=canSpeak,speech=openSpeech,converterAvailable=canConvert,converter=openConverter,makeConversation=conversation,prewarm=false,
-  inviteLifetime=invitationMs,maxDuration=callMs,heartbeat=38000}){
+  inviteLifetime=invitationMs,maxDuration,callTuning=()=>defaults,heartbeat=38000}){
   let current=null,lastAttempt=-Infinity;
   const active=c=>c===current&&!c.abort.signal.aborted;
   function suggestedRecording(){
     try{return recordingMode(recordingDefault());}catch{return 'off';}
+  }
+  // Take a single snapshot before prewarming. A settings change takes
+  // effect on the next invitation, including when switching languages.
+  function snapshot(){
+    let prefs;
+    try{prefs=callTuning()??defaults;}catch{prefs=defaults;}
+    const duration=maxDuration??(callChoices.callMinutes.includes(prefs.callMinutes)?prefs.callMinutes*minutes:callMs);
+    return {duration,topics:topicPolicy(prefs,duration),checked:new Map(),
+      voices:{zh:prefs.ttsZh??'iro',ja:prefs.ttsJa??'iro'}};
+  }
+  function supports(c,language){
+    // Warm-up polling should not read and hash a WAV every second. The
+    // worker revalidates the chosen file whenever it is actually opened.
+    if(!c.checked.has(language))c.checked.set(language,available(language,c.voices[language]));
+    return c.checked.get(language);
   }
   function settings(c){
     try{
@@ -152,7 +168,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     c.warm=c.warmFailed=c.graphReady=false;
     try{
       const worker=c.voice=language==='vc-ja'?converter({signal:c.abort.signal}):
-        speech({signal:c.abort.signal,accelerated:c.accelerated,language});
+        speech({signal:c.abort.signal,accelerated:c.accelerated,language,voiceId:c.voices[language]});
       worker.ready.then(audio=>{
         if(!active(c)||c.voice!==worker)return;
         c.warm=true;c.graphReady=audio?.accelerated===true;
@@ -161,7 +177,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
   }
   function suggest(c,language){
     c.preferred=language;
-    if(prewarm&&language&&available(language))prepare(c,language);
+    if(prewarm&&language&&supports(c,language))prepare(c,language);
   }
   async function serve(c,req,res){
     if(!active(c)||!c.origin||req.headers.host!==c.host||
@@ -231,9 +247,9 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       end(res,200);
       return setTimeout(()=>{if(active(c))stop();},120).unref();
     }
-    if(path==='/api/check')return end(res,200,{remaining:c.deadline-now(),duration:maxDuration,video:c.video,...(c.desktop?{desktop:true}:{}),
+    if(path==='/api/check')return end(res,200,{remaining:c.deadline-now(),duration:c.duration,topics:c.topics,video:c.video,...(c.desktop?{desktop:true}:{}),
       autoRecord:suggestedRecording(),autoCamera:settings(c).autoCamera,
-      hybrid:available('ja'),chinese:available('zh'),...(converterAvailable()?{conversion:true}:{}),
+      hybrid:supports(c,'ja'),chinese:supports(c,'zh'),...(converterAvailable()?{conversion:true}:{}),
       preferred:c.preferred,revision:c.warmRevision});
     if(path==='/api/warm'){
       const {language='ja',revision=0}=data;
@@ -241,7 +257,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
         return end(res,400);
       if(revision<c.warmRevision||(revision>0&&revision===c.warmRevision&&language!==c.voiceLanguage))
         return end(res,409,{code:'stale'});
-      if(!(language==='vc-ja'?converterAvailable():available(language)))return end(res,503,{code:'voice'});
+      if(!(language==='vc-ja'?converterAvailable():supports(c,language)))return end(res,503,{code:'voice'});
       c.warmRevision=revision;
       prepare(c,language);
       return end(res,200,{ready:!!c.warm,failed:!!(c.voice?.closed||c.warmFailed),requestedAcceleration:c.accelerated,accelerated:!!c.graphReady});
@@ -269,13 +285,14 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
         c.box=await exchange(data.pub);
         if(!active(c)||res.destroyed)throw new Error('cancelled');
         if(converted){
-          c.conversion=conversionSession({server:c.server,origin:c.origin,
+          c.conversion=conversionSession({server:c.server,origin:c.origin,duration:c.duration,
             authorize:value=>active(c)&&equal(value,c.control),voice:c.voice,box:c.box,translate,signal:c.abort.signal,
             onFailure:()=>{if(active(c))stop('failed')}});
-        }else c.hybrid=direct?liveConversation({language,voice:c.voice,signal:c.abort.signal,translate,remember}):
-          makeConversation({language,voice:c.voice,signal:c.abort.signal,delegate,remember});
+        }else c.hybrid=direct?liveConversation({language,voice:c.voice,signal:c.abort.signal,translate,remember,duration:c.duration}):
+          makeConversation({language,voice:c.voice,signal:c.abort.signal,delegate,remember,duration:c.duration,topics:c.topics});
       }
       c.socket=await provider({key,sdp:data.sdp,context,remember,signal:c.abort.signal,delegate,hybrid:c.hybrid,
+        topicQuietMs:c.topics.quietMs,
         ...(converted?{conversion:c.conversion}:{}),
         onClosed:({graceful,turns})=>{
           if(active(c))stop(graceful?'ended':'failed');
@@ -287,14 +304,14 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
         return;
       }
       c.lastBeat=now();
-      c.deadline=c.lastBeat+maxDuration;
+      c.deadline=c.lastBeat+c.duration;
       // A stale invitation can only lose automatic recording. Never silently
       // enable it or change audio to video after the caller saw the choice.
       const requested=recordingMode(data.autoRecord);
       const confirmed=requested!=='off'&&suggestedRecording()===requested;
       // A changed setting may cancel an automatic start, never upgrade a voice answer.
       const camera=data.autoCamera===true&&autoCamera&&/^m=video /m.test(data.sdp)&&settings(c).autoCamera;
-      end(res,201,{sdp:c.socket.sdp,remaining:maxDuration,...(language?{pub:c.box.publicKey,realtime:converted||direct}:{}),
+      end(res,201,{sdp:c.socket.sdp,remaining:c.duration,...(language?{pub:c.box.publicKey,realtime:converted||direct}:{}),
         ...(converted?{conversion:true}:!language&&context.harema===true?{nativeJapanese:true}:{}),
         ...(camera?{autoCamera:true}:{}),
         ...(confirmed?{autoRecord:requested}:{})});
@@ -328,7 +345,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       if(start>=lastAttempt&&start-lastAttempt<5000)throw new Error('cooldown');
       lastAttempt=start;
     }
-    const c=current={start,warmRevision:0,desktop:desktop===true,accelerated:accelerated===true,video:video===true,deadline:start+148000,abort:new AbortController(),files:new Map(),
+    const c=current={start,...snapshot(),warmRevision:0,desktop:desktop===true,accelerated:accelerated===true,video:video===true,deadline:start+148000,abort:new AbortController(),files:new Map(),
       proof:secret(),probe:'/check/'+secret()};
     status(c,'opening');
     c.timer=setInterval(()=>expired(c),1000);
@@ -353,7 +370,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       if(c.desktop){
         c.origin='http://127.0.0.1:'+port;
       }else{
-        c.transport=await expose({port,signal,onExit:()=>{if(active(c))stop('failed');}});
+        c.transport=await expose({port,signal,duration:c.duration,onExit:()=>{if(active(c))stop('failed');}});
         if(!active(c)){c.transport.stop();throw new Error('cancelled');}
         c.origin=c.transport.origin;
       }
