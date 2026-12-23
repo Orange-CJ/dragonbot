@@ -37,9 +37,10 @@ test('Call times accept all whole values in their range, with no implicit text o
     assert(!acceptsCallOption('stopOnHide',wrong));
     assert.equal(callOptions({stopOnHide:wrong}).stopOnHide,true);
   }
-  assert.deepEqual(topicPolicy(),{enabled:true,quietMs:6000,intervalMs:30000,cooldownMs:30000,limit:30});
+  const pacing={retryMs:[30000,90000,180000],sceneGapMs:60000};
+  assert.deepEqual(topicPolicy(),{enabled:true,quietMs:6000,intervalMs:30000,cooldownMs:30000,limit:30,...pacing});
   assert.equal(topicPolicy({topicInterval:15},3600000).limit,240);
-  assert.deepEqual(topicPolicy(prefs,37*60000),{enabled:false,quietMs:7000,intervalMs:23000,cooldownMs:83000,limit:97});
+  assert.deepEqual(topicPolicy(prefs,37*60000),{enabled:false,quietMs:7000,intervalMs:23000,cooldownMs:83000,limit:97,...pacing});
   assert.equal(sessionBudget(125,3600000),500);
   assert.equal(sessionBudget(250),250);
   assert.equal(tunnelLifetime(),26*60000);

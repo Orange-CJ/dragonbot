@@ -752,10 +752,10 @@ function Sync-CallOptions {
     Update-QQVoiceHint
     $uiLiveVoices.Text="中文  $zh   ·   日语  $ja   ·   原生  $native"
     $uiVoiceHelp.Text=if(!$script:voiceClips.Count){'本机还没有可用的参考音，可以先选原生声线。'}else{'中文和日语可分别试听参考音，实际说话时会带上各自的语气。日语变声不受影响。'}
-    $uiTopicHint.Text=if($uiTopicsEnabled.IsChecked){'视频或共享屏幕时，有话题才开口，没接话就不追问。'}else{'默认关闭。通话时可以在画面上临时打开。'}
+    $uiTopicHint.Text=if($uiTopicsEnabled.IsChecked){'你没接话时她会慢下来，看到新鲜事也可以提前聊一句。'}else{'默认关闭。通话时可以在画面上临时打开。'}
     $uiLivePacing.Text=if(!$uiTopicsEnabled.IsChecked){'默认关闭，视频通话中可随时打开'}else{
         $gap=if($s.topicCooldown){"说完冷却 $(Format-CallSeconds $s.topicCooldown)"}else{'说完不额外等待'}
-        "安静 $(Format-CallSeconds $s.topicQuiet) 后，每 $(Format-CallSeconds $s.topicInterval) 判断一次，$gap"
+        "安静 $(Format-CallSeconds $s.topicQuiet) 后，判断至少间隔 $(Format-CallSeconds $s.topicInterval)，$gap"
     }
 }
 function Stop-VoiceSample {

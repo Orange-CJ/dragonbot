@@ -827,7 +827,7 @@
               <Grid>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                   <TextBlock Style="{StaticResource Label}" Text="主动搭话" VerticalAlignment="Center"/>
-                  <TextBlock Name="TopicHint" Style="{StaticResource Small}" Margin="17,0,0,0" VerticalAlignment="Center" Text="视频或共享屏幕时，有话题才开口，没接话就不追问。"/>
+                  <TextBlock Name="TopicHint" Style="{StaticResource Small}" Margin="17,0,0,0" VerticalAlignment="Center" Text="你没接话时她会慢下来，看到新鲜事也可以提前聊一句。" ToolTip="连续没接话时，通常等 30 秒、90 秒、3 分钟再考虑。出现新画面时每分钟最多提前判断一次。"/>
                 </StackPanel>
                 <CheckBox Name="TopicsEnabled" Style="{StaticResource Switch}" HorizontalAlignment="Right" ToolTip="控制下次通话的初始状态。通话中仍可随时开关。" AutomationProperties.Name="视频通话默认允许主动搭话"/>
               </Grid>
@@ -842,8 +842,8 @@
                   <TextBox Name="TopicInterval" Tag="topicInterval" Style="{StaticResource CallNumber}" AutomationProperties.Name="搭话判断间隔" ToolTip="每隔多久判断一次有没有合适的话题。间隔越短，用量可能越高。"/>
                 </StackPanel>
                 <StackPanel Grid.Column="4">
-                  <TextBlock Text="说完后冷却" Foreground="#565676" FontSize="13" Margin="1,0,0,5" ToolTip="她主动说完一句后，至少等待这么久。你没接话，她会继续等。"/>
-                  <TextBox Name="TopicCooldown" Tag="topicCooldown" Style="{StaticResource CallNumber}" AutomationProperties.Name="说完后冷却" ToolTip="她主动说完一句后，至少等待这么久。填 0 取消额外冷却。你没接话，她会继续等。"/>
+                  <TextBlock Text="说完后冷却" Foreground="#565676" FontSize="13" Margin="1,0,0,5" ToolTip="她主动说完一句后至少等这么久。看到新画面也会遵守。"/>
+                  <TextBox Name="TopicCooldown" Tag="topicCooldown" Style="{StaticResource CallNumber}" AutomationProperties.Name="说完后冷却" ToolTip="填 0 可取消额外冷却。你没接话时，她仍会逐渐放慢。"/>
                 </StackPanel>
               </Grid>
             </StackPanel>

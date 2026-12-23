@@ -89,6 +89,8 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
   // Only the phone can offer a quiet moment. Never pair an unsolicited line
   // with a fabricated user turn or reuse its camera frame for a real question.
   let topic=null,unanswered='',previousTopic='',quietUntil=0,nextTopic=0,checks=0;
+  let streak=0,ordinaryAt=0,sceneAt=0;
+  const recentRemarks=[];
   const maxTurns=sessionBudget(125,duration);
   // The phone measures playback locally. Allow for its acknowledgement
   // reaching us slightly later, without accepting immediate follow-ups.
@@ -141,6 +143,8 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
   }
   function acceptSpeech(e){
     if(!fragments.length&&!/[\p{N}\p{L}]/u.test(e.delta))return;
+    // Preserve the last aside for the reply, but restore normal pacing.
+    streak=0;ordinaryAt=0;sceneAt=0;
     resetQuiet();
     // A delayed final word can cross the silence threshold while the
     // previous frame is in flight. Cancel the draft, keep just that still.
@@ -193,9 +197,16 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
   function offerTopic(d){
     if(!begun||!camera||camera!==d.version||typeof d.id!=='string'||!/^[a-f0-9]{48}$/.test(d.id))return false;
     if(topic?.id===d.id)return true;
-    if(d.after!==feed.version||turn||staged||fragments.length||unanswered||now()<quietUntil||
-        now()<nextTopic||checks>=topics.limit||feed.type!=='idle')return false;
-    checks++;nextTopic=now()+topics.intervalMs;
+    const t=now(),scene=d.scene===true;
+    // An early check can skip only the unanswered delay. Never skip the
+    // user's quiet period, minimum interval, cooldown or total budget.
+    if(d.after!==feed.version||turn||staged||fragments.length||t<quietUntil||
+        t<nextTopic||checks>=topics.limit||feed.type!=='idle')return false;
+    if(t<ordinaryAt){
+      if(!scene||t<sceneAt)return false;
+      sceneAt=t+topics.sceneGapMs;
+    }else if(streak)ordinaryAt=t+topics.retryMs[streak-1];
+    checks++;nextTopic=t+topics.intervalMs;
     clearFrame();
     const job=turn=new AbortController();
     const slot=topic={id:d.id,timer:setTimeout(dropTopic,14000)};
@@ -204,14 +215,15 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       const frame=await requestFrame();
       if(!frame||!alive())return;
       clearFrame();
-      const result=await delegate({proactive:true,hybrid:true,language,history:history.slice(-4),
+      const result=await delegate({proactive:true,hybrid:true,language,history:history.slice(-4),scene,unanswered:streak>0,
         previousTopic,frame,screen,signal:job.signal,alive});
-      if(!alive()||!validText(result?.out,100)||result.searchQuery||result.out.trim()===previousTopic)return;
+      if(!alive()||!validText(result?.out,100)||result.searchQuery)return;
       const line=chinese?mandarinLine(result.out):result.ja;
       if(!validText(line,95)||!(chinese?/[\p{L}\p{N}]/u:/[ぁ-んァ-ヿ]/u).test(line))return;
+      const zh=chinese?line:result.out.trim();
+      if(recentRemarks.some(r=>r.zh===zh||r.line===line.trim())||streak&&/[?？]/u.test(line+zh))return;
       const sound=await voice.speak(line.trim(),result.tone,job.signal);
       if(!alive())return;
-      const zh=chinese?line:result.out.trim();
       staged={id:id(),line:line.trim(),topic:slot.id,zh,started:false};
       publish({type:'speak',id:staged.id,topic:slot.id,end:latestEnd,zh,...sound});
     })().catch(()=>{}).finally(()=>{
@@ -282,6 +294,12 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       if(topic){
         if(staged.started&&d.action==='played'){
           previousTopic=unanswered=staged.zh;
+          recentRemarks.push({zh:staged.zh,line:staged.line});
+          if(recentRemarks.length>4)recentRemarks.shift();
+          streak=Math.min(streak+1,topics.retryMs.length);
+          // The browser measures from playback end. Allow for the same
+          // slight acknowledgement delay as the normal quiet period.
+          ordinaryAt=now()+topics.retryMs[streak-1]-500;
           nextTopic=Math.max(nextTopic,now()+topics.cooldownMs);
         }
         clearTimeout(topic.timer);topic=null;

@@ -36,9 +36,10 @@ export function callOptions(data,voices){
   return prefs;
 }
 
+const retryMs=Object.freeze([30000,90000,180000]);
 export function topicPolicy(prefs={},duration=defaultDuration){
   const {topicsEnabled,topicQuiet,topicInterval,topicCooldown}=callOptions(prefs);
   const intervalMs=topicInterval*1000;
-  return {enabled:topicsEnabled,quietMs:topicQuiet*1000,intervalMs,cooldownMs:topicCooldown*1000,
+  return {enabled:topicsEnabled,quietMs:topicQuiet*1000,intervalMs,cooldownMs:topicCooldown*1000,retryMs,sceneGapMs:60000,
     limit:Math.ceil(Math.min(duration,longestDuration)/intervalMs)};
 }

@@ -49,16 +49,20 @@ function liveDirection(content){
     return true;
   }catch{return false;}
 }
+const sceneDetector=window.AstraScene?.();
 const topics=window.AstraTopics({
   ready:canChat,makeId:()=>newControl(),
-  async offer(id){
+  async offer(id,{scene,unanswered}){
     if(!hybrid||liveLocal){
       const lang=selection==='ja'||converted||nativeJapanese?'日语':'普通话';
       if(liveLocal)liveCue={id,until:performance.now()+14000};
-      return liveDirection('仅这一次主动搭话。'+(videoSource==='screen'?'他正在分享屏幕，别念屏幕里的文字。':'现在镜头开着。')+'双方刚好都安静。若有清楚有趣的细节或刚才聊到的梗，现在就用'+lang+
-        '和他随口聊一句，说完等他。没有自然的话头、他在忙、已要求安静或开始说话就保持沉默。这次机会随即失效。不要解说画面、读屏或委托任务。');
+      const reason=scene?'画面可能刚变了。只在你看清了值得吐槽的新细节时随口说句感想。滚动、切页、镜头晃动本身不值得评论。':
+        unanswered?'他没接上句话。有新的梗或确实有趣的观察才说句感想，别接着上次的话问。':'有清楚有趣的细节或刚才聊到的梗，可以随口聊一句。';
+      return liveDirection('仅这一次主动搭话。'+(videoSource==='screen'?'他正在分享屏幕，别念屏幕里的文字。':'现在镜头开着。')+reason+
+        (unanswered?'不要提问、重复、催回应或提到他的沉默。':'')+'最多一句，用'+lang+
+        '。没新意、他在忙、要求安静或开始说话时保持沉默。这次机会随即失效。不要解说画面、读屏或委托任务。');
     }
-    const result=await action({action:'topic',version:camEpoch,after:rx,id});
+    const result=await action({action:'topic',version:camEpoch,after:rx,id,scene});
     return result?.accepted===true;
   },
   withdraw(id){
@@ -69,6 +73,7 @@ const topics=window.AstraTopics({
 });
 function stopWatching(){
   clearInterval(topicClock);topics.cancel();
+  sceneDetector?.reset();
   micLevel?.close();remoteLevel?.close();micLevel=remoteLevel=null;
 }
 function watchQuiet(){
@@ -79,7 +84,14 @@ function watchQuiet(){
   topicClock=setInterval(()=>{
     const audible=remoteLevel?.audible();
     if(audible)topics.speaking();
-    topics.tick(!!(playingId||localPending||topicBusy||audible||!$('play').hidden),micLevel?.audible());
+    const busy=!!(playingId||localPending||topicBusy||audible||!$('play').hidden);
+    const mic=micLevel?.audible();
+    // The detector sees the already shared preview only. No frames leave
+    // the device through this path; an offer uses the normal call channel.
+    const visible=canChat();
+    if(!visible)sceneDetector?.reset();
+    const changed=visible&&sceneDetector?.sample($('preview'),camTrack);
+    topics.tick(busy,mic,changed,sceneDetector?.isStable);
   },150);
 }
 $('topics').onclick=()=>{
@@ -912,7 +924,7 @@ document.addEventListener('visibilitychange',()=>{
     if(camBusy==='screen'){
       if(videoSource==='camera'&&!demo)stopCamera('',false,true);
     }else if(videoSource==='screen'){
-      if(!demo)topics.cancel();
+      if(!demo){topics.cancel();sceneDetector?.reset();}
     }else if(camBusy||camTrack&&!demo)stopCamera('已停止分享镜头，回来后可手动开启');
   }
 });

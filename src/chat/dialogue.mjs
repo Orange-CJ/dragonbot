@@ -87,7 +87,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       if(!pending)state('online');
       return {out:result.out,ja:result.ja};
     },
-    async delegate({question,history,alive,hybrid=false,language='ja',signal,frame,screen=false,proactive=false,previousTopic='',opener=''}){
+    async delegate({question,history,alive,hybrid=false,language='ja',signal,frame,screen=false,proactive=false,
+      previousTopic='',opener='',scene=false,unanswered=false}){
       const version=privacyVersion,connection=generation;
       const ok=()=>canCall()&&alive()&&version===privacyVersion&&connection===generation;
       if(proactive){
@@ -97,7 +98,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
         const recent=history.slice(-4).filter(t=>restorable(t)&&!sensitive(t.user)&&!sensitive(t.assistant));
         calls++;
         const result=await ask(chatHistory(recent),'',{hybrid:true,proactive:true,language,frame,screen,signal,
-          previousTopic,web:{reason:'off'}});
+          previousTopic,scene:scene===true,unanswered:unanswered===true,web:{reason:'off'}});
         tokens+=result.tokens||0;
         if(!ok())return null;
         if(!pending)state('online');

@@ -14,10 +14,10 @@ function phone(){
   const window={};
   runInNewContext(readFileSync(new URL('../../web/call/live-topics.js',import.meta.url),'utf8'),{window});
   let ms=0,enabled=true,id=0;
-  const opened=[],closed=[];
-  const c=window.AstraTopics({now:()=>ms,makeId:()=>String(++id),offer:ref=>{opened.push(ref);return true;},
+  const opened=[],closed=[],offers=[];
+  const c=window.AstraTopics({now:()=>ms,makeId:()=>String(++id),offer:(ref,detail)=>{opened.push(ref);offers.push({ms,...detail});return true;},
     ready:()=>enabled,withdraw:ref=>closed.push(ref)});
-  return {c,opened,closed,allow:b=>enabled=b,tick:(delta,busy=false,mic=false)=>{ms+=delta;c.tick(busy,mic);}};
+  return {c,opened,closed,offers,allow:b=>enabled=b,tick:(delta,...args)=>{ms+=delta;c.tick(...args);}};
 }
 test('Mandarin transcript joins stray spaces inside words without merging English names or numbers',()=>{
   assert.equal(mandarinLine('这枚金币……是专门拿来考验我 的？'),'这枚金币……是专门拿来考验我的？');
@@ -35,17 +35,19 @@ test('No topic for audio only, mic activity or playback. Six quiet seconds for o
   tick(100);assert.deepEqual(opened,['1']);assert.ok(c.valid('1'));
   c.speaking();tick(4200,true);c.finished();tick(10000);c.caller();tick(19500);
   assert.equal(opened.length,1);
-  tick(500);assert.equal(opened.length,2);c.speaking();c.finished();tick(90000);
+  tick(500);assert.equal(opened.length,2);c.speaking();c.finished();tick(29999);
   assert.equal(opened.length,2);
   c.caller();tick(5999);assert.equal(opened.length,2);tick(1);assert.equal(opened.length,3);
 });
 test('Toggle, backgrounding, mute and resumed speech retire pending opportunities. A switch never counts as an answer',()=>{
   const {c,opened,closed,allow,tick}=phone();
+  c.configure(topicPolicy({topicInterval:15,topicCooldown:0}));
   tick(6000);c.toggle();assert.equal(c.valid('1'),false);tick(65000);assert.equal(opened.length,1);
   c.toggle();tick(6000);allow(false);tick(10);allow(true);
   tick(30000);c.caller();assert.deepEqual(closed,['1','2','3']);
-  tick(30000);c.speaking();c.finished();c.toggle();c.toggle();tick(100000);
+  tick(30000);c.speaking();c.finished();c.toggle();c.toggle();tick(29999);
   assert.equal(opened.length,4);
+  tick(1);assert.equal(opened.length,5);
 });
 test('No tight retries when an opportunity is declined. At most 30 checks even in a long call',()=>{
   const {c,opened,tick}=phone();
@@ -66,8 +68,69 @@ test('The browser separates quiet time, repeated checks and the cooldown after a
   c.speaking();tick(1000,true);c.finished();
   tick(90000);c.caller();tick(29999);assert.equal(opened.length,2);
   tick(1);assert.equal(opened.length,3);
-  c.speaking();c.finished();tick(160000);
-  assert.equal(opened.length,3,'unanswered means no follow-up even after cooldown');
+  c.speaking();c.finished();tick(119999);
+  assert.equal(opened.length,3,'explicit cooldown takes precedence over a shorter unanswered delay');
+  tick(1);assert.equal(opened.length,4);
+});
+const lively=topicPolicy({topicInterval:15,topicCooldown:0},3600000);
+test('Unanswered remarks back off from the end of playback, repeated audio events count once, and speech reopens normal pacing',()=>{
+  const {c,offers,tick}=phone();
+  c.configure(lively);
+  tick(6000);
+  for(const [n,delay] of [30000,90000,180000,180000].entries()){
+    c.speaking();tick(800,true);c.speaking();tick(400,true);c.finished();
+    tick(delay-1);assert.equal(offers.length,n+1);
+    tick(1);assert.equal(offers.at(-1).unanswered,Math.min(n+1,3));
+    assert.equal(offers.at(-1).ms-offers.at(-2).ms,1200+delay);
+  }
+  c.speaking();c.finished();tick(20000,false,true);
+  tick(10000);assert.equal(offers.length,5,'microphone noise alone does not reset unanswered count');
+  c.caller();tick(5999);assert.equal(offers.length,5);tick(1);
+  assert.equal(offers.at(-1).unanswered,0);assert.equal(offers.length,6);
+});
+test('Passing on a topic does not advance unanswered count, discard a long delay, or chase the caller',()=>{
+  const {c,offers,tick}=phone();
+  c.configure(lively);
+  tick(6000);tick(15000);assert.equal(offers.at(-1).unanswered,0);
+  c.speaking();c.finished();tick(30000);tick(15000);assert.equal(offers.length,3);
+  tick(15000);assert.equal(offers.at(-1).unanswered,1);
+  c.speaking();c.finished();tick(90000);tick(89999);assert.equal(offers.length,5);
+  tick(1);assert.equal(offers.at(-1).unanswered,2);
+});
+test('An early scene can bypass backoff once per minute, even if every shot seems new',()=>{
+  const {c,offers,tick}=phone();
+  c.configure(lively);
+  tick(6000);c.speaking();c.finished();
+  tick(12000,false,false,true);tick(2999);assert.equal(offers.length,1);
+  tick(1);assert.deepEqual(offers.at(-1),{ms:21000,scene:true,unanswered:1});
+  c.speaking();c.finished();
+  for(let i=0;i<59;i++)tick(1000,false,false,true);
+  assert.equal(offers.length,2);
+  tick(1000,false,false,true);assert.equal(offers.length,3);
+  // A pass also spends the early chance. A normal check stays due at 111s.
+  tick(15000,false,false,true);assert.equal(offers.length,3);
+  tick(15000);assert.deepEqual(offers.at(-1),{ms:111000,scene:false,unanswered:2});
+});
+test('Rapid cuts retire queued and pending visual hints, without reopening a spent exception',()=>{
+  const {c,offers,tick,closed}=phone();
+  c.configure(lively);
+  tick(6000);c.speaking();c.finished();
+  tick(3300,false,false,true); // A new shot settles but the minimum interval has not elapsed.
+  tick(2000,false,false,false,false);
+  tick(9700);assert.equal(offers.length,1);
+  tick(1000,false,false,true);assert.equal(offers.length,2);
+  tick(1200,false,false,false,false);assert.deepEqual(closed,['2']);assert(!c.valid('2'));
+  tick(13800,false,false,true);assert.equal(offers.at(-1).scene,false);
+});
+test('Scene hints never skip quiet time or cooldown and do not survive disabled sharing',()=>{
+  const {c,offers,tick,allow}=phone();
+  c.configure(topicPolicy({topicInterval:15,topicCooldown:45}));
+  tick(6000);c.speaking();c.finished();tick(45000);c.speaking();c.finished();
+  tick(30000,false,false,true);tick(14999);assert.equal(offers.length,2);
+  tick(1);assert.equal(offers.length,2,'a stale hint has expired');
+  tick(1,false,true);tick(500,false,false,true);tick(5499);assert.equal(offers.length,2);
+  allow(false);tick(1);allow(true);tick(7000);assert.equal(offers.length,2);
+  tick(1,false,false,true);assert.equal(offers.length,3);
 });
 test('Custom times apply to the actual browser clock down to the last second',()=>{
   const {c,opened,tick}=phone();
@@ -132,6 +195,46 @@ test('The deep-mode server enforces timing even when early requests skip the bro
   advance(109999);assert.equal(offer(),false);
   advance(1);assert.ok(offer());
 });
+test('Deep mode backs off for actual remarks, allows one early observation and keeps only the latest opener',async t=>{
+  const tasks=[];
+  const {c,offer,advance,find,image,ack,speaks}=await fixture(t,{topics:lively,language:'zh',delegate:async task=>{
+    tasks.push(task);return {out:task.proactive?'那只猫又换地方了。'+tasks.length:'看到了。',tone:'warm'};
+  }});
+  const play=async scene=>{
+    assert.ok(offer({scene}));
+    assert.ok(await image(await find('frame')));
+    const result=await find('speak');
+    ack(result);return result;
+  };
+  await play(false);
+  advance(14999);assert(!offer({scene:true}));
+  advance(1);assert(!offer());assert(!offer({scene:'true'}));
+  await play(true);
+  assert.equal(tasks[1].scene,true);assert.equal(tasks[1].unanswered,true);
+  assert.equal(tasks[1].previousTopic,'那只猫又换地方了。1');
+  advance(59000);assert(!offer({scene:true}));
+  advance(1000);assert(!offer());await play(true);
+  advance(179000);assert(!offer());advance(1000);
+  const last=await play(false);
+  assert.equal(speaks.length,4);assert.deepEqual(c.resume(),[]);
+  c.listen(fragment('我也看到了。'));assert.ok(await image(await find('frame')));
+  ack(await find('speak'));assert.equal(tasks[4].opener,last.zh);
+  assert.deepEqual(c.resume(),[{user:'我也看到了。',assistant:'看到了。'}]);
+  advance(15000);await play(false);
+  assert.equal(tasks[5].unanswered,false);
+});
+test('Deep-mode retries cannot repeat an aside or ask another question while waiting for a reply',async t=>{
+  const results=[line,{out:'看到新的了。',ja:'見えるかな？'},line,{out:'头顶那本书变成帽子了。',ja:'本が帽子になったよ。'}];
+  const {c,offer,advance,find,image,ack,speaks}=await fixture(t,{topics:lively,delegate:async()=>results.shift()});
+  assert.ok(offer());await image(await find('frame'));ack(await find('speak'));
+  for(let i=0;i<2;i++){
+    advance(20000);assert(!offer());
+    advance(10000);assert.ok(offer());await image(await find('frame'));await find('idle');
+  }
+  assert.equal(speaks.length,1);
+  advance(30000);assert.ok(offer());await image(await find('frame'));ack(await find('speak'));
+  assert.equal(speaks.length,2);assert.deepEqual(c.resume(),[]);
+});
 for(const language of ['zh','ja'])test('Fresh '+language+' topic, one frame, no fake pair, next reply knows what she said',async t=>{
   const {c,asked,offer,image,ack,speaks,advance,find}=await fixture(t,{language});
   for(const bad of [{version:0},{after:0},{id:'x'},{version:2}])assert.equal(offer(bad),false);
@@ -142,7 +245,7 @@ for(const language of ['zh','ja'])test('Fresh '+language+' topic, one frame, no 
   assert.equal(asked.length,1);assert.equal(asked[0].question,undefined);
   assert.equal(asked[0].frame,'only-this-frame');assert.equal(asked[0].language,language);
   assert.equal(speaks[0],language==='ja'?line.ja:line.out);
-  ack(m);assert.deepEqual(c.resume(),[]);advance(90000);assert.equal(offer(),false);
+  ack(m);assert.deepEqual(c.resume(),[]);advance(29000);assert.equal(offer(),false);
   c.listen(fragment('喜欢呀。'));assert.ok(await image(await find('frame')));
   ack(await find('speak'));assert.equal(asked[1].opener,line.out);
   assert.deepEqual(c.resume(),[{user:'喜欢呀。',assistant:'知道啦。'}]);
@@ -217,8 +320,10 @@ test('Optional glimpse uses only the call, one low-resolution image and no priva
   assert.match(raw,/镜头里有只猫/);assert.match(raw,/保持安静/);
   const images=payload.input.flatMap(i=>Array.isArray(i.content)?i.content:[]).filter(p=>p.type==='input_image');
   assert.equal(images.length,1);assert.equal(images[0].detail,'low');
-  assert.equal((await hooks.delegate({...data,screen:true})).out,line.out);
+  assert.equal((await hooks.delegate({...data,screen:true,scene:true,unanswered:true})).out,line.out);
   assert.match(JSON.stringify(payload),/电脑画面/);
+  assert.match(JSON.stringify(payload),/画面可能刚换过/);
+  assert.match(JSON.stringify(payload),/不要提问/);
   assert.equal(payload.store,false);assert.equal(payload.tools,undefined);assert.equal(external,0);
   assert.doesNotMatch(JSON.stringify(payload),/不该传递的偏好|某段旧私聊|一段旧回答/);
 });

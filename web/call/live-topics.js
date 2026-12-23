@@ -1,9 +1,10 @@
 'use strict';
 
-// Phone-side pacing, shared by both local voices and native WebRTC. Times
-// use a monotonic clock. Only a real answer from the caller reopens a topic.
+// All modes share the same monotonic clock. nextAt enforces user settings;
+// ordinaryAt is the extra delay for unanswered remarks only.
 window.AstraTopics=function({offer,withdraw,ready,now=()=>performance.now(),makeId}){
-  let enabled=true,quietAt=now(),nextAt=0,pending=null,waiting=false,checks=0,loudSince=null;
+  let enabled=true,quietAt=now(),nextAt=0,pending=null,checks=0,loudSince=null;
+  let ordinaryAt=0,unanswered=0,sceneUntil=0,sceneAt=0,sceneGapMs=60000,retryMs=[30000,90000,180000];
   let quietMs=6000,intervalMs=30000,cooldownMs=30000,limit=30,configured=false;
   function configure(policy){
     if(configured||checks||!policy)return;
@@ -13,47 +14,73 @@ window.AstraTopics=function({offer,withdraw,ready,now=()=>performance.now(),make
     quietMs=within(policy.quietMs,3000,60000,quietMs);
     intervalMs=within(policy.intervalMs,15000,300000,intervalMs);
     cooldownMs=within(policy.cooldownMs,0,600000,cooldownMs);
+    sceneGapMs=within(policy.sceneGapMs,60000,600000,sceneGapMs);
+    if(Array.isArray(policy.retryMs)&&policy.retryMs.length===3&&
+       policy.retryMs.every((n,i,a)=>Number.isSafeInteger(n)&&n>=15000&&n<=600000&&(!i||n>=a[i-1])))
+      retryMs=policy.retryMs.slice();
     limit=within(policy.limit,1,240,limit);
     quietAt=now();
   }
   function cancel(){
-    quietAt=now();loudSince=null;
+    quietAt=now();loudSince=null;sceneUntil=0;
     const old=pending;pending=null;
     if(old)withdraw(old.id);
   }
   function caller(){
-    waiting=false;cancel();
+    unanswered=0;ordinaryAt=0;sceneAt=0;cancel();
   }
   function speaking(){
-    quietAt=now();
-    if(pending){waiting=true;pending=null;}
+    if(pending){
+      if(now()<pending.until)unanswered=Math.min(unanswered+1,retryMs.length);
+      pending=null;
+    }
     // Native playback has no explicit finish acknowledgement. Its level
     // meter and transcript keep the cooldown anchored to the last sound.
-    if(waiting)nextAt=Math.max(nextAt,quietAt+cooldownMs);
+    finished();
   }
   function finished(){
     quietAt=now();
-    if(waiting)nextAt=Math.max(nextAt,quietAt+cooldownMs);
+    if(unanswered){
+      nextAt=Math.max(nextAt,quietAt+cooldownMs);
+      ordinaryAt=quietAt+retryMs[unanswered-1];
+    }
   }
   function valid(id){
     return enabled&&!!pending&&pending.id===id&&ready()&&now()<pending.until;
   }
-  function tick(busy=false,mic=false){
+  function tick(busy=false,mic=false,changed=false,stable=true){
     const t=now();
     if(!enabled||!ready()){cancel();return;}
     // Silence can be a deliberate pass. Don't ping Live again just to expire it.
     if(pending&&t>=pending.until)pending=null;
+    // A settled change may arrive before the quiet/interval gates open.
+    // Never hold one through a long cooldown or reuse it for another offer.
+    if(!stable){
+      sceneUntil=0;
+      if(pending?.scene)cancel();
+    }else if(changed&&!pending&&!mic&&!busy&&t>=sceneAt)sceneUntil=t+15000;
     // Protect the gap before recognition catches up with a new speaker.
     // Brief noise only delays an opportunity, never stops an audible reply.
     loudSince=mic?(loudSince??t):null;
     if(mic&&pending&&t-loudSince>=300){cancel();return;}
     if(busy||mic){quietAt=t;return;}
-    if(waiting||pending||t<nextAt||t-quietAt<quietMs||checks>=limit)return;
+    if(pending||t<nextAt||t-quietAt<quietMs||checks>=limit)return;
+    const scene=t<sceneUntil;
+    if(t<ordinaryAt){
+      if(!scene||t<sceneAt)return;
+      // Charge for the opportunity even when the model passes. A video
+      // with a succession of long, static shots cannot bypass every delay.
+      sceneAt=t+sceneGapMs;
+    }
+    sceneUntil=0;
     const id=makeId();
-    pending={id,until:t+14000};
+    pending={id,scene,until:t+14000};
     nextAt=t+intervalMs;checks++;
+    // A silent decision shouldn't collapse back to frequent checks, or
+    // count as another unanswered line. A fresh scene gets one opportunity.
+    if(unanswered&&t>=ordinaryAt)ordinaryAt=t+retryMs[unanswered-1];
     try{
-      Promise.resolve(offer(id)).then(ok=>{
+      Promise.resolve(offer(id,{scene,unanswered})).then(ok=>{
         if(!ok&&pending?.id===id)cancel();
       },()=>{if(pending?.id===id)cancel();});
     }catch{cancel();}

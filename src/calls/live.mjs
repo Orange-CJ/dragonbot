@@ -37,6 +37,7 @@ const files=new Map([
   ['/phone.js',['live-client.js','text/javascript; charset=utf-8']],
   ['/voice-stream.js',['live-vc-client.js','text/javascript; charset=utf-8']],
   ['/topics.js',['live-topics.js','text/javascript; charset=utf-8']],
+  ['/scene.js',['live-scene.js','text/javascript; charset=utf-8']],
   ['/record.js',['live-record.js','text/javascript; charset=utf-8']],
   ['/film.js',['live-film.js','text/javascript; charset=utf-8']],
   ['/pcm.js',['live-pcm.js','text/javascript; charset=utf-8']],
