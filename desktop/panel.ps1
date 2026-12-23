@@ -292,8 +292,11 @@ function Sync-Statistics {
     $uiBiliPost.IsChecked=[bool]$s.biliComments
     $uiProactive.IsChecked=[bool]$s.proactive
     $uiMulti.IsChecked=[bool]$s.multiReply
-    $uiQQVoice.IsChecked=[bool]$s.qqVoice
-    $uiQQVoiceCaption.IsChecked=$s.qqVoiceCaption -ne $false
+    $script:syncVoiceSwitches=$true
+    try{
+        $uiQQVoice.IsChecked=[bool]$s.qqVoice
+        $uiQQVoiceCaption.IsChecked=$s.qqVoiceCaption -ne $false
+    }finally{$script:syncVoiceSwitches=$false}
     $uiBrowse.IsChecked=if($null -eq $s.browsePreference){[bool]$s.browseEnabled}else{[bool]$s.browsePreference}
     $uiWebAuto.IsChecked=$s.webMode -eq 'auto'
     $uiWebManual.IsChecked=$s.webMode -eq 'manual'
@@ -1318,8 +1321,17 @@ $window.Add_KeyDown({
 $uiProactive.Add_Click({Send-Preference 'proactive' ([bool]$uiProactive.IsChecked)})
 $uiBrowse.Add_Click({Send-Preference 'browsePreference' ([bool]$uiBrowse.IsChecked)})
 $uiMulti.Add_Click({Send-Preference 'multiReply' ([bool]$uiMulti.IsChecked)})
-$uiQQVoice.Add_Click({Send-Preference 'qqVoice' ([bool]$uiQQVoice.IsChecked)})
-$uiQQVoiceCaption.Add_Click({Send-Preference 'qqVoiceCaption' ([bool]$uiQQVoiceCaption.IsChecked)})
+# The WPF accessibility toggle changes IsChecked without raising Click.
+# Handle both input paths once, excluding refreshes and failed-write rollback.
+function Set-QQVoiceSwitch($sender){
+    if($script:syncVoiceSwitches -or !$script:hasReport -or !$sender.IsEnabled){return}
+    $name=if($sender -eq $uiQQVoice){'qqVoice'}else{'qqVoiceCaption'}
+    Send-Preference $name ([bool]$sender.IsChecked)
+}
+foreach($field in @($uiQQVoice,$uiQQVoiceCaption)){
+    $field.Add_Checked({param($sender,$e) Set-QQVoiceSwitch $sender})
+    $field.Add_Unchecked({param($sender,$e) Set-QQVoiceSwitch $sender})
+}
 $uiQQVoiceSettings.Add_Click({Show-View 'LiveOptions';$uiViewport.ScrollToEnd()})
 $uiWebAuto.Add_Click({Send-Preference 'webMode' 'auto'})
 $uiWebManual.Add_Click({Send-Preference 'webMode' 'manual'})
