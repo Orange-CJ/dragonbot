@@ -10,16 +10,17 @@ import {ExaError} from '../search/exa.mjs';
 import {createContext,readDigest,tailStart} from '../memory/context.mjs';
 import {webPlan,webMode,webSummary,searchEngine,engineName,groundExa,wantsCitation,wantsDetail,casualReply,repeatSources,validateQuery,unsafeSearch,noSources,rejectedLink,voicedSearch} from '../search/web.mjs';
 import {planReply,pauseMs,typingPause,multiCommand,multiEnabled,preview} from './replies.mjs';
+import {voiceLine} from './voice-reply.mjs';
 import {createRecall,showNotes} from '../memory/recall.mjs';
 import {introduction} from './persona.mjs';
 import {pictures,PictureError} from './vision.mjs';
 import {history as chatHistory,initial,daily,delay,eligible,context,outreach,browsing,canBrowse,inWindow,looksSecret,sensitive,learn,command,describe,savedTurns,restorable} from '../memory/memory.mjs';
-const help='我是 Astra，住在山顶天文台的银龙。照片、梗图和 GIF 都可以发给我。\n/B站  刷视频、指定分区或发 BV 号聊梗\n/B站 状态  查看小号、分享、回复和评论开关\n/B站 最近  最近看过的片单\n想听声音就说「打个电话吧」，想让我看看就说「咱们视频一下」\n/通话 或 /视频通话  默认日语，也可选中文、原生或日语变声\n/中文通话 或 /中文视频通话  直接准备中文声线\n在电脑「通话中心」里可直接拨号、切换实时或深度、设置手机接听时是否开镜头\n/原版通话  这次关闭日语加速\n/声线  查看和切换可用原生声线，Harema 说日语，Marin 说普通话\n/挂断  挂断或取消邀请\n/搜索 关键词  查公开资料\n/搜索引擎  查看或切换 Exa 和 OpenAI\n/出处  看刚才那条的来源\n/联网  查看搜索模式，支持 开、手动、关\n/人格  让我自我介绍\n/记忆 [页码]  查看长期记忆\n/回忆 主题  搜索相关记忆\n/记住 内容  固定一条偏好\n/忘记 编号  删除一条\n/上下文  查看原话、摘要和缓存用量\n/摘要  查看本机对话摘要\n/清空  清空近期上下文\n/清空记忆  删除全部记忆前确认\n/连发 开 或 /连发 关\n/连发 测试  试试三条消息\n/主动  查看主动聊天状态\n/主动 开 或 /主动 关\n/主动联网 开 或 /主动联网 关\n/状态  查看连接及用量';
+const help='我是 Astra，住在山顶天文台的银龙。照片、梗图和 GIF 都可以发给我。\n/B站  刷视频、指定分区或发 BV 号聊梗\n/B站 状态  查看小号、分享、回复和评论开关\n/B站 最近  最近看过的片单\n想听声音就说「打个电话吧」，想让我看看就说「咱们视频一下」\n/通话 或 /视频通话  默认日语，也可选中文、原生或日语变声\n/中文通话 或 /中文视频通话  直接准备中文声线\n在电脑「通话中心」里可直接拨号、切换实时或深度、设置手机接听时是否开镜头\n/原版通话  这次关闭日语加速\n/语音回复 开 或 关  日语语音条\n/附带中文 开 或 关  语音后另发一条中文\n/声线  查看和切换可用原生声线，Harema 说日语，Marin 说普通话\n/挂断  挂断或取消邀请\n/搜索 关键词  查公开资料\n/搜索引擎  查看或切换 Exa 和 OpenAI\n/出处  看刚才那条的来源\n/联网  查看搜索模式，支持 开、手动、关\n/人格  让我自我介绍\n/记忆 [页码]  查看长期记忆\n/回忆 主题  搜索相关记忆\n/记住 内容  固定一条偏好\n/忘记 编号  删除一条\n/上下文  查看原话、摘要和缓存用量\n/摘要  查看本机对话摘要\n/清空  清空近期上下文\n/清空记忆  删除全部记忆前确认\n/连发 开 或 /连发 关\n/连发 测试  试试三条消息\n/主动  查看主动聊天状态\n/主动 开 或 /主动 关\n/主动联网 开 或 /主动联网 关\n/状态  查看连接及用量';
 function pictureSummary(response){
   const scene=response?.scene;
   return typeof scene==='string'&&!sensitive(scene)?scene.slice(0,180):'';
 }
-export function createDialogue({owner,setOwner,send,bili,voiceFactory,ttsVoices=[],silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,contextPolicy,search,exa,readExa,composeSearch,publishSources=()=>{},report,openStorage,readImages,recall=createRecall(),now=Date.now,pause=typingPause}){
+export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceReplies,ttsVoices=[],silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,contextPolicy,search,exa,readExa,composeSearch,publishSources=()=>{},report,openStorage,readImages,recall=createRecall(),now=Date.now,pause=typingPause}){
   const profiles=[silverVoice,frostVoice,sugarVoice];
   let session=[],lastLinks=[],calls=0,tokens=0,handled=0,pending=0,queue=Promise.resolve(),lastWarning=0;
   let lastHits=0,data,storage,fault=false,online=false,busy=false,serial=0,outbound;
@@ -31,6 +32,23 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,ttsVoices=
   // or settings endpoint. Only a fresh, filtered QQ snapshot seeds a call.
   let privacyVersion=0,callQuestion=null;
   const canCall=()=>online&&!!owner&&!!data&&!fault;
+  let qqVoiceIssue='';
+  const japaneseId=()=>callOptions(data,ttsVoices).ttsJa;
+  const voiceReady=()=>!!voiceReplies?.supports(japaneseId());
+  const qqVoiceOn=()=>data?.qqVoice===true;
+  const withCaption=()=>data?.qqVoiceCaption!==false;
+  function syncSpeaker(){
+    voiceReplies?.select(canCall()&&qqVoiceOn()&&voiceReady()?japaneseId():null);
+  }
+  function updateVoice(name,value){
+    if(name==='qqVoice'&&value&&!voiceReady())return 'invalid';
+    if(!save({...data,[name]:value}))return 'storage';
+    if(name==='qqVoice'){
+      qqVoiceIssue='';
+      syncSpeaker();
+    }
+    return 'ok';
+  }
   const callPreferences=()=>({callMode:callMode(data?.callMode),cameraMode:cameraMode(data?.cameraMode)});
   const allowVoiceWeb=()=>webMode(data)==='auto'&&searchEngine(data)==='exa'&&!!exa&&!!readExa;
   const voice=voiceFactory?.({
@@ -240,6 +258,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,ttsVoices=
       browsePreference:data?.browseEnabled!==false,browseEnabled:!!data&&browsing(data),browsed:data?.browsed??0,browseLimit:outreach.lookups,
       ...(bili&&data?{biliEnabled:biliOptions(data).enabled,biliSharing:biliOptions(data).sharing,biliReplies:biliOptions(data).replies,biliComments:biliOptions(data).comments,biliCount:data.biliLog?.length||0}:{}),
       ...callPreferences(),...callOptions(data,ttsVoices),autoRecord:recordingMode(data?.autoRecord),
+      qqVoice:qqVoiceOn(),qqVoiceCaption:withCaption(),qqVoiceReady:voiceReady(),qqVoiceIssue,qqVoicePhase:voiceReplies?.phase??'off',
       voiceChoice:effectiveVoice(data,...profiles),hasSilver:!!silverVoice,hasFrost:!!frostVoice,hasSugar:!!sugarVoice,
       result:data?.lastResult??'',...extra});
   }
@@ -255,6 +274,11 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,ttsVoices=
     if(pending||busy)return 'busy';
     const next={...data};
     const toggle=value===true?'开':value===false?'关':null;
+    if(toggle&&(name==='qqVoice'||name==='qqVoiceCaption')){
+      const result=updateVoice(name,value);
+      if(result==='ok')state('preferences');
+      return result;
+    }
     if(bili&&toggle&&['biliEnabled','biliSharing','biliReplies','biliComments'].includes(name))next[name]=value;
     else if(name==='multiReply'&&toggle)multiCommand(next,'/连发 '+toggle);
     else if(name==='proactive'&&toggle)command(next,'/主动 '+toggle,now());
@@ -276,6 +300,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,ttsVoices=
     }else return 'invalid';
     const before=data;
     if(!save(next))return 'storage';
+    if(name==='ttsJa'){qqVoiceIssue='';syncSpeaker();}
     bili?.changed(before,next);
     state('preferences');
     return 'ok';
@@ -294,10 +319,11 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,ttsVoices=
       save();
     }catch{fault=true;}
   }
-  function ready(){online=true;load();state(owner?'online':'pair',owner?{}:{pin});if(canCall())bili?.start(owner,()=>data,meterBili);}
+  function ready(){online=true;load();syncSpeaker();state(owner?'online':'pair',owner?{}:{pin});if(canCall())bili?.start(owner,()=>data,meterBili);}
   // Only a verified incoming owner message can interrupt a pending chat bubble.
   function disconnect(){
     bili?.stop();stopCall(true);
+    voiceReplies?.close();
     lastLinks=[];online=false;
     generation++;
     serial++;
@@ -309,8 +335,35 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,ttsVoices=
     data.browseHistory=[];data.sharedPages=[];data.biliLog=[];bili?.clear();
     session=[];lastHits=0;data.follow=null;data.previous='';data.digest=null;memory.reset();
   }
-  async function reply(msg,value,{split=false,version=serial,connection=generation,checkpoint,withoutLinks}={}){
+  async function reply(msg,value,{split=false,version=serial,connection=generation,checkpoint,withoutLinks,spoken}={}){
     const {parts,natural,late}=planReply(value,split&&version===serial);
+    let firstSeq=1;
+    if(spoken&&parts.length===1&&version===serial&&canCall()&&!voice?.busy){
+      const ctl=typing=new AbortController();
+      const caption=withCaption();
+      state('speaking');
+      let prepared;
+      try{prepared=await voiceReplies.prepare(msg.replyTarget,japaneseId(),spoken,ctl.signal);}
+      finally{typing=null;}
+      if(connection!==generation||!canCall())return '';
+      if(prepared.issue)qqVoiceIssue=prepared.issue;
+      if(prepared.send&&!ctl.signal.aborted&&version===serial&&!voice?.busy){
+        // Only a definite refusal may fall back to text after a send attempt.
+        // A timeout or missing receipt must never trigger a duplicate message.
+        const sent=await prepared.send();
+        if(connection!==generation)return '';
+        if(sent===true){
+          handled++;bubbles++;qqVoiceIssue='';
+          // The Chinese rendering represents both bubbles, including when
+          // visible subtitles are off. Checkpoint before the second send.
+          if(checkpoint&&!checkpoint(parts[0],!caption))return parts[0];
+          if(caption){await send(msg.replyTarget,parts[0],2);bubbles++;}
+          return parts[0];
+        }
+        if(sent!==false)throw Error('voice delivery unknown');
+        firstSeq=2;qqVoiceIssue='rejected';
+      }
+    }
     let delivered='';
     for(let i=0;i<parts.length;i++){
       if(connection!==generation)break;
@@ -327,7 +380,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,ttsVoices=
         if(ctl.signal.aborted||version!==serial||elapsed<0||elapsed>ms+5000)break;
       }
       let confirmed=parts[i];
-      try{await send(msg.replyTarget,confirmed,i+1);}
+      try{await send(msg.replyTarget,confirmed,i+firstSeq);}
       catch(e){
         if(!withoutLinks||parts.length!==1||!rejectedLink(e)||connection!==generation)throw e;
         confirmed=withoutLinks;
@@ -488,6 +541,19 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,ttsVoices=
       await reply(msg,'这是私人通话链接，别转发哦。想重新接通，先发 /挂断，再发 /通话。',{version,connection});
       return state('online');
     }
+    const speechCommand=!images.length&&/^\/(语音回复|附带中文)\s*(开|关|状态)?$/.exec(text);
+    if(speechCommand){
+      const [,option,change]=speechCommand;
+      const name=option==='语音回复'?'qqVoice':'qqVoiceCaption';
+      const result=change==='开'||change==='关'?updateVoice(name,change==='开'):'ok';
+      const status='日语语音回复'+(qqVoiceOn()?'已开':'已关')+'，附带中文'+(withCaption()?'已开':'已关')+'。';
+      const answer=result==='storage'?'没能保存，检查一下电脑上的 Astra。':
+        result==='invalid'?'电脑上还没有可用的日语声线，先用文字聊吧。':
+        status+(qqVoiceOn()&&!voiceReady()?'日语声线暂不可用，先用文字聊。':'')+
+        (!change||change==='状态'?'\n/语音回复 开 或 关\n/附带中文 开 或 关':'');
+      await reply(msg,answer,{version,connection});
+      return state('online');
+    }
     if(!images.length&&/^\/声线/i.test(text)){
       const arg=text.slice(3).trim().toLowerCase();
       const choice=voiceKey(arg);
@@ -563,7 +629,10 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,ttsVoices=
     recent.push(ms);
     lastLinks=[];
     const ctx=context(data,ms,'chat');
-    ctx.multiReply=multiEnabled(data);
+    if(qqVoiceOn()&&voiceReady()&&!voice?.busy&&!text.startsWith('/')&&!sensitive(text)&&!web.direct){
+      ctx.qqVoice=true;
+    }
+    ctx.multiReply=multiEnabled(data)&&!ctx.qqVoice;
     ctx.web=web;
     ctx.callSupport=!!(plain&&canCall()&&!web.direct&&!web.explicit&&!web.caption&&mentionsCall(text));
     ctx.callSkill=ctx.callSupport&&callCandidate(text);
@@ -630,6 +699,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,ttsVoices=
       state(searching?'webError':'apiError',{http:Number(e.http)||0});return;
     }
     if(connection!==generation)return;
+    const spoken=ctx.qqVoice&&!searching?voiceLine(response):null;
+    const original=response.out;
     if(!searching)response=casualReply(response);
     const scene=pictureSummary(response);
     const label=images.length?'[用户发图，以下是画面描述，仅作参考。'+scene+']\n':'';
@@ -638,6 +709,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,ttsVoices=
     const turn={user:label+text,assistant:''};
     let kept=false;
     const delivered=await reply(msg,response,{
+      spoken:response.out===original?spoken:null,
       split:ctx.multiReply,version,connection,withoutLinks:searching?response.withoutLinks:undefined,
       checkpoint(sent,complete){
         if(!turn.assistant){

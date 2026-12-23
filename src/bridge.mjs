@@ -12,6 +12,8 @@ import { createDialogue } from './chat/dialogue.mjs';
 import { createExa } from './search/exa.mjs';
 import { answer,searchWeb,readExa,composeSearch,countInput,summarize,biliModel } from './chat/model.mjs';
 import { sendQQ } from './chat/replies.mjs';
+import {uploadQQVoice} from './chat/qq-voice.mjs';
+import {createVoiceReplies} from './chat/voice-reply.mjs';
 import { readPictures } from './chat/vision.mjs';
 import { createRecall } from './memory/recall.mjs';
 import { openVault } from './memory/vault.mjs';
@@ -63,9 +65,13 @@ function connect(login){
   // Private one-time panel message. Never add the file catalog to call
   // context, status.json, model instructions or the phone API.
   emit('callMenu',{ranges:callRanges,voices:ttsVoices});
-  const dialogue=createDialogue({bili,ttsVoices:ttsVoices.map(({id})=>({id})),
+  const voiceReplies=createVoiceReplies({upload:(target,clip)=>uploadQQVoice(bot,target,clip),
+    onPhase:phase=>emit('qqSpeech',{phase})});
+  const dialogue=createDialogue({bili,voiceReplies,ttsVoices:ttsVoices.map(({id})=>({id})),
     owner:login.userOpenid,recall,silverVoice:readSilver(folder),frostVoice:readFrost(folder),sugarVoice:readSugar(folder),
     voiceFactory:hooks=>createCalls({key,...hooks,prewarm:true,onStatus:(phase,url,local)=>{
+      if(phase==='opening')voiceReplies.call(true);
+      if(['ended','expired','failed'].includes(phase))voiceReplies.call(false);
       // Only the panel's private pipe receives the loopback capability.
       if(local?.desktop)emit('liveStatus',{phase,desktop:true,video:local.video,...(url?{localUrl:url}:{})});
       else emit('liveStatus',{phase,...(url?{matrix:matrixOf(url)}:{})});

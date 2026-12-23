@@ -130,7 +130,7 @@ test('A corrupted dependency or malformed release id is rejected before disturbi
 test('Refuse an active conversation, invitation, video call, login or unconfirmed preference update', async t => {
   const {paths, a} = setup(t);
   const host = fakeHost();
-  for (const state of [{phase: 'thinking'}, {phase: 'typing'}, {busy: true}, {callPhase: 'opening'}, {callPhase:'ready'},
+  for (const state of [{phase: 'thinking'}, {phase: 'typing'}, {phase:'speaking'}, {busy: true}, {callPhase: 'opening'}, {callPhase:'ready'},
                        {callPhase:'connecting'}, {callPhase:'active'}, {biliPhase:'scanned'}, {biliPhase:'checking'}]) {
     host.state = state;
     await assert.rejects(activate(paths, a, host, quiet));

@@ -154,6 +154,7 @@ function Write-State([string]$phase) {
 }
 $script:statNames='handled','bubbles','multiReply','webMode','searches','searchEngine','exaCalls','webCalls','calls','tokens','notes','turns','contextTurns','contextChars','contextWindow','contextTrigger','estimatedHistory','summaryTurns','compressions','lastInput','lastCached','lastWritten','lastTurns','lastMode','allInput','allCached','allWritten','temporary','summaryFailed','retrieval','hits','proactive','waiting','pushed','pushLimit','browsed','browseLimit','browseEnabled','result','code','browsePreference','voiceChoice','callMode','cameraMode','autoRecord','hasSilver','hasFrost','hasSugar','biliEnabled','biliSharing','biliReplies','biliComments','biliCount'
 $script:statNames+=@('callMinutes','topicsEnabled','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')
+$script:statNames+=@('qqVoice','qqVoiceReady','qqVoiceCaption','qqVoiceIssue','qqVoicePhase')
 # Keep the usual Windows caption behavior while drawing the header into the title bar.
 $chrome=[Windows.Shell.WindowChrome]::new()
 $chrome.GlassFrameThickness='0'
@@ -169,13 +170,14 @@ function Fit-Panel([double]$width,[double]$height){
     $uiCanvasRoot.LayoutTransform=[Windows.Media.ScaleTransform]::new($scale,$scale)
     $hero=[Math]::Min(238.0,[Math]::Max(140.0,[Math]::Floor($window.Height/$scale-478)))
     if($script:state -in @('qr','refresh')){$hero=[Math]::Min(165.0,$hero)}
-    if($script:tab -in @('Live','LiveOptions')){$hero=[Math]::Min(140.0,$hero)}
+    $dense=$script:tab -in @('Live','LiveOptions','Settings')
+    if($dense){$hero=[Math]::Min(140.0,$hero)}
     $uiHeroRow.Height=[Windows.GridLength]::new($hero)
     $chrome.CaptionHeight=$hero*$scale
     $compact=$window.Height/$scale -lt 620
     $uiMetricsRow.Height=if($compact){76}else{90}
     foreach($row in @($uiQuickRow1,$uiQuickRow2,$uiQuickRow3)){$row.MinHeight=if($compact){62}else{69}}
-    $uiViewPadding.Margin=if($script:tab -in @('Live','LiveOptions')){'24,10,24,10'}elseif($compact){'22,12,22,12'}else{'24,18,24,18'}
+    $uiViewPadding.Margin=if($dense){'24,10,24,10'}elseif($compact){'22,12,22,12'}else{'24,18,24,18'}
     $uiMeta.Visibility=if($hero -lt 183){'Collapsed'}else{'Visible'}
     $uiWordmark.FontSize=if($hero -lt 184){35}else{46}
     # Keep the optional banner at its original aspect ratio in compact layouts.
@@ -207,7 +209,7 @@ $script:sampleKind=''
 $script:preferences=@($uiProactive,$uiMulti,$uiWebAuto,$uiWebManual,$uiWebOff,$uiEngineExa,$uiEngineOpen,$uiBrowse,$uiVoiceSilver,$uiVoiceFrost,$uiVoiceSugar,$uiVoiceMarin,$uiVoiceHarema,$uiModeLive,$uiModeDeep,$uiCameraOn,$uiCameraInvite,$uiCameraOff,$uiRecordOff,$uiRecordAudio,$uiRecordVideo,$uiBiliEnable,$uiBiliShare,$uiBiliReply,$uiBiliPost)
 $script:needsConnection=@('loading','qr','refresh','pair','noKey','badLogin','badScan','badVault','blocked','failed','noNode','noDeps','disconnected','memoryError','retry','connecting')
 $script:errorStates=@('pictureError','pushError','browseBlocked','webError','apiError','sendError','noSources')
-$script:working=@('thinking','searching','reading','compressing','viewing','typing','considering','biliReading')
+$script:working=@('thinking','searching','reading','compressing','viewing','typing','speaking','considering','biliReading')
 function Show-Feedback([string]$text,[bool]$problem=$false){
     $uiFooterText.Text=$text
     $uiFooterText.Foreground=if($problem){'#A73E34'}else{'#16715E'}
@@ -221,7 +223,7 @@ function Clear-Feedback {
 function Show-View([string]$name,[bool]$reset=$true){
     if($name -eq 'Help' -and $script:tab -ne 'Help'){$script:back=$script:tab}
     if($name -ne 'LiveOptions' -and $script:sample){Stop-VoiceSample}
-    $refit=($name -in @('Live','LiveOptions')) -ne ($script:tab -in @('Live','LiveOptions'))
+    $refit=$name -ne $script:tab
     $script:tab=$name
     if($refit){Fit-WorkArea}
     $uiHomeTab.IsChecked=$name -eq 'Home'
@@ -259,6 +261,8 @@ function Set-Available {
     $uiVoiceFrost.IsEnabled=$canEdit -and [bool]$script:stats.hasFrost
     $uiVoiceSilver.IsEnabled=$canEdit -and [bool]$script:stats.hasSilver
     $uiBrowse.IsEnabled=$canEdit -and $script:stats.proactive -and $script:stats.webMode -eq 'auto'
+    $uiQQVoice.IsEnabled=$canEdit -and ($script:stats.qqVoiceReady -or $script:stats.qqVoice)
+    $uiQQVoiceCaption.IsEnabled=$canEdit -and [bool]$script:stats.qqVoice
     $uiUsageTab.IsEnabled=$script:connected
     $uiGoLinks.IsEnabled=$script:connected
     $uiReconnect.IsEnabled=$script:state -notin @('loading','connecting') -and !$script:pendingUpdate
@@ -288,6 +292,8 @@ function Sync-Statistics {
     $uiBiliPost.IsChecked=[bool]$s.biliComments
     $uiProactive.IsChecked=[bool]$s.proactive
     $uiMulti.IsChecked=[bool]$s.multiReply
+    $uiQQVoice.IsChecked=[bool]$s.qqVoice
+    $uiQQVoiceCaption.IsChecked=$s.qqVoiceCaption -ne $false
     $uiBrowse.IsChecked=if($null -eq $s.browsePreference){[bool]$s.browseEnabled}else{[bool]$s.browsePreference}
     $uiWebAuto.IsChecked=$s.webMode -eq 'auto'
     $uiWebManual.IsChecked=$s.webMode -eq 'manual'
@@ -490,6 +496,7 @@ function Set-Display($title,$detail){
         'badLogin' {'我还没连回 QQ。'}
         'apiError' {'先看一眼模型连接吧。'}
         'typing' {$detail.Split('。')[0]+'…'}
+        'speaking' {'等一下，正在给你准备语音。'}
         'considering' {'在想今天跟你聊点什么。'}
         'compressing' {'旧星图有点多，我整理一下。'}
         'sent' {'刚给你发了消息，等你回我。'}
@@ -693,6 +700,22 @@ function Set-CallChoices($menu){
     if($script:hasReport){Sync-CallOptions}
     Set-Available
 }
+function Update-QQVoiceHint {
+    $s=$script:stats
+    $issue=if($s.qqVoice -and $s.qqVoiceReady){$s.qqVoiceIssue}
+    $phase=if($s.qqVoice -and $s.qqVoiceReady){$s.qqVoicePhase}
+    $uiQQVoiceHint.Text=if($phase -eq 'paused'){'通话期间先用文字回复，挂断后自动恢复。'}
+        elseif($phase -eq 'loading'){'正在加载日语声线，第一次会稍久一点。'}
+        elseif($phase -eq 'failed'){'本机声线加载失败，下次回复时会重试。'}
+        elseif($issue -eq 'speech'){'日语合成失败，已改用文字。'}
+        elseif($issue -in @('upload','rejected')){'QQ 未接收语音，已改用文字。'}
+        elseif($phase -eq 'ready'){'短回复用日语语音，和「通话设置」共用日语声线。'}
+        elseif($s.qqVoiceReady){'开启后短回复用日语语音，声线会常驻显存。'}
+        elseif($s.qqVoice){'日语声线暂不可用，先用文字回复。可在「通话设置」里检查声线。'}
+        else{'先在「通话设置」里配置日语声线，就能用日语语音回复短消息。'}
+    $warn=$phase -eq 'failed' -or ($phase -notin @('paused','loading') -and $issue -in @('speech','upload','rejected'))
+    $uiQQVoiceHint.Foreground=if($warn){'#975814'}else{$window.FindResource('Muted')}
+}
 function Sync-CallOptions {
     $s=$script:stats
     $script:updatingPickers=$true
@@ -720,6 +743,8 @@ function Sync-CallOptions {
     $native=switch($s.voiceChoice){'sugar'{'星糖'}'silver'{'银月'}'frost'{'霜羽'}'harema'{'Harema'}default{'Marin'}}
     $zh=if($uiTtsZh.SelectedItem){$uiTtsZh.SelectedItem.Content}else{'未配置'}
     $ja=if($uiTtsJa.SelectedItem){$uiTtsJa.SelectedItem.Content}else{'未配置'}
+    $uiQQVoiceName.Text=if($uiTtsJa.SelectedItem){"日语 · $ja"}else{'日语声线'}
+    Update-QQVoiceHint
     $uiLiveVoices.Text="中文  $zh   ·   日语  $ja   ·   原生  $native"
     $uiVoiceHelp.Text=if(!$script:voiceClips.Count){'本机还没有可用的参考音，可以先选原生声线。'}else{'中文和日语可分别试听参考音，实际说话时会带上各自的语气。日语变声不受影响。'}
     $uiTopicHint.Text=if($uiTopicsEnabled.IsChecked){'视频或共享屏幕时，有话题才开口，没接话就不追问。'}else{'默认关闭。通话时可以在画面上临时打开。'}
@@ -950,6 +975,12 @@ function Receive-Bili($item){
 }
 function Receive-State($item) {
     $phase=$item.type
+    if($phase -eq 'qqSpeech'){
+        $script:stats.qqVoicePhase=$item.phase
+        Update-QQVoiceHint
+        Write-State $script:state
+        return
+    }
     if($phase -eq 'callMenu'){
         Set-CallChoices $item
         return
@@ -1042,6 +1073,7 @@ function Receive-State($item) {
         'viewing' {Set-Display 'Astra 正在看图' '只处理你私聊发来的附件，图片不会存入长期记忆。'}
         'pictureError' {Set-Display '图片没能打开' '可以换成 JPG、PNG 或 GIF，从相册重新发送。'}
         'typing' {Set-Display 'Astra 正在打字' ("已发送 "+$item.done+" / "+$item.total+" 条。你现在接话，她会停下来听你说。")}
+        'speaking' {Set-Display 'Astra 正在准备语音' '正在本机为这条 QQ 回复合成日语语音。'}
         'searching' {Set-Display 'Astra 正在联网搜索' ("正在用 "+$engine+" 查公开资料。发 /搜索引擎 查看或切换。")}
         'reading' {Set-Display 'Astra 正在读资料' '正在核对 Exa 返回的内容和原文。'}
         'noSources' {Set-Display '暂时没有可核对的来源' '未能取得有出处的结果。可以换个关键词再试。'}
@@ -1109,6 +1141,11 @@ function Start-Bridge([bool]$fresh) {
   foreach($button in @($uiVoiceSugar,$uiVoiceFrost,$uiVoiceSilver)){$button.Visibility='Collapsed'}
   $script:feedbackUntil=[datetime]::MinValue
   foreach($choice in $script:preferences){$choice.IsChecked=$false}
+  $uiQQVoice.IsChecked=$false
+  $uiQQVoiceCaption.IsChecked=$true
+  $uiQQVoiceName.Text='日语声线'
+  $uiQQVoiceHint.Text='连接后可设置日语语音回复'
+  $uiQQVoiceHint.Foreground=$window.FindResource('Muted')
   $uiBrowseHint.Text='连接后可用'
   $uiEngineHint.Text='连接后可用'
   $uiQr.Visibility='Collapsed'
@@ -1281,6 +1318,9 @@ $window.Add_KeyDown({
 $uiProactive.Add_Click({Send-Preference 'proactive' ([bool]$uiProactive.IsChecked)})
 $uiBrowse.Add_Click({Send-Preference 'browsePreference' ([bool]$uiBrowse.IsChecked)})
 $uiMulti.Add_Click({Send-Preference 'multiReply' ([bool]$uiMulti.IsChecked)})
+$uiQQVoice.Add_Click({Send-Preference 'qqVoice' ([bool]$uiQQVoice.IsChecked)})
+$uiQQVoiceCaption.Add_Click({Send-Preference 'qqVoiceCaption' ([bool]$uiQQVoiceCaption.IsChecked)})
+$uiQQVoiceSettings.Add_Click({Show-View 'LiveOptions';$uiViewport.ScrollToEnd()})
 $uiWebAuto.Add_Click({Send-Preference 'webMode' 'auto'})
 $uiWebManual.Add_Click({Send-Preference 'webMode' 'manual'})
 $uiWebOff.Add_Click({Send-Preference 'webMode' 'off'})

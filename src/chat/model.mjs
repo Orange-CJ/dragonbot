@@ -22,6 +22,11 @@ const withBreaks=schema=>obj({...schema.properties,
 });
 const splitChatSchema=withBreaks(chatSchema);
 const splitVisionSchema=withBreaks(visionSchema);
+const qqVoiceRules=[
+  '本轮是 QQ 私聊语音条，不是电话。只回答一次。日常聊天和看图时，out 写一句或两句简短自然的简体中文，ja 是同一句话的口语日语。两者意思、称呼、数字和否定都要一致，不能借翻译添加信息。中文可能会紧跟语音一起发给对方。',
+  'ja 用自然的日语常体，保留银龙的亲昵和嘴硬，尽量在 60 字以内。只写能直接念的台词，不写角色名、动作、注音、表情、格式或括号。tone 依情绪选 warm、tease、soft、bright 或 quiet。',
+  '对方只要文字、需要复制的内容、代码、链接、复杂解答、长段落、要求特定语言的成品、决定联网或发起通话时，正常遵守原规则，ja 留空字符串。不要为了语音删减有用的回答。'
+].join('\n');
 const rhythm='你能在同一轮发 1 到 3 条 QQ 消息。out 是第一条，more 是接着发的 0 到 2 条，late 是最后一条是否像忽然想起的补充。熟人闲聊、看梗图、被逗到或要嘴硬时，可以先回一个短反应，下一条再接梗。好笑的反转有时留到最后，只有这种稍晚才补的一句用 late=true。每条独立成意，不加编号或时间标记，不复述，不为凑条数拆句。简单问候、技术解答、代码、列表、需复制的成品或对方要一次发完时，只写 out，more 留空数组，late=false。给用户的回复里不要解释这些字段。';
 const chatRules=[
   '正常回应最新消息，正文写入 out。平常就像发 QQ，先说最有用的半句话，一句能聊完就停。说过的事不要再从头讲，随口接梗不附来源清单。对方追问或确实需要步骤时再展开。',
@@ -121,8 +126,10 @@ function chatPayload(history,text,context={}){
   const {mode='chat',notes=[],topic='',previous='',time=''}=context;
   const chat=mode==='chat';
   const vision=chat&&!!context.images?.length;
-  const multi=chat&&context.multiReply!==false;
-  const baseSchema=vision?(multi?splitVisionSchema:visionSchema):chat?(multi?splitChatSchema:chatSchema):initiateSchema;
+  const spoken=chat&&context.qqVoice===true;
+  const multi=chat&&!spoken&&context.multiReply!==false;
+  const baseSchema=spoken?obj({...(vision?visionSchema:chatSchema).properties,ja:str,tone:phoneTone}):
+    vision?(multi?splitVisionSchema:visionSchema):chat?(multi?splitChatSchema:chatSchema):initiateSchema;
   const canPlan=chat&&context.web?.plan===true;
   const browse=mode==='active'&&context.browseTopics?.length?context.browseTopics:null;
   // Only the owner's direct text can offer the call skill. The regular
@@ -132,7 +139,7 @@ function chatPayload(history,text,context={}){
     obj({browse:{type:'string',enum:['',...browse.map(t=>t.id)]},out:str}):baseSchema;
   const schema=canCall?obj({callIntent:{type:'string',enum:callChoices},...normalSchema.properties}):normalSchema;
   const rules=(vision?visionRules:chat?chatRules:mode==='test'?testRules:reachRules)+
-    (multi?'\n'+rhythm:chat?'本轮一次发完，全部内容写在 out。':'')+(chat?'\n'+planningRule(context):browse?'\n'+browseRules:'当前是主动消息，不得联网、冒充查到新闻或索取联网权限。');
+    (spoken?'\n'+qqVoiceRules:multi?'\n'+rhythm:chat?'本轮一次发完，全部内容写在 out。':'')+(chat?'\n'+planningRule(context):browse?'\n'+browseRules:'当前是主动消息，不得联网、冒充查到新闻或索取联网权限。');
   const current=vision?[{type:'input_text',text:text||'分享给你看看。'},...context.images]:text;
   const data={本地时间:time,本轮长期记忆摘选:notes.map(n=>({编号:n.ref,手动:n.pinned,内容:n.text})),可跟进的话题:topic,上一次主动发过的内容:previous};
   if(browse)data.可逛的话题=browse.map(({id,label})=>({代号:id,话题:label}));
@@ -161,7 +168,7 @@ function chatPayload(history,text,context={}){
     prompt_cache_options:{mode:'explicit',ttl:'30m'},
     text:{format:{type:'json_schema',name:vision?'picture_reply':chat?'chat_reply':'opening',strict:true,schema}}
   };
-  return {body,chat,multi,canPlan,canCall};
+  return {body,chat,multi,canPlan,canCall,spoken};
 }
 
 // /input_tokens accepts rendered messages and schema, not store, cache
@@ -296,7 +303,7 @@ export async function liveCaption(key,text,{signal,needJapanese=false,vcJapanese
 export async function answer(key,history,text,context={}){
   if(context.liveCaption===true)return liveCaption(key,text,context);
   if(context.hybrid)return phoneAnswer(key,history,text,context);
-  const {body,chat,multi,canPlan,canCall}=chatPayload(history,text,context);
+  const {body,chat,multi,canPlan,canCall,spoken}=chatPayload(history,text,context);
   const result=await request(key,body);
   const parts=(result.output??[]).flatMap(i=>i.type==='message'?i.content:[]);
   const bill=metering(result);
@@ -312,6 +319,9 @@ export async function answer(key,history,text,context={}){
   delete parsed.callIntent;
   if(typeof parsed.out!=='string'||(chat&&!parsed.out.trim()&&!parsed.searchQuery?.trim()))throw new Error('empty');
   if(!multi){delete parsed.more;delete parsed.late;}
+  if(!spoken||parsed.searchQuery?.trim()||typeof parsed.ja!=='string'){
+    delete parsed.ja;delete parsed.tone;
+  }
   return {...parsed,out:parsed.out.trim(),...bill};
 }
 

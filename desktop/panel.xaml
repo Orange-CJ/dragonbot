@@ -566,6 +566,41 @@
           <Border Style="{StaticResource Card}">
             <StackPanel>
               <Grid MinHeight="62" Margin="19,0,20,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Viewbox Width="20" Height="20" HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False">
+                  <Canvas Width="24" Height="24">
+                    <Path Data="M2 10 V14 M7 6 V18 M12 3 V21 M17 7 V17 M22 10 V14" Stroke="#777191" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeThickness="2"/>
+                  </Canvas>
+                </Viewbox>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,7,10,7">
+                  <TextBlock Style="{StaticResource Label}" Text="QQ 语音回复"/>
+                  <TextBlock Name="QQVoiceHint" Style="{StaticResource Small}" Text="短回复用日语语音，和「通话设置」共用日语声线。" Margin="0,4,0,0"/>
+                </StackPanel>
+                <Button Grid.Column="2" Name="QQVoiceSettings" Style="{StaticResource Plain}" VerticalAlignment="Center" Foreground="#6453AF" Margin="0,0,12,0"
+                        AutomationProperties.Name="在通话设置里选择日语声线" ToolTip="和日语通话共用 Irodori 声线，点这里更换或试听。">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Name="QQVoiceName" VerticalAlignment="Center" Text="日语声线" MaxWidth="136" TextTrimming="CharacterEllipsis"/>
+                    <Path Data="M1 1 L5 5 L1 9" Stroke="#756E9C" StrokeThickness="1.6" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                  </StackPanel>
+                </Button>
+                <CheckBox Grid.Column="3" Name="QQVoice" Style="{StaticResource Switch}" AutomationProperties.Name="QQ 语音回复"
+                          AutomationProperties.HelpText="{Binding Text, ElementName=QQVoiceHint}" ToolTipService.ShowOnDisabled="True"
+                          ToolTip="QQ 私聊的短回复使用日语语音。和「通话设置」共用日语声线（Irodori）。"/>
+              </Grid>
+              <Border Style="{StaticResource Rule}"/>
+              <Grid MinHeight="42" Margin="55,0,20,2">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock Text="附带中文" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Name="QQVoiceCaptionHint" Text="发语音时，同时发一条中文消息" Style="{StaticResource Small}" VerticalAlignment="Center" Margin="16,0,10,0"/>
+                <CheckBox Grid.Column="2" Name="QQVoiceCaption" Style="{StaticResource Switch}" IsChecked="True"
+                          AutomationProperties.Name="附带中文" AutomationProperties.HelpText="{Binding Text, ElementName=QQVoiceCaptionHint}"
+                          ToolTipService.ShowOnDisabled="True" ToolTip="打开 QQ 语音回复后可选。关闭语音时会保留这里的选择。"/>
+              </Grid>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Card}" Margin="0,10,0,0">
+            <StackPanel>
+              <Grid MinHeight="62" Margin="19,0,20,0">
               <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center"><Viewbox Width="20" Height="20" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M17 10 A7 7 0 1 1 3 10 A7 7 0 1 1 17 10 M15 15 21 21" Stroke="#777191" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox></StackPanel>
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,7,10,7">

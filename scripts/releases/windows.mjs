@@ -5,7 +5,7 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {alive, boot, json, panelDir} from './store.mjs';
 import {safeEnv} from './build.mjs';
 
-const work = new Set(['thinking','searching','reading','compressing','viewing','typing','considering','biliReading']);
+const work = new Set(['thinking','searching','reading','compressing','viewing','typing','speaking','considering','biliReading']);
 const errors = new Set(['noNode','noDeps','noKey','badLogin','badScan','badVault','blocked','failed','memoryError']);
 const connected = new Set(['online','answered','sent','testSent',...work]);
 const powershell = () => join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
