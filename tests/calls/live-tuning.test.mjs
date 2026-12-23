@@ -6,31 +6,35 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createDialogue} from '../../src/chat/dialogue.mjs';
 import {openVault} from '../../src/memory/vault.mjs';
-import {acceptsCallOption,callChoices,callOptions,defaults,sessionBudget,topicPolicy} from '../../src/calls/call-options.mjs';
+import {acceptsCallOption,callRanges,callOptions,defaults,sessionBudget,topicPolicy} from '../../src/calls/call-options.mjs';
 import {referenceCatalog,referenceFor,readVoicePaths} from '../../src/calls/voice-paths.mjs';
 import {tunnelLifetime} from '../../src/calls/live-tunnel.mjs';
 import {createCalls} from '../../src/calls/live.mjs';
 
 const voices=[{id:'iro'},{id:'alto'},{id:'luna'}];
-const prefs={callMinutes:45,topicQuiet:10,topicInterval:15,topicCooldown:120,topicsEnabled:false,ttsZh:'alto',ttsJa:'luna'};
+const prefs={callMinutes:37,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,ttsZh:'alto',ttsJa:'luna'};
 function sandbox(t){
   const folder=mkdtempSync(join(tmpdir(),'astra-calls-'));
   t.after(()=>rmSync(folder,{recursive:true,force:true}));
   return folder;
 }
-test('Only enumerated call options and installed reference IDs are accepted',()=>{
+test('Call times accept all whole values in their range, with no implicit text or numeric conversions',()=>{
   assert.deepEqual(callOptions(),defaults);
   assert.deepEqual(callOptions({...prefs,ttsZh:'removed'},voices),{...prefs,ttsZh:'iro'});
-  for(const [name,values] of Object.entries(callChoices)){
-    for(const value of values)assert(acceptsCallOption(name,value));
-    for(const value of [NaN,-1,9999,[],true,null,undefined,{},String(defaults[name]),[defaults[name]]]){
+  assert.deepEqual(callRanges,{callMinutes:{min:1,max:60},topicQuiet:{min:3,max:60},
+    topicInterval:{min:15,max:300},topicCooldown:{min:0,max:600}});
+  for(const [name,{min,max}] of Object.entries(callRanges)){
+    for(let value=min;value<=max;value++)assert(acceptsCallOption(name,value));
+    for(const value of [min-1,max+1,min+0.5,NaN,Infinity,-1,9999,[],true,null,undefined,{},String(defaults[name]),[defaults[name]]]){
       assert.equal(acceptsCallOption(name,value),false);
+      assert.equal(callOptions({[name]:value})[name],defaults[name]);
     }
   }
   for(const name of ['__proto__','toString','constructor','voicePath','referenceSha256'])assert(!acceptsCallOption(name,'iro',voices));
   assert(!acceptsCallOption('topicsEnabled',1));
   assert.deepEqual(topicPolicy(),{enabled:true,quietMs:6000,intervalMs:30000,cooldownMs:30000,limit:30});
   assert.equal(topicPolicy({topicInterval:15},3600000).limit,240);
+  assert.deepEqual(topicPolicy(prefs,37*60000),{enabled:false,quietMs:7000,intervalMs:23000,cooldownMs:83000,limit:97});
   assert.equal(sessionBudget(125,3600000),500);
   assert.equal(sessionBudget(250),250);
   assert.equal(tunnelLifetime(),26*60000);
@@ -123,7 +127,7 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
     const post=await next('ja');
     saved={...defaults,callMinutes:5};
     const data=await post('check',{callMinutes:60,topicCooldown:0});
-    assert.equal(data.duration,45*60000);
+    assert.equal(data.duration,37*60000);
     assert.equal(data.remaining,5*60000);
     assert.deepEqual(data.topics,topicPolicy(prefs,data.duration));
     assert.doesNotMatch(JSON.stringify(data),/alto|luna|sha256|ttsZh|ttsJa/);
@@ -135,15 +139,15 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
     const answer=await post('session',{sdp,pub,control,mode:'zh',duration:100,callMinutes:60,ttsZh:'luna'});
     assert.equal(answer.remaining,data.duration);
     assert.equal(answer.realtime,mode==='live');
-    assert.equal(connections[0].topicQuietMs,10000);
+    assert.equal(connections[0].topicQuietMs,7000);
     assert.deepEqual(usedTopics,mode==='live'?undefined:data.topics);
     assert.deepEqual(connections[0].context,{});
     // Keep the heartbeat current and check both sides of the selected deadline.
-    for(let n=0;n<90;n++){
+    for(let n=0;n<74;n++){
       time+=30000;
-      if(n===89)time--;
+      if(n===73)time--;
       const beat=await post('ping',{control});
-      if(n===89)assert.equal(beat.remaining,1);
+      if(n===73)assert.equal(beat.remaining,1);
     }
     time++;
     const second=await next('zh');

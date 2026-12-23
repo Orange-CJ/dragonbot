@@ -11,7 +11,7 @@ import {liveConversation} from './live-japanese.mjs';
 import {canConvert,openConverter} from './live-vc-worker.mjs';
 import {conversionSession} from './live-vc.mjs';
 import {tunnel,verifyOrigin} from './live-tunnel.mjs';
-import {defaultDuration,defaults,callChoices,topicPolicy} from './call-options.mjs';
+import {defaultDuration,defaults,acceptsCallOption,topicPolicy} from './call-options.mjs';
 
 const secret=()=>randomBytes(24).toString('hex');
 const valid=s=>typeof s==='string'&&/^[a-f0-9]{48}$/.test(s);
@@ -107,7 +107,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
   function snapshot(){
     let prefs;
     try{prefs=callTuning()??defaults;}catch{prefs=defaults;}
-    const duration=maxDuration??(callChoices.callMinutes.includes(prefs.callMinutes)?prefs.callMinutes*minutes:callMs);
+    const duration=maxDuration??(acceptsCallOption('callMinutes',prefs.callMinutes)?prefs.callMinutes*minutes:callMs);
     return {duration,topics:topicPolicy(prefs,duration),checked:new Map(),
       voices:{zh:prefs.ttsZh??'iro',ja:prefs.ttsJa??'iro'}};
   }

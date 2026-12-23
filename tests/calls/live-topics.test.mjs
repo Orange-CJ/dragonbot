@@ -69,6 +69,17 @@ test('The browser separates quiet time, repeated checks and the cooldown after a
   c.speaking();c.finished();tick(160000);
   assert.equal(opened.length,3,'unanswered means no follow-up even after cooldown');
 });
+test('Custom times apply to the actual browser clock down to the last second',()=>{
+  const {c,opened,tick}=phone();
+  c.configure(topicPolicy({topicQuiet:7,topicInterval:23,topicCooldown:83},37*60000));
+  tick(6999);assert.equal(opened.length,0);
+  tick(1);assert.equal(opened.length,1);
+  tick(22999);assert.equal(opened.length,1);
+  tick(1);assert.equal(opened.length,2);
+  c.speaking();tick(1100,true);c.finished();tick(11000);c.caller();
+  tick(71999);assert.equal(opened.length,2);
+  tick(1);assert.equal(opened.length,3);
+});
 test('Longer video calls remain eligible past thirty checks. Zero extra cooldown still respects check intervals',()=>{
   const {c,opened,tick}=phone();
   c.configure(topicPolicy({topicQuiet:10,topicInterval:15,topicCooldown:0},60*60000));

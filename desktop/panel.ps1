@@ -193,9 +193,14 @@ $script:tab='Home'
 $script:back='Home'
 $script:connected=$false
 $script:pendingUpdate=$null
+$script:pendingName=''
+$script:pendingValue=$null
+$script:queuedPreferences=[ordered]@{}
 $script:feedbackUntil=[datetime]::MinValue
 $script:hasReport=$false
-$script:callPickers=@($uiCallMinutes,$uiTopicQuiet,$uiTopicInterval,$uiTopicCooldown,$uiTtsZh,$uiTtsJa)
+$script:timeInputs=@($uiCallMinutes,$uiTopicQuiet,$uiTopicInterval,$uiTopicCooldown)
+$script:timeRanges=@{}
+$script:callPickers=@($uiTtsZh,$uiTtsJa)
 $script:updatingPickers=$false
 $script:voiceClips=@{}
 $script:sampleKind=''
@@ -237,12 +242,18 @@ function Show-View([string]$name,[bool]$reset=$true){
     if($name -eq 'Settings' -and $reset){Read-AutoStart}
 }
 function Set-Available {
-    $canEdit=$script:connected -and $script:hasReport -and !$script:pendingUpdate -and $script:state -notin $script:working
+    # Tab and clicks can move straight from a time field to another control
+    # before the worker acknowledges the first value.
+    $savingTime=$script:pendingUpdate -and $script:timeRanges.ContainsKey($script:pendingName)
+    $canEdit=$script:connected -and $script:hasReport -and (!$script:pendingUpdate -or $savingTime) -and $script:state -notin $script:working
     foreach($control in $script:preferences){$control.IsEnabled=$canEdit}
     $uiTopicsEnabled.IsEnabled=$canEdit
     foreach($picker in $script:callPickers){
-        $picker.IsEnabled=$canEdit -and $picker.Items.Count -gt 0 -and
-            ($picker.Tag -notlike 'topic*' -or [bool]$uiTopicsEnabled.IsChecked)
+        $picker.IsEnabled=$canEdit -and $picker.Items.Count -gt 0
+    }
+    foreach($box in $script:timeInputs){
+        $box.IsEnabled=$canEdit -and $script:timeRanges.ContainsKey($box.Tag) -and
+            ($box.Tag -notlike 'topic*' -or [bool]$uiTopicsEnabled.IsChecked)
     }
     $uiVoiceSugar.IsEnabled=$canEdit -and [bool]$script:stats.hasSugar
     $uiVoiceFrost.IsEnabled=$canEdit -and [bool]$script:stats.hasFrost
@@ -298,9 +309,9 @@ function Sync-Statistics {
     $uiRecordAudio.IsChecked=$s.autoRecord -ceq 'audio'
     $uiRecordVideo.IsChecked=$s.autoRecord -ceq 'video'
     Sync-CallOptions
-    $uiVoiceSugar.ToolTip=if($s.hasSugar){'原创 AI 声线，清甜灵动，笑着逗你的元气银龙。下次选「原生」时生效。'}else{'找不到星糖的本地配置。'}
-    $uiVoiceFrost.ToolTip=if($s.hasFrost){'原创 AI 声线，清冷、轻透，带日系动画的语调。下次选「原生」时生效。'}else{'找不到霜羽的本地配置。'}
-    $uiVoiceSilver.ToolTip=if($s.hasSilver){'原创 AI 声线，清亮、松弛，略带笑意。下次选「原生」时生效。'}else{'找不到银月的本地配置。'}
+    $uiVoiceSugar.Visibility=if($s.hasSugar){'Visible'}else{'Collapsed'}
+    $uiVoiceFrost.Visibility=if($s.hasFrost){'Visible'}else{'Collapsed'}
+    $uiVoiceSilver.Visibility=if($s.hasSilver){'Visible'}else{'Collapsed'}
     $uiProactiveHint.Text=if(!$s.proactive){'已暂停，只在你发消息时回复'}elseif($s.waiting){'正在等你回话，收到回复前不会追发'}else{'每天 09:00–23:00，没收到回复就不追发'}
     $uiMultiHint.Text=if($s.multiReply){'闲聊时可以分成 1–3 条发，你接话她就停'}else{'尽量合成一条回复，内容太长时才分条'}
     $uiWebHint.Text=switch($s.webMode){
@@ -328,8 +339,12 @@ function Sync-Statistics {
     Update-Meter
 }
 function Send-Preference([string]$name,$value){
-    if(!$script:connected -or $script:pendingUpdate -or !$script:worker){
+    if(!$script:connected -or !$script:worker){
         if($script:hasReport){Sync-Statistics}
+        return
+    }
+    if($script:pendingUpdate){
+        $script:queuedPreferences[$name]=$value
         return
     }
     $old=switch($name){
@@ -339,6 +354,7 @@ function Send-Preference([string]$name,$value){
     if($old -eq $value){return}
     try{
         $script:pendingName=$name
+        $script:pendingValue=$value
         $script:pendingUpdate=[datetime]::UtcNow.AddSeconds(12)
         Set-Available
         Show-Feedback '正在保存设置…'
@@ -347,8 +363,18 @@ function Send-Preference([string]$name,$value){
         $script:worker.StandardInput.Flush()
     }catch{Reject-Update 'unavailable'}
 }
-function Reject-Update([string]$why){
+function Reset-PendingPreferences {
     $script:pendingUpdate=$null
+    $script:pendingName=''
+    $script:pendingValue=$null
+    $script:queuedPreferences.Clear()
+}
+function Reject-Update([string]$why){
+    $rejected=$script:pendingName
+    Reset-PendingPreferences
+    foreach($box in $script:timeInputs){
+        if($box.Tag -eq $rejected){$box.Text=[string]$script:stats[$box.Tag]}
+    }
     if($script:hasReport){Sync-Statistics}
     Set-Available
     $feedback=switch($why){
@@ -473,7 +499,7 @@ function Set-Display($title,$detail){
     $tray.Text="Astra QQ · $title"
     $trayStatus.Text=$title
     if(!$script:connected){
-        $script:pendingUpdate=$null
+        Reset-PendingPreferences
         if($phase -notin @('connecting','loading')){Set-SourceLinks @()}
     }
     Fit-WorkArea
@@ -608,6 +634,35 @@ function Format-CallSeconds([int]$seconds){
     if($seconds -ge 60 -and $seconds%60 -eq 0){return "$($seconds/60) 分钟"}
     return "$seconds 秒"
 }
+function Get-CallTimeValue([string]$name){
+    if($script:queuedPreferences.Contains($name)){return $script:queuedPreferences[$name]}
+    if($script:pendingUpdate -and $script:pendingName -eq $name){return $script:pendingValue}
+    return $script:stats[$name]
+}
+function Save-CallTime($box){
+    $key=[string]$box.Tag
+    $range=$script:timeRanges[$key]
+    if(!$range -or !$script:hasReport){return}
+    $old=Get-CallTimeValue $key
+    if(!$box.IsEnabled -or !$script:connected){
+        $box.Text=[string]$old
+        return
+    }
+    # Validate the whole pasted value. A length cap could turn 6000 into 600.
+    $text=$box.Text.Trim()
+    if($text -cmatch '^[0-9０-９]+$'){$text=$text.Normalize([Text.NormalizationForm]::FormKC)}
+    $value=0
+    if($text -cnotmatch '^[0-9]+$' -or ![int]::TryParse($text,[ref]$value) -or
+       $value -lt $range.min -or $value -gt $range.max){
+        $box.Text=[string]$old
+        $unit=if($key -eq 'callMinutes'){'分钟'}else{'秒'}
+        $label=[Windows.Automation.AutomationProperties]::GetName($box)
+        Show-Feedback "「$label」请填 $($range.min) 到 $($range.max) 的整数，已保留 $old $unit" $true
+        return
+    }
+    $box.Text=[string]$value
+    if($old -ne $value){Send-Preference $key $value}
+}
 function Add-CallChoice($picker,$key,[string]$text){
     $option=[Windows.Controls.ComboBoxItem]::new()
     $option.Tag=$key
@@ -617,21 +672,21 @@ function Add-CallChoice($picker,$key,[string]$text){
 function Set-CallChoices($menu){
     $script:updatingPickers=$true
     try{
+        $script:timeRanges=@{}
+        foreach($box in $script:timeInputs){
+            $key=[string]$box.Tag
+            $range=$menu.ranges.$key
+            if($null -eq $range.min -or $null -eq $range.max){continue}
+            $script:timeRanges[$key]=$range
+            [Windows.Automation.AutomationProperties]::SetHelpText($box,"$($range.min)–$($range.max)")
+        }
         $script:voiceClips=@{}
         foreach($picker in $script:callPickers){
             $picker.Items.Clear()
-            $key=[string]$picker.Tag
-            if($key -like 'tts*'){
-                foreach($clip in $menu.voices){
-                    if($clip.id -cnotmatch '^[a-z][a-z0-9_-]{0,30}$' -or $clip.sha256 -notmatch '^[0-9a-f]{64}$'){continue}
-                    $script:voiceClips[$clip.id]=$clip
-                    Add-CallChoice $picker $clip.id $clip.name
-                }
-            }else{
-                foreach($number in $menu.choices.$key){
-                    $label=if($key -eq 'callMinutes'){"$number 分钟"}elseif($key -eq 'topicInterval'){"每 $(Format-CallSeconds $number) 判断一次"}else{Format-CallSeconds $number}
-                    Add-CallChoice $picker ([int]$number) $label
-                }
+            foreach($clip in $menu.voices){
+                if($clip.id -cnotmatch '^[a-z][a-z0-9_-]{0,30}$' -or $clip.sha256 -notmatch '^[0-9a-f]{64}$'){continue}
+                $script:voiceClips[$clip.id]=$clip
+                Add-CallChoice $picker $clip.id $clip.name
             }
         }
     }finally{$script:updatingPickers=$false}
@@ -643,6 +698,11 @@ function Sync-CallOptions {
     $script:updatingPickers=$true
     try{
         $uiTopicsEnabled.IsChecked=$s.topicsEnabled -ne $false
+        foreach($box in $script:timeInputs){
+            if(!$box.IsKeyboardFocused){
+                $box.Text=[string](Get-CallTimeValue $box.Tag)
+            }
+        }
         foreach($picker in $script:callPickers){
             $value=$s[$picker.Tag]
             if($picker.SelectedItem -and $picker.SelectedItem.Tag -ceq $value){continue}
@@ -949,7 +1009,14 @@ function Receive-State($item) {
         elseif($script:pendingName -eq 'autoRecord'){Show-Feedback '录制设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -in @('callMinutes','topicsEnabled','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')){Show-Feedback '通话设置已保存，下次拨打时生效'}
         else{Show-Feedback '设置已保存，下一条消息生效'}
-        $script:pendingName=$null
+        $script:pendingName=''
+        $script:pendingValue=$null
+        while($script:queuedPreferences.Count -and !$script:pendingUpdate){
+            $key=@($script:queuedPreferences.Keys)[0]
+            $value=$script:queuedPreferences[$key]
+            $script:queuedPreferences.Remove($key)
+            Send-Preference $key $value
+        }
         Write-State $script:state
         return
     }
@@ -1035,8 +1102,11 @@ function Find-Runtime {
 function Start-Bridge([bool]$fresh) {
   Stop-Bridge
   $uiWarning.Visibility='Collapsed'
-  $script:pendingUpdate=$null
+  Reset-PendingPreferences
   $script:hasReport=$false
+  $script:timeRanges=@{}
+  foreach($box in $script:timeInputs){$box.Text=''}
+  foreach($button in @($uiVoiceSugar,$uiVoiceFrost,$uiVoiceSilver)){$button.Visibility='Collapsed'}
   $script:feedbackUntil=[datetime]::MinValue
   foreach($choice in $script:preferences){$choice.IsChecked=$false}
   $uiBrowseHint.Text='连接后可用'
@@ -1131,11 +1201,38 @@ $uiLiveTab.Add_Click({if($script:tab -eq 'LiveOptions'){Show-View 'Live'}})
 $uiOpenCallSettings.Add_Click({Show-View 'LiveOptions'})
 $uiBackToCall.Add_Click({Show-View 'Live'})
 $uiTopicsEnabled.Add_Click({Send-Preference 'topicsEnabled' ([bool]$uiTopicsEnabled.IsChecked)})
+$window.Add_PreviewMouseDown({
+    $current=[Windows.Input.Keyboard]::FocusedElement
+    if($current -in $script:timeInputs -and !$current.IsMouseOver){[Windows.Input.Keyboard]::ClearFocus()}
+})
+foreach($box in $script:timeInputs){
+    $box.Add_PreviewMouseLeftButtonDown({
+        param($sender,$e)
+        if(!$sender.IsKeyboardFocused){
+            $e.Handled=$true
+            [void]$sender.Focus()
+        }
+    })
+    $box.Add_GotKeyboardFocus({param($sender,$e) $sender.SelectAll()})
+    $box.Add_LostKeyboardFocus({param($sender,$e) Save-CallTime $sender})
+    $box.Add_PreviewKeyDown({
+        param($sender,$e)
+        if($e.Key -eq [Windows.Input.Key]::Escape){
+            $e.Handled=$true
+            $sender.Text=[string](Get-CallTimeValue $sender.Tag)
+            $sender.SelectAll()
+        }elseif($e.Key -eq [Windows.Input.Key]::Return){
+            $e.Handled=$true
+            Save-CallTime $sender
+            $sender.SelectAll()
+        }
+    })
+}
 foreach($picker in $script:callPickers){
     $picker.Add_SelectionChanged({
         param($sender,$e)
         if($script:updatingPickers -or !$sender.IsEnabled -or $null -eq $sender.SelectedItem){return}
-        if($sender.Tag -like 'tts*'){Stop-VoiceSample}
+        Stop-VoiceSample
         Send-Preference $sender.Tag $sender.SelectedItem.Tag
     })
     $picker.Add_PreviewMouseWheel({
@@ -1173,7 +1270,8 @@ $uiGoLinks.Add_Click({Show-View 'Usage';$uiViewport.UpdateLayout();$uiSourceCard
 $uiClose.Add_Click({Hide-AstraPanel})
 $uiMinimize.Add_Click({Hide-AstraPanel})
 $uiHide.Add_Click({Hide-AstraPanel})
-$window.Add_PreviewKeyDown({
+# Let editors cancel an edit and open pickers close before hiding the window.
+$window.Add_KeyDown({
     param($sender,$evt)
     if($evt.Key -eq 'Escape'){
         $evt.Handled=$true

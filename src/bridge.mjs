@@ -7,7 +7,7 @@ import { createInterface } from 'node:readline';
 import { createCalls } from './calls/live.mjs';
 import { readSilver,readFrost,readSugar } from './calls/voice-settings.mjs';
 import {referenceCatalog} from './calls/voice-paths.mjs';
-import {callChoices} from './calls/call-options.mjs';
+import {callRanges} from './calls/call-options.mjs';
 import { createDialogue } from './chat/dialogue.mjs';
 import { createExa } from './search/exa.mjs';
 import { answer,searchWeb,readExa,composeSearch,countInput,summarize,biliModel } from './chat/model.mjs';
@@ -62,7 +62,7 @@ function connect(login){
   const ttsVoices=referenceCatalog();
   // Private one-time panel message. Never add the file catalog to call
   // context, status.json, model instructions or the phone API.
-  emit('callMenu',{choices:callChoices,voices:ttsVoices});
+  emit('callMenu',{ranges:callRanges,voices:ttsVoices});
   const dialogue=createDialogue({bili,ttsVoices:ttsVoices.map(({id})=>({id})),
     owner:login.userOpenid,recall,silverVoice:readSilver(folder),frostVoice:readFrost(folder),sugarVoice:readSugar(folder),
     voiceFactory:hooks=>createCalls({key,...hooks,prewarm:true,onStatus:(phase,url,local)=>{

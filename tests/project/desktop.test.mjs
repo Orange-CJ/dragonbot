@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {projectRoot} from '../../src/paths.mjs';
+import {callRanges} from '../../src/calls/call-options.mjs';
 
 test('The Windows launcher stays portable across spaces and non-ASCII installation paths', () => {
   const launcher = readFileSync(join(projectRoot, '启动 Astra QQ.cmd'), 'utf8');
@@ -46,6 +47,22 @@ test('Windows PowerShell parses the panel and WPF binds every referenced control
       '$window.Content.Measure($size)',
       '$window.Content.Arrange((New-Object Windows.Rect 0,0,$size.Width,$size.Height))',
       '$window.Content.UpdateLayout()',
+      // The panel is still disconnected here. Exercise the actual input
+      // template without opening a window, reading credentials or starting QQ.
+      `$ranges='${JSON.stringify(callRanges)}'|ConvertFrom-Json`,
+      'foreach($pair in $ranges.PSObject.Properties){',
+      '  $key=$pair.Name; $range=$pair.Value',
+      '  $field=$window.FindName($key.Substring(0,1).ToUpperInvariant()+$key.Substring(1))',
+      '  if($field -isnot [Windows.Controls.TextBox] -or $field.Tag -cne $key){throw $key}',
+      '  $hint="$($range.min)–$($range.max)"',
+      '  [Windows.Automation.AutomationProperties]::SetHelpText($field,$hint)',
+      '  [void]$field.ApplyTemplate()',
+      "  if(!$field.Template.FindName('PART_ContentHost',$field)){throw $key}",
+      "  $unit=if($key -eq 'callMinutes'){'分钟'}else{'秒'}",
+      "  if($field.Template.FindName('Unit',$field).Text -ne $unit){throw $key}",
+      "  if($field.Template.FindName('Range',$field).Text -ne $hint){throw $key}",
+      '}',
+      "foreach($name in 'VoiceSilver','VoiceFrost','VoiceSugar'){if($window.FindName($name).Visibility -ne 'Collapsed'){throw $name}}",
       "if($fallback.Visibility -ne 'Visible'){throw 'No fallback without artwork'}",
       "$window.FindName('Art').Source=$icon",
       '[void]$window.Dispatcher.Invoke([Windows.Threading.DispatcherPriority]::Background,[Action]{})',

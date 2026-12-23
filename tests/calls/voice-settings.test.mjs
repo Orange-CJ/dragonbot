@@ -239,6 +239,24 @@ test('Sugar is owner-only and survives restart. Other voices keep their own dire
   assert.deepEqual((await b.context()).silver,silver);
 });
 
+test('Absent project voices stay out of help, status and old QQ commands, preserving the selected built-in',async()=>{
+  const a=fixture(null);
+  assert.equal(a.change('harema'),'ok');
+  for(const command of ['/帮助','/声线','/声线 星糖','/声线 霜羽','/声线 银月']){
+    await a.msg(command);
+    assert.doesNotMatch(a.sent.at(-1),/星糖|霜羽|银月/);
+    assert.match(a.sent.at(-1),/Harema/);
+    assert.match(a.sent.at(-1),/Marin/);
+    assert.equal(a.profile().voiceChoice,'harema');
+  }
+  for(const key of ['silver','sugar','frost']){
+    assert.equal(a.change(key),'invalid');
+    assert.equal(effectiveVoice({voiceChoice:key}),'marin');
+  }
+  const ctx=await a.context();
+  assert.equal(liveSession(ctx).audio.output.voice,'harema');
+});
+
 test('Harema is an optional native Japanese choice through both panel and QQ, never an implicit default',async()=>{
   const a=fixture(null);
   assert.equal(liveSession(await a.context()).audio.output.voice,'marin');

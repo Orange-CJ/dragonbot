@@ -1,17 +1,17 @@
 // The desktop owns these values. A browser receives the timing for one
 // invitation only. Personal voice names, paths and hashes stay on the PC.
-export const callChoices=Object.freeze({
-  callMinutes:[1,5,10,15,20,25,30,45,60],
-  topicQuiet:[3,6,10,15,20,30,60],
-  topicInterval:[15,20,30,45,60,90,120,180,300],
-  topicCooldown:[0,15,30,45,60,90,120,180,300,600]
+export const callRanges=Object.freeze({
+  callMinutes:Object.freeze({min:1,max:60}),
+  topicQuiet:Object.freeze({min:3,max:60}),
+  topicInterval:Object.freeze({min:15,max:300}),
+  topicCooldown:Object.freeze({min:0,max:600})
 });
 export const defaults=Object.freeze({
   callMinutes:15,topicsEnabled:true,topicQuiet:6,topicInterval:30,topicCooldown:30,
   ttsZh:'iro',ttsJa:'iro'
 });
 export const defaultDuration=defaults.callMinutes*60000;
-export const longestDuration=Math.max(...callChoices.callMinutes)*60000;
+export const longestDuration=callRanges.callMinutes.max*60000;
 
 // Keep per-minute limits. Longer sessions get proportionally more room for
 // completed turns, translated subtitles and local speech segments.
@@ -20,7 +20,10 @@ export const sessionBudget=(standard,duration=defaultDuration)=>
 
 export function acceptsCallOption(name,value,voices=[]){
   if(typeof name!=='string')return false;
-  if(Object.hasOwn(callChoices,name))return callChoices[name].includes(value);
+  if(Object.hasOwn(callRanges,name)){
+    const {min,max}=callRanges[name];
+    return Number.isSafeInteger(value)&&value>=min&&value<=max;
+  }
   if(name==='topicsEnabled')return typeof value==='boolean';
   if(name==='ttsZh'||name==='ttsJa')return voices.some(v=>v.id===value);
   return false;

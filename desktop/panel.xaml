@@ -155,6 +155,42 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <Style x:Key="CallNumber" TargetType="TextBox">
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Foreground" Value="#403867"/>
+      <Setter Property="CaretBrush" Value="#6756BC"/>
+      <Setter Property="SelectionBrush" Value="#A89BF4"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="InputMethod.IsInputMethodEnabled" Value="False"/>
+      <Setter Property="AllowDrop" Value="False"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TextBox">
+            <Border x:Name="Field" CornerRadius="8" Background="#F6F5FB" BorderBrush="#E1DEEF" BorderThickness="1" Padding="11,0">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <ScrollViewer x:Name="PART_ContentHost" Focusable="False" VerticalAlignment="Center" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+                <TextBlock x:Name="Range" Grid.Column="1" VerticalAlignment="Center" Foreground="#71689A" FontSize="12" Margin="6,0,7,0"
+                           IsHitTestVisible="False" Visibility="Collapsed" Text="{Binding Path=(AutomationProperties.HelpText), RelativeSource={RelativeSource TemplatedParent}}"/>
+                <TextBlock x:Name="Unit" Grid.Column="2" IsHitTestVisible="False" VerticalAlignment="Center" Text="秒" Foreground="#635D82" FontSize="13"/>
+              </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="Tag" Value="callMinutes"><Setter TargetName="Unit" Property="Text" Value="分钟"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Field" Property="BorderBrush" Value="#B9AFE7"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="Field" Property="BorderBrush" Value="#7967D9"/>
+                <Setter TargetName="Field" Property="Background" Value="White"/>
+                <Setter TargetName="Range" Property="Visibility" Value="Visible"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.52"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style x:Key="CallPicker" TargetType="ComboBox">
       <Setter Property="Height" Value="34"/>
       <Setter Property="FontSize" Value="13"/>
@@ -694,7 +730,7 @@
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <TextBlock Text="最长通话" Style="{StaticResource Label}" VerticalAlignment="Center"/>
-                <ComboBox Grid.Column="1" Name="CallMinutes" Tag="callMinutes" Style="{StaticResource CallPicker}" AutomationProperties.Name="最长通话时间" ToolTip="电脑和手机通话共用。到时间后自动挂断，最后一分钟显示倒计时。"/>
+                <TextBox Grid.Column="1" Name="CallMinutes" Tag="callMinutes" Style="{StaticResource CallNumber}" AutomationProperties.Name="最长通话时间" ToolTip="电脑和手机通话共用。到时间后自动挂断，最后一分钟显示倒计时。"/>
               </Grid>
               <Grid Grid.Column="2">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -745,15 +781,15 @@
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0">
                   <TextBlock Text="安静多久再搭话" Foreground="#565676" FontSize="13" Margin="1,0,0,5" ToolTip="双方都安静这么久，才会考虑开口。"/>
-                  <ComboBox Name="TopicQuiet" Tag="topicQuiet" Style="{StaticResource CallPicker}" AutomationProperties.Name="安静多久再搭话" ToolTip="双方都安静这么久，才会考虑开口。"/>
+                  <TextBox Name="TopicQuiet" Tag="topicQuiet" Style="{StaticResource CallNumber}" AutomationProperties.Name="安静多久再搭话" ToolTip="双方都安静这么久，才会考虑开口。"/>
                 </StackPanel>
                 <StackPanel Grid.Column="2">
-                  <TextBlock Text="搭话频率" Foreground="#565676" FontSize="13" Margin="1,0,0,5" ToolTip="每隔多久判断一次有没有合适的话题。间隔越短，用量可能越高。"/>
-                  <ComboBox Name="TopicInterval" Tag="topicInterval" Style="{StaticResource CallPicker}" AutomationProperties.Name="搭话频率" ToolTip="每隔多久判断一次有没有合适的话题。间隔越短，用量可能越高。"/>
+                  <TextBlock Text="搭话判断间隔" Foreground="#565676" FontSize="13" Margin="1,0,0,5" ToolTip="每隔多久判断一次有没有合适的话题。间隔越短，用量可能越高。"/>
+                  <TextBox Name="TopicInterval" Tag="topicInterval" Style="{StaticResource CallNumber}" AutomationProperties.Name="搭话判断间隔" ToolTip="每隔多久判断一次有没有合适的话题。间隔越短，用量可能越高。"/>
                 </StackPanel>
                 <StackPanel Grid.Column="4">
                   <TextBlock Text="说完后冷却" Foreground="#565676" FontSize="13" Margin="1,0,0,5" ToolTip="她主动说完一句后，至少等待这么久。你没接话，她会继续等。"/>
-                  <ComboBox Name="TopicCooldown" Tag="topicCooldown" Style="{StaticResource CallPicker}" AutomationProperties.Name="说完后冷却" ToolTip="她主动说完一句后，至少等待这么久。你没接话，她会继续等。"/>
+                  <TextBox Name="TopicCooldown" Tag="topicCooldown" Style="{StaticResource CallNumber}" AutomationProperties.Name="说完后冷却" ToolTip="她主动说完一句后，至少等待这么久。填 0 取消额外冷却。你没接话，她会继续等。"/>
                 </StackPanel>
               </Grid>
             </StackPanel>
@@ -790,11 +826,11 @@
                   <TextBlock VerticalAlignment="Center" FontSize="14" FontWeight="SemiBold" Text="原生声线" Width="76"/>
                   <Border CornerRadius="9" Padding="3" Background="#F1F0F7" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                      <RadioButton Name="VoiceSugar" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="星糖" MinWidth="62" ToolTip="原创 AI 声线，清甜灵动，笑着逗你的元气银龙。下次选「原生」时生效。"/>
-                      <RadioButton Name="VoiceFrost" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="霜羽" MinWidth="62" ToolTip="原创 AI 声线，清冷、轻透，带日系动画的语调。下次选「原生」时生效。"/>
-                      <RadioButton Name="VoiceSilver" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="银月" MinWidth="62" ToolTip="原创 AI 声线，清亮、松弛，略带笑意。下次选「原生」时生效。"/>
-                      <RadioButton Name="VoiceHarema" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Harema" MinWidth="70" ToolTip="日语原声。你说中文，她用日语回答。下次选「原生」时生效。"/>
-                      <RadioButton Name="VoiceMarin" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Marin" MinWidth="55" ToolTip="原来的内置声线。下次选「原生」时生效。"/>
+                      <RadioButton Name="VoiceSugar" Visibility="Collapsed" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="星糖" MinWidth="62" ToolTip="原创 AI 声线，清甜灵动，笑着逗你的元气银龙。下次选「原生」时生效。"/>
+                      <RadioButton Name="VoiceFrost" Visibility="Collapsed" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="霜羽" MinWidth="62" ToolTip="原创 AI 声线，清冷、轻透，带日系动画的语调。下次选「原生」时生效。"/>
+                      <RadioButton Name="VoiceSilver" Visibility="Collapsed" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="银月" MinWidth="62" ToolTip="原创 AI 声线，清亮、松弛，略带笑意。下次选「原生」时生效。"/>
+                      <RadioButton Name="VoiceHarema" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Harema · 日语" MinWidth="113" ToolTip="日语原声。你说中文，她用日语回答。下次选「原生」时生效。"/>
+                      <RadioButton Name="VoiceMarin" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Marin · 中文" MinWidth="113" ToolTip="普通话原声。下次选「原生」时生效。"/>
                     </StackPanel>
                   </Border>
                   <Button Name="VoiceSample" Style="{StaticResource Plain}" Margin="9,0,0,0" Padding="4,6" Foreground="#6453AF" ToolTip="播放所选声线的 AI 合成示例，离线试听不产生 API 费用" AutomationProperties.Name="试听所选声线">
