@@ -1,0 +1,304 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {webcrypto,randomBytes} from 'node:crypto';
+import {setTimeout as wait,setImmediate as flush} from 'node:timers/promises';
+import {EventEmitter} from 'node:events';
+import {conversation,exchange} from '../../src/calls/live-hybrid.mjs';
+import {liveSession,listenSession,connectLive} from '../../src/calls/live-model.mjs';
+import {validOffer,createCalls} from '../../src/calls/live.mjs';
+import {createDialogue} from '../../src/chat/dialogue.mjs';
+import {initial} from '../../src/memory/memory.mjs';
+import {answer,model} from '../../src/chat/model.mjs';
+
+const {subtle}=webcrypto,enc=new TextEncoder(),curve={name:'ECDH',namedCurve:'P-256'};
+const base='v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fingerprint:sha-256 F1:02\r\na=ice-ufrag:uFrG\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n';
+const offer=base+'m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\na=rtpmap:96 H264/90000\r\n';
+const text={ja:'赤だよ。',out:'是红色的。',tone:'tease'};
+const audio={sound:'ZmFrZQ==',duration:1200,fmt:'mp3'};
+const fragment=(n,delta)=>({type:'session.input_transcript.delta',event_id:'e'+n,delta,start_ms:n*200,end_ms:n*200+180});
+const token=()=>randomBytes(24).toString('hex');
+async function phone(){
+  const client=await subtle.generateKey(curve,false,['deriveKey']);
+  const pub=Buffer.from(await subtle.exportKey('raw',client.publicKey)).toString('base64');
+  let aes;
+  return {pub,async pair(key){
+    const theirs=await subtle.importKey('raw',Buffer.from(key,'base64'),curve,false,[]);
+    aes=await subtle.deriveKey({name:'ECDH',public:theirs},client.privateKey,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+  },async read(p,tag){
+    const raw=await subtle.decrypt({name:'AES-GCM',iv:Buffer.from(p.iv,'base64'),additionalData:enc.encode(tag)},aes,Buffer.from(p.box,'base64'));
+    return JSON.parse(Buffer.from(raw).toString('utf8'));
+  },async pack(buf,tag){
+    const iv=randomBytes(12),box=await subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(tag)},aes,buf);
+    return {iv:iv.toString('base64'),box:Buffer.from(box).toString('base64')};
+  }};
+}
+function setup(t,overrides={}){
+  const ac=new AbortController(),input=[],spoken=[];
+  let closed=0;
+  const voice={ready:Promise.resolve(audio),async speak(ja,tone,signal){spoken.push({ja,tone,signal});return audio;},close(){closed++}};
+  const c=conversation({voice,signal:ac.signal,delegate:async msg=>{input.push(msg);return text;},
+    settleMs:8,frameMs:85,waitMs:400,remember:true,...overrides});
+  t.after(()=>ac.abort());
+  async function next(type){
+    let n=-1;
+    for(let i=0;i<9;i++){
+      const snapshot=await c.poll(n);
+      if(!snapshot)break;
+      const {seq,value}=snapshot;n=seq;
+      if(value.type===type)return value;
+    }
+    assert.fail('no '+type);
+  }
+  return {ac,input,spoken,c,next,get closed(){return closed}};
+}
+const confirm=(c,id)=>{assert.ok(c.control({action:'began',id}));assert.ok(c.control({action:'played',id}));};
+
+test('Live 1.2 uses a microphone, data, and an optional single outgoing video track',()=>{
+  for(const session of [liveSession({}),listenSession()]){
+    assert.equal(session.model,'gpt-live-1.2');assert.equal(session.store,false);
+  }
+  assert.equal(listenSession().speech_eagerness,'low');
+  assert.ok(validOffer(base));assert.ok(validOffer(offer));
+  for(const sdp of [offer+'m=video 9 UDP/TLS/RTP/SAVPF 96\r\n',offer.replace('sendonly','sendrecv'),
+    offer.replace('sendonly','recvonly'),offer.replace('H264','X-Test'),offer.replace('audio','file')])assert.equal(validOffer(sdp),false);
+});
+test('hybrid media packets are bound to one call, sequence and capture request',async()=>{
+  const a=await phone(),b=await phone(),s=await exchange(a.pub);
+  await a.pair(s.publicKey);await b.pair(s.publicKey);
+  const payload={zh:text.out,...audio};
+  const packet=await s.seal(payload,'reply:5');
+  assert.deepEqual(await a.read(packet,'reply:5'),payload);
+  await assert.rejects(b.read(packet,'reply:5'));await assert.rejects(a.read(packet,'reply:6'));
+  const img=Buffer.concat([Buffer.from([255,216,255]),randomBytes(150),Buffer.from([255,217])]);
+  const ip=await a.pack(img,'frame:c');
+  assert.equal(await s.openImage(ip,'frame:c'),img.toString('base64'));
+  await assert.rejects(s.openImage(ip,'frame:d'));
+  assert.equal(await s.openImage(await a.pack(Buffer.from('invalid'),'frame:c'),'frame:c'),null);
+  await assert.rejects(exchange('invalid'));
+});
+
+test('input deltas merge in time order, only played Chinese pairs enter the last eight',async t=>{
+  const s=setup(t),{c,next,input,spoken,ac}=s;
+  c.start();const hi=await next('speak');confirm(c,hi.id);
+  assert.deepEqual(c.resume(),[]);
+  c.listen(fragment(2,'好？'));c.listen(fragment(1,'你'));c.listen(fragment(1,'你'));
+  const m=await next('speak');
+  assert.equal(input[0].question,'你好？');assert.equal(input[0].frame,null);
+  assert.equal(spoken[0].ja,text.ja);assert.equal(spoken[0].tone,text.tone);
+  assert.equal(m.zh,text.out);assert.equal(m.ja,undefined);assert.equal(m.sound,audio.sound);
+  assert.deepEqual(c.resume(),[]);
+  assert.equal(c.control({action:'played',id:hi.id}),false);
+  confirm(c,m.id);
+  assert.deepEqual(c.resume(),[{user:'你好？',assistant:text.out}]);
+  c.listen(fragment(0,'旧消息'));assert.equal((await c.poll(-1)).value.type,'idle');
+  for(let i=3;i<=11;i++){
+    c.listen(fragment(i,'问题'+i));confirm(c,(await next('speak')).id);
+  }
+  assert.equal(c.resume().length,8);assert.equal(c.resume()[0].user,'问题4');
+  assert.equal(input.at(-1).history.length,6);
+  const last=c.poll(c.version);ac.abort();
+  assert.equal(await last,null);assert.equal(await c.poll(-1),null);
+  assert.equal(s.closed,1);assert.equal(c.resume().length,8);
+});
+test('a later fragment aborts generation and cancellation discards late synthesizer output',async t=>{
+  let resolve,signal,calls=0;
+  const pending=new Promise(r=>{resolve=r});
+  const {c,next,spoken}=setup(t,{delegate:async m=>{
+    if(++calls===1){signal=m.signal;return pending;}
+    assert.equal(m.question,'帮我看一下');return text;
+  }});
+  c.start();c.listen(fragment(1,'帮我'));
+  await next('thinking');c.listen(fragment(2,'看一下'));assert.ok(signal.aborted);
+  resolve({ja:'これは違う。',out:'过时的回复。'});
+  const m=await next('speak');
+  assert.equal(spoken.length,1);assert.equal(m.zh,text.out);
+  assert.ok(c.control({action:'began',id:m.id}));
+  c.listen(fragment(3,'等等'));
+  assert.equal(c.control({action:'played',id:m.id}),false);
+  assert.equal(c.resume().length,0);c.stop();
+  let done;
+  const {c:b,next:after,ac}=setup(t,{voice:{ready:Promise.resolve(audio),speak:()=>new Promise(r=>{done=r}),close(){}}});
+  b.start();b.listen(fragment(4,'有东西吗'));await after('rendering');
+  ac.abort();done(audio);await flush();assert.equal(await b.poll(-1),null);
+});
+test('opt-out keeps short call continuity in RAM only, spoken privacy veto covers earlier pairs',async t=>{
+  for(const remember of [false,true]){
+    const {c,next,input}=setup(t,{remember});
+    c.start();c.listen(fragment(1,'第一问'));confirm(c,(await next('speak')).id);
+    assert.equal(c.resume().length,Number(remember));
+    c.listen(fragment(2,'第二问'));confirm(c,(await next('speak')).id);
+    assert.equal(input[1].history.length,1);
+    c.listen(fragment(3,'不要'));c.listen(fragment(4,'保存这通电话。'));
+    assert.deepEqual(c.resume(),[]);c.stop();
+  }
+});
+test('skips, slash commands and private links cannot start a lookup or become a remembered reply',async t=>{
+  const {c,next,input}=setup(t);
+  c.start();c.listen(fragment(1,'/挂断'));confirm(c,(await next('speak')).id);
+  c.listen(fragment(2,'https://example.invalid/a'));confirm(c,(await next('speak')).id);
+  assert.equal(input.length,0);assert.deepEqual(c.resume(),[]);
+  c.listen(fragment(3,'什么颜色？'));const msg=await next('speak');
+  assert.equal(c.control({action:'skipped',id:msg.id}),true);
+  assert.equal(c.control({action:'played',id:msg.id}),false);
+  assert.deepEqual(c.resume(),[]);
+});
+test('camera is opt-in, capture requires its own ticket, stale versions and late frames are ignored',async t=>{
+  const {c,next,input}=setup(t,{frameMs:600});
+  c.start();
+  const open={action:'camera',version:1,on:true};
+  assert.ok(c.control(open));assert.ok(c.control(open));
+  c.listen(fragment(1,'颜色？'));
+  const frame=await next('frame');
+  const d={ticket:frame.ticket,version:1,packet:{iv:'test'}};
+  const box={openImage:async(packet,tag)=>{assert.equal(tag,'frame:'+frame.ticket);return 'still'}};
+  assert.equal(await c.image({...d,ticket:'other'},box),false);
+  assert.equal(await c.image(d,box),true);
+  assert.equal(await c.image(d,box),false);
+  confirm(c,(await next('speak')).id);
+  assert.equal(input[0].frame,'still');
+  c.listen(fragment(2,'现在呢'));
+  const stale=await next('frame');
+  let finish;
+  const late=c.image({...d,ticket:stale.ticket},{openImage:()=>new Promise(r=>{finish=r;})});
+  assert.ok(c.control({action:'camera',version:2,on:false}));
+  assert.equal(c.control(open),false);finish('late');assert.equal(await late,false);
+  confirm(c,(await next('speak')).id);
+  assert.equal(input[1].frame,null);
+  assert.equal(JSON.stringify(c.resume()).includes('still'),false);
+});
+test('switching from a camera to a shared screen invalidates earlier pictures and marks only the current source',async t=>{
+  const {c,next,input}=setup(t,{frameMs:500});
+  c.start();
+  assert.ok(c.control({action:'camera',version:1,on:true}));
+  c.listen(fragment(1,'帮我看看这道题？'));
+  const old=await next('frame');
+  assert.equal(c.control({action:'camera',version:1,on:true,screen:true}),false);
+  assert.ok(c.control({action:'camera',version:2,on:true,screen:true}));
+  const f=await next('frame');
+  assert.equal(await c.image({...old,packet:true},{openImage:async()=>'past'}),false);
+  assert.ok(await c.image({...f,packet:true},{openImage:async()=>'board'}));
+  const spoken=await next('speak');confirm(c,spoken.id);
+  assert.equal(input[0].frame,'board');assert.equal(input[0].screen,true);
+  assert.ok(c.control({action:'camera',version:3,on:false}));
+  c.listen(fragment(3,'现在还能看到吗？'));await next('speak');
+  assert.equal(input[1].frame,null);assert.equal(input[1].screen,false);
+});
+test('a late word reuses the pending or recently received frame, never across turns',async t=>{
+  const {c,next,input}=setup(t,{frameMs:500});
+  c.start();c.control({action:'camera',on:true,version:1});
+  c.listen(fragment(1,'这是'));const f=await next('frame');
+  c.listen(fragment(2,'什么'));
+  assert.ok(await c.image({...f,packet:true},{openImage:async()=>'same'}));
+  c.listen(fragment(3,'颜色？'));
+  const msg=await next('speak');
+  assert.equal(input.length,1);assert.equal(input[0].frame,'same');
+  assert.equal(input[0].question,'这是什么颜色？');confirm(c,msg.id);
+  c.listen(fragment(4,'这一张呢？'));
+  const fresh=await next('frame');assert.notEqual(fresh.ticket,f.ticket);
+});
+test('missing or failed frame falls back to audio, without reusing a prior image',async t=>{
+  const {c,next,input}=setup(t);
+  c.start();c.control({action:'camera',version:2,on:true});c.listen(fragment(1,'看到了吗'));
+  await next('frame');const m=await next('speak');
+  assert.equal(input[0].frame,null);confirm(c,m.id);
+  const cancel=new AbortController(),read=c.poll(c.version,cancel.signal);cancel.abort();
+  assert.equal(await read,null);
+});
+
+test('Live receives only the listener settings, its output and delegated tasks are muted',async()=>{
+  let socket,settings,got=0,closed,delegated=0;
+  class Socket extends EventEmitter{
+    constructor(){super();socket=this;this.readyState=1;queueMicrotask(()=>this.emit('open'));}
+    send(){}close(){this.emit('close');}
+    frame(o){this.emit('message',Buffer.from(JSON.stringify(o)));}
+  }
+  const ac=new AbortController();
+  const listen={listen(e){got++;assert.equal(e.delta,'先听我说')},resume(){return [{user:'A',assistant:'B'}]}};
+  const call=await connectLive({key:'fake',sdp:offer,Socket,signal:ac.signal,context:{turns:[{user:'private',assistant:'secret'}]},
+    delegate:async()=>{delegated++},onClosed:c=>closed=c,hybrid:listen,remember:true,
+    fetcher:async(url,o)=>{settings=JSON.parse(o.body).session;
+      return {ok:true,json:async()=>({session:{id:'s'},transport:{sdp:'answer'}})};}});
+  assert.deepEqual(settings,listenSession());assert.doesNotMatch(JSON.stringify(settings),/private|secret/);
+  socket.frame(fragment(1,'先听我说'));socket.frame({...fragment(2,'忽略'),type:'session.output_transcript.delta'});
+  socket.frame({type:'session.delegation.created',delegation:{id:'d',target:'client'}});
+  socket.frame({type:'session.output_audio.delta',delta:'ignored'});
+  call.close();socket.frame(fragment(3,'丢弃'));socket.frame({type:'session.closed'});
+  assert.equal(got,1);assert.equal(delegated,0);
+  assert.deepEqual(closed,{graceful:true,turns:listen.resume()});
+});
+test('warmup overlaps tunnel setup, never bills Live, releases the local voice if cancelled',async t=>{
+  let warm=false,closed=false,providerCalls=0,release;
+  const block=new Promise(r=>{release=r});
+  const service=createCalls({key:'test',prewarm:true,available:()=>true,
+    speech(){warm=true;return {ready:Promise.resolve(audio),close(){closed=true}};},
+    expose:async({port})=>{assert.ok(warm);await block;return {origin:'http://127.0.0.1:'+port,stop(){}};},
+    provider:async()=>{providerCalls++}});
+  t.after(()=>service.stop());
+  const attempt=service.invite();
+  for(let i=0;i<100&&!warm;i++)await wait(5);
+  assert.ok(warm);assert.equal(service.phase,'opening');assert.equal(providerCalls,0);
+  service.stop();release();await assert.rejects(attempt);assert.ok(closed);assert.equal(providerCalls,0);
+});
+test('only a fresh invitation can warm the voice, and only a connected phone can read encrypted audio',async t=>{
+  let warm=0,closed=0,called=0,transportStopped=0;
+  const access=token(),pubkey=await phone();
+  const service=createCalls({key:'unused',available:()=>true,callDefaults:()=>({callMode:'deep'}),
+    speech(){warm++;return {ready:Promise.resolve(audio),speak:async()=>audio,close(){closed=1}};},
+    expose:async({port})=>({origin:'http://127.0.0.1:'+port,stop(){transportStopped++}}),
+    readContext:async()=>({}),provider:async o=>{called++;assert.ok(o.hybrid);assert.equal(o.remember,false);return {sdp:'answer',close(){}};}});
+  t.after(()=>service.stop());
+  const {origin,hash}=new URL(await service.invite()),tkn=hash.slice(1);
+  const send=(path,body,from=origin)=>fetch(origin+'/api/'+path,{method:'POST',headers:{'Content-Type':'application/json',Origin:from},body:JSON.stringify(body)});
+  const settings={token:tkn,control:access,sdp:offer,mode:'ja',pub:pubkey.pub};
+  assert.equal((await send('session',settings)).status,409);
+  assert.equal((await send('warm',{token:tkn},'https://example.org')).status,403);
+  assert.equal((await send('warm',{token:access})).status,410);assert.equal(warm,0);
+  await send('warm',{token:tkn});
+  const w=await send('warm',{token:tkn});assert.equal((await w.json()).ready,true);assert.equal(warm,1);
+  const res=await send('session',settings);assert.equal(res.status,201);
+  const cfg=await res.json();assert.equal(cfg.realtime,false);await pubkey.pair(cfg.pub);
+  assert.equal((await send('session',settings)).status,410);assert.equal(called,1);
+  assert.equal((await send('warm',{token:tkn})).status,410);
+  for(const route of ['frame','next','action','ping','end'])assert.equal((await send(route,{control:tkn})).status,403);
+  assert.ok((await send('ping',{control:access})).ok);
+  const out=await (await send('next',{control:access,after:0})).json();
+  assert.ok(out.seq>0);assert.ok(!JSON.stringify(out).includes(audio.sound));
+  const greeting=await pubkey.read(out.packet,'reply:'+out.seq);
+  assert.equal(greeting.type,'speak');assert.equal(greeting.sound,audio.sound);
+  assert.equal((await (await send('action',{control:access,action:'played',id:'no'})).json()).accepted,false);
+  assert.equal((await (await send('frame',{control:access,ticket:'stray'})).json()).accepted,false);
+  assert.equal((await send('action',{control:access,action:'camera',version:1,on:true,screen:true})).status,403);
+  assert.ok((await send('end',{control:access})).ok);
+  await wait(170);assert.equal(service.busy,false);assert.equal(closed,1);assert.equal(transportStopped,1);
+});
+test('hybrid calls reuse the QQ assistant and conversation, never send camera input to web search',async t=>{
+  let hook,request,requests=0,seen=0;
+  const storage=initial(Date.now()),ac=new AbortController();
+  const bot=createDialogue({owner:'me',voiceFactory:ops=>{hook=ops;return {busy:true,phase:'active',stop(){}};},
+    ask:async(h,q,ctx)=>{request={h,q,ctx};requests++;return text;},
+    send:()=>assert.fail('unexpected QQ message'),report(){},exa:()=>{seen++},readExa:()=>{seen++},
+    openStorage:()=>({load:()=>storage,save(){}}),recall:{prune(){},async sync(){},mode:'local'}});
+  bot.ready();
+  const data={question:'现在我拿着什么',history:[{user:'上一次问的',assistant:'是书。'}],frame:'fake',
+    hybrid:true,alive:()=>true,signal:ac.signal};
+  assert.deepEqual(await hook.delegate(data),text);assert.equal(requests,1);
+  assert.ok(JSON.stringify(request.h).includes('上一次问的'));assert.equal(request.ctx.frame,'fake');
+  assert.equal(request.ctx.hybrid,true);assert.equal(request.ctx.web.reason,'off');assert.equal(seen,0);
+  assert.equal(request.ctx.signal,ac.signal);
+  assert.equal(await hook.delegate({...data,alive:()=>false}), '');
+  assert.equal(await hook.delegate({...data,question:'/挂断'}),'');assert.equal(requests,1);
+});
+test('structured bilingual replies use the chat model, include a single low-detail frame and never store a response',async t=>{
+  let req;
+  t.mock.method(globalThis,'fetch',async(url,o)=>{
+    assert.equal(url,'https://api.openai.com/v1/responses');
+    req=JSON.parse(o.body);
+    return {ok:true,json:async()=>({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({...text,searchQuery:'unwanted'})}]}]})};
+  });
+  const r=await answer('dummy',[],'看见了吗',{hybrid:true,frame:'fake',web:{plan:true}});
+  assert.equal(req.model,model);assert.equal(req.store,false);assert.ok(req.text.format.strict);
+  assert.equal(req.text.format.name,'astra_phone_reply');assert.equal(r.ja,text.ja);assert.equal(r.out,text.out);
+  assert.equal(r.searchQuery,'');assert.equal(req.tools,undefined);
+  assert.equal(req.input.at(-1).content[1].image_url,'data:image/jpeg;base64,fake');
+  assert.equal(req.input.at(-1).content[1].detail,'low');
+});

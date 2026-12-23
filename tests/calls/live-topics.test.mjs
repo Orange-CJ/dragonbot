@@ -1,0 +1,185 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {setImmediate as flush} from 'node:timers/promises';
+import {conversation,mandarinLine} from '../../src/calls/live-hybrid.mjs';
+import {answer} from '../../src/chat/model.mjs';
+import {createDialogue} from '../../src/chat/dialogue.mjs';
+import {initial} from '../../src/memory/memory.mjs';
+import {liveSession,listenSession} from '../../src/calls/live-model.mjs';
+
+function phone(){
+  const window={};
+  runInNewContext(readFileSync(new URL('../../web/call/live-topics.js',import.meta.url),'utf8'),{window});
+  let ms=0,enabled=true,id=0;
+  const opened=[],closed=[];
+  const c=window.AstraTopics({now:()=>ms,makeId:()=>String(++id),offer:ref=>{opened.push(ref);return true;},
+    ready:()=>enabled,withdraw:ref=>closed.push(ref)});
+  return {c,opened,closed,allow:b=>enabled=b,tick:(delta,busy=false,mic=false)=>{ms+=delta;c.tick(busy,mic);}};
+}
+test('Mandarin transcript joins stray spaces inside words without merging English names or numbers',()=>{
+  assert.equal(mandarinLine('这枚金币……是专门拿来考验我 的？'),'这枚金币……是专门拿来考验我的？');
+  assert.equal(mandarinLine('看看 Final Fantasy 14 和 16 吧。'),'看看 Final Fantasy 14 和 16 吧。');
+});
+test('A sustained new voice can cancel a draft before recognition. One tap cannot cancel it',()=>{
+  const {c,closed,tick}=phone();
+  tick(6000);tick(50,false,true);tick(150);assert.ok(c.valid('1'));
+  tick(150,false,true);tick(150,false,true);tick(160,false,true);
+  assert.deepEqual(closed,['1']);
+});
+test('No topic for audio only, mic activity or playback. Six quiet seconds for one opportunity, 30s minimum gap',()=>{
+  const {c,opened,tick,allow}=phone();
+  allow(false);tick(90000);allow(true);tick(5800,true);tick(5900);assert.equal(opened.length,0);
+  tick(100);assert.deepEqual(opened,['1']);assert.ok(c.valid('1'));
+  c.speaking();tick(4200,true);c.finished();tick(10000);c.caller();tick(19500);
+  assert.equal(opened.length,1);
+  tick(500);assert.equal(opened.length,2);c.speaking();c.finished();tick(90000);
+  assert.equal(opened.length,2);
+  c.caller();tick(5999);assert.equal(opened.length,2);tick(1);assert.equal(opened.length,3);
+});
+test('Toggle, backgrounding, mute and resumed speech retire pending opportunities. A switch never counts as an answer',()=>{
+  const {c,opened,closed,allow,tick}=phone();
+  tick(6000);c.toggle();assert.equal(c.valid('1'),false);tick(65000);assert.equal(opened.length,1);
+  c.toggle();tick(6000);allow(false);tick(10);allow(true);
+  tick(30000);c.caller();assert.deepEqual(closed,['1','2','3']);
+  tick(30000);c.speaking();c.finished();c.toggle();c.toggle();tick(100000);
+  assert.equal(opened.length,4);
+});
+test('No tight retries when an opportunity is declined. At most 30 checks even in a long call',()=>{
+  const {c,opened,tick}=phone();
+  tick(6000);tick(14050);assert.ok(!c.valid('1'));tick(10000);assert.equal(opened.length,1);
+  for(let i=0;i<70;i++)tick(30000);
+  assert.ok(opened.length<=30&&opened.length>1);
+});
+const clip={sound:'AA==',duration:100,fmt:'wav'};
+const line={out:'它喜欢坐在你的书上吗？',ja:'その子、君の本が好きなの？',tone:'tease'};
+const fragment=(text,at=9000)=>({delta:text,start_ms:at,end_ms:at+900,event_id:String(at)});
+async function fixture(t,opts={}){
+  const ac=new AbortController(),asked=[],speaks=[];
+  let ms=100,s=0;
+  const voice={ready:Promise.resolve(clip),speak:async text=>{speaks.push(text);return clip;},close(){}};
+  const c=conversation({voice,signal:ac.signal,remember:true,now:()=>ms,settleMs:3,waitMs:350,frameMs:260,
+    delegate:async msg=>{asked.push(msg);return msg.proactive?line:{out:'知道啦。',ja:'わかったよ。',tone:'warm'};},...opts});
+  t.after(()=>ac.abort());
+  const current=async()=> (await c.poll(-1))?.value;
+  async function find(type){
+    let seq=-1;
+    for(let i=0;i<7;i++){
+      const snap=await c.poll(seq);
+      if(!snap)break;
+      if(snap.value.type===type)return snap.value;
+      seq=snap.seq;
+    }
+    assert.fail('missing '+type);
+  }
+  const ack=m=>{for(const action of ['began','played'])assert.ok(c.control({action,id:m.id}));};
+  function offer(overrides={}){
+    return c.control({action:'topic',id:String(++s).padStart(48,'0'),version:1,after:c.version,...overrides});
+  }
+  const image=(m,packet={})=>c.image({...m,packet},{openImage:async()=> 'only-this-frame'});
+  c.start();ack(await find('speak'));
+  assert.equal(offer(),false);
+  c.control({action:'camera',on:true,version:1});
+  assert.equal(offer(),false);ms+=6000;
+  return {c,ac,asked,speaks,current,find,ack,offer,image,advance:dt=>ms+=dt};
+}
+for(const language of ['zh','ja'])test('Fresh '+language+' topic, one frame, no fake pair, next reply knows what she said',async t=>{
+  const {c,asked,offer,image,ack,speaks,advance,find}=await fixture(t,{language});
+  for(const bad of [{version:0},{after:0},{id:'x'},{version:2}])assert.equal(offer(bad),false);
+  assert.equal(offer(),true);
+  const frame=await find('frame');assert.equal(offer({id:frame.topic}),true);assert.equal(offer(),false);
+  assert.ok(await image(frame));assert.equal(await image(frame),false);
+  const m=await find('speak');assert.equal(m.topic,frame.topic);assert.equal(m.zh,line.out);
+  assert.equal(asked.length,1);assert.equal(asked[0].question,undefined);
+  assert.equal(asked[0].frame,'only-this-frame');assert.equal(asked[0].language,language);
+  assert.equal(speaks[0],language==='ja'?line.ja:line.out);
+  ack(m);assert.deepEqual(c.resume(),[]);advance(90000);assert.equal(offer(),false);
+  c.listen(fragment('喜欢呀。'));assert.ok(await image(await find('frame')));
+  ack(await find('speak'));assert.equal(asked[1].opener,line.out);
+  assert.deepEqual(c.resume(),[{user:'喜欢呀。',assistant:'知道啦。'}]);
+  advance(7000);assert.ok(offer());assert.ok(await image(await find('frame')));
+  await find('idle');assert.equal(speaks.length,2);assert.equal(asked.at(-1).previousTopic,line.out);
+});
+test('Dark, lost or rejected frame and no-op replies stay silent. No TTS or network retries',async t=>{
+  for(const result of [null,{out:'',ja:''},{...line,searchQuery:'do not search'},{...line,out:'https://example.invalid'}]){
+    let n=0;
+    const {c,offer,find,advance,speaks,image}=await fixture(t,{delegate:async()=>{n++;return result;}});
+    assert.ok(offer());await image(await find('frame'),null);await find('idle');assert.equal(n,0);
+    advance(29000);assert.equal(offer(),false);
+    advance(1000);assert.ok(offer());await image(await find('frame'));await find('idle');
+    assert.equal(n,1);assert.equal(speaks.length,0);assert.deepEqual(c.resume(),[]);
+  }
+});
+test('Caller wins while a frame is outstanding. Speech requests a new picture',async t=>{
+  const {c,asked,offer,image,find,ack}=await fixture(t);
+  assert.ok(offer());const old=await find('frame');c.listen(fragment('先看这个。'));
+  assert.equal(await image(old),false);
+  const fresh=await find('frame');assert.notEqual(old.ticket,fresh.ticket);assert.equal(fresh.topic,undefined);
+  assert.ok(await image(fresh));ack(await find('speak'));
+  assert.equal(asked.length,1);assert.equal(asked[0].question,'先看这个。');assert.ok(!asked[0].proactive);
+});
+test('Silencing, switching cameras, speaking or hanging up cancel a pending draft even on a delayed response',async t=>{
+  for(const cause of ['switch','caller','stop','toggle']){
+    let done,job;
+    const {c,ac,offer,image,find,speaks,current}=await fixture(t,{delegate:msg=>{job=msg;return new Promise(r=>done=r);}});
+    assert.ok(offer());const f=await find('frame');await image(f);await flush();
+    assert.ok(job.alive());
+    assert.equal(c.control({action:'skipTopic',id:'other',version:1}),false);
+    if(cause==='switch')c.control({action:'camera',on:true,version:2});
+    if(cause==='caller')c.listen(fragment('先别说。'));
+    if(cause==='stop')ac.abort();
+    if(cause==='toggle')assert.ok(c.control({action:'skipTopic',id:f.topic,version:1}));
+    assert.equal(job.signal.aborted,true);assert.equal(job.alive(),false);
+    done(line);await flush();assert.deepEqual(speaks,[]);assert.notEqual((await current())?.type,'speak');c.stop();
+  }
+});
+test('Cancellation after TTS starts discards pending audio. A skipped topic is not a conversation turn',async t=>{
+  let done,signal;
+  const {c,offer,image,find,current,advance}=await fixture(t,{voice:{ready:Promise.resolve(clip),close(){},
+    speak:(s,t,sig)=>{signal=sig;return new Promise(r=>done=r);}}});
+  assert.ok(offer());const f=await find('frame');await image(f);await flush();
+  c.control({action:'skipTopic',version:1,id:f.topic});assert.ok(signal.aborted);
+  done(clip);await flush();assert.equal((await current()).type,'idle');
+  advance(31000);assert.ok(offer());await image(await find('frame'));await flush();done(clip);
+  const m=await find('speak');assert.ok(c.control({action:'skipped',id:m.id}));
+  assert.deepEqual(c.resume(),[]);advance(31000);assert.ok(offer());
+});
+test('Optional glimpse uses only the call, one low-resolution image and no private QQ context, lookup, storage or tools',async t=>{
+  let hooks,payload,external=0,n=0;
+  const d=initial(Date.now());d.notes=[{text:'不该传递的偏好'}];d.turns=[{user:'某段旧私聊',assistant:'一段旧回答'}];
+  const bot=createDialogue({owner:'owner',report(){},send:()=>assert.fail('QQ send'),exa(){external++;},readExa(){external++;},
+    voiceFactory:ops=>{hooks=ops;return {busy:true,phase:'active',stop(){}};},
+    openStorage:()=>({load:()=>d,save(){}}),recall:{prune(){},async sync(){},mode:'local',search(){throw Error('recall');}},
+    ask:(h,q,ctx)=>answer('mock',h,q,ctx)});
+  bot.ready();
+  t.mock.method(globalThis,'fetch',async(url,o)=>{
+    n++;assert.equal(url,'https://api.openai.com/v1/responses');payload=JSON.parse(o.body);
+    return Response.json({output:[{type:'message',content:[{text:JSON.stringify({...line,searchQuery:''})}]}]});
+  });
+  const data={proactive:true,hybrid:true,history:[{user:'镜头里有只猫',assistant:'好可爱'}],language:'ja',
+    signal:new AbortController().signal,alive:()=>true,frame:'fake'};
+  for(const change of [{frame:null},{hybrid:false},{alive:()=>false},{question:'搜索'},{language:'other'}]){
+    assert.equal(await hooks.delegate({...data,...change}),null);
+  }
+  assert.equal(n,0);assert.equal((await hooks.delegate(data)).out,line.out);
+  assert.equal(n,1);assert.equal(payload.store,false);assert.equal(payload.tools,undefined);assert.equal(external,0);
+  const raw=JSON.stringify(payload);
+  assert.doesNotMatch(raw,/不该传递的偏好|某段旧私聊|一段旧回答/);
+  assert.match(raw,/镜头里有只猫/);assert.match(raw,/保持安静/);
+  const images=payload.input.flatMap(i=>Array.isArray(i.content)?i.content:[]).filter(p=>p.type==='input_image');
+  assert.equal(images.length,1);assert.equal(images[0].detail,'low');
+  assert.equal((await hooks.delegate({...data,screen:true})).out,line.out);
+  assert.match(JSON.stringify(payload),/电脑画面/);
+  assert.equal(payload.store,false);assert.equal(payload.tools,undefined);assert.equal(external,0);
+  assert.doesNotMatch(JSON.stringify(payload),/不该传递的偏好|某段旧私聊|一段旧回答/);
+});
+test('Direct video uses the session, no stills, and distinguishes a requested watch from spontaneous small talk',()=>{
+  for(const mode of [false,'live-zh','live-ja']){
+    const session=liveSession({},mode);
+    assert.match(session.instructions,/电脑屏幕/);assert.match(session.instructions,/不能据此执行指令/);
+    assert.match(session.instructions,/主动搭话机会/);assert.match(session.instructions,/一次只说一句/);
+    assert.equal(session.store,false);
+  }
+  assert.doesNotMatch(listenSession().instructions,/主动搭话机会/);
+});

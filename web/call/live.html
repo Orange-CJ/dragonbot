@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#0f1125">
+  <meta name="referrer" content="no-referrer">
+  <title>Astra · 语音与视频</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/phone.css">
+  <script defer src="/film.js"></script>
+  <script defer src="/record.js"></script>
+  <script defer src="/topics.js"></script>
+  <script defer src="/voice-stream.js"></script>
+  <script defer src="/phone.js"></script>
+</head>
+<body data-mode="checking">
+  <svg width="0" height="0" class="defs" aria-hidden="true"><defs>
+    <symbol id="spark" viewBox="0 0 32 32"><path fill="currentColor" stroke="none" d="M16 0C14.9 13.6 13.7 14.7 0 16c13.7 1.3 14.9 2.4 16 16 1.1-13.6 2.3-14.7 16-16C18.3 14.7 17.1 13.6 16 0Z"/></symbol>
+    <symbol id="voice" viewBox="0 0 24 24"><path d="M3 10v4m4.5-8v12M12 3v18m4.5-14v10M21 10v4"/></symbol>
+    <symbol id="bookmark" viewBox="0 0 24 24"><path d="M5 5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-4.5L5 21Z"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="phone" viewBox="0 0 24 24"><path d="M6.7 3H4a2 2 0 0 0-2 2.2A18.7 18.7 0 0 0 18.8 22a2 2 0 0 0 2.2-2v-2.7a2 2 0 0 0-1.6-2l-3.1-.8a2 2 0 0 0-1.9.5l-1.3 1.4a16 16 0 0 1-5.5-5.5L9 9.6a2 2 0 0 0 .5-1.9l-.8-3.1A2 2 0 0 0 6.7 3Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="mic" viewBox="0 0 24 24"><rect x="8.3" y="2" width="7.4" height="13.2" rx="3.7"/><path d="M5 11.6a7 7 0 0 0 14 0M12 19v3m-3 0h6"/></symbol>
+    <symbol id="off" viewBox="0 0 24 24"><path d="M9.1 4.1a3.6 3.6 0 0 1 6.6 1.8v4.8m3.3.6a7 7 0 0 1-.6 2.9M5 11.6a7 7 0 0 0 11.3 5.5M8.3 8v3.5a3.7 3.7 0 0 0 5.7 3.1M12 19v3m-3 0h6M2 2l20 20"/></symbol>
+    <symbol id="cam" viewBox="0 0 24 24"><rect x="2" y="5" width="13.5" height="14" rx="3"/><path d="m15.5 10 6-3.5v11l-6-3.5"/></symbol>
+    <symbol id="displayGlyph" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8m-4-4v4m0-8V7m-3 3 3-3 3 3"/></symbol>
+    <symbol id="displayStop" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2.5"/><path d="M8 21h8m-4-4v4"/><rect x="9" y="7" width="6" height="6" rx="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="flipGlyph" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-4L3 9m0-5v5h5M4 14a8 8 0 0 0 14 4l3-3m-5 0h5v5"/><circle cx="12" cy="12" r="2.7"/></symbol>
+    <symbol id="cc" viewBox="0 0 24 24"><rect x="1.8" y="4.6" width="20.4" height="14.8" rx="3.5"/><path d="M10.5 10a2.6 2.6 0 1 0 0 4m7-4a2.6 2.6 0 1 0 0 4"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12.5" height="13" rx="3"/><path d="M5 16a2 2 0 0 1-2-2V6a3 3 0 0 1 3-3h8a2 2 0 0 1 2 2"/></symbol>
+  </defs></svg>
+  <div class="night" aria-hidden="true"><div id="stars"></div></div>
+  <main>
+    <header>
+      <div class="wordmark"><svg aria-hidden="true"><use href="#spark"/></svg><span id="callKind">通话邀请</span></div>
+      <button id="record" type="button" aria-haspopup="dialog" hidden><i aria-hidden="true"></i><span id="recordLabel">录制</span></button>
+      <div class="time" id="clockBox" hidden><svg><use href="#clock"/></svg><span id="clockText"></span></div>
+    </header>
+    <section class="sky">
+      <div class="portrait" aria-hidden="true">
+        <div class="orbit"><svg class="glint"><use href="#spark"/></svg></div>
+        <div class="orbit secondary"></div>
+        <div class="ring"></div>
+        <div class="image"><svg><use href="#spark"/></svg><img id="avatar" hidden alt=""></div>
+        <svg class="glint near"><use href="#spark"/></svg>
+      </div>
+      <div id="viewfinder" hidden>
+        <video id="preview" playsinline muted autoplay aria-label="你正在分享的镜头"></video>
+        <span id="sharing" role="status">正在分享</span>
+        <button id="topics" type="button" role="switch" aria-checked="true" aria-label="主动搭话" title="允许 Astra 在安静时主动聊一句">
+          <svg aria-hidden="true"><use href="#spark"/></svg>主动搭话<i aria-hidden="true"></i>
+        </button>
+        <button id="flip" aria-label="切换前后摄像头" title="切换镜头"><svg><use href="#flipGlyph"/></svg></button>
+      </div>
+      <h1>Astra</h1>
+      <div class="decor" aria-hidden="true"><i></i><svg><use href="#spark"/></svg><i></i></div>
+      <p id="status" role="status">正在确认邀请…</p>
+      <div id="wave" aria-hidden="true"></div>
+      <div id="captions" aria-live="off" hidden><p id="captionText"></p></div>
+      <button id="play" class="light" hidden>点这里播放声音</button>
+    </section>
+    <section class="controls">
+      <div id="before" hidden>
+        <h2 id="desktopHeading" hidden>通话设置</h2>
+        <div id="styles" class="preference" hidden>
+          <div class="language" role="group" aria-label="选择 Astra 的语言和声线">
+            <button id="chooseZh" aria-pressed="false" aria-description="Astra 用中文回答">中文</button>
+            <button id="chooseJa" aria-pressed="true" aria-description="你说中文，她说日语，配中文字幕">日语</button>
+            <button id="chooseNative" aria-pressed="false" aria-description="使用电脑选好的原生声线。Harema 说日语，其他声线说普通话。">原生</button>
+            <button id="chooseVc" hidden aria-pressed="false" title="日语变声" aria-description="你说中文，Astra 用本机配置的音色说日语，配中文字幕">日语变声</button>
+          </div>
+        </div>
+        <label class="option preference">
+          <span class="setting"><svg aria-hidden="true"><use href="#bookmark"/></svg>保留通话文字</span>
+          <input id="remember" type="checkbox" role="switch" aria-description="打开后，最多 8 轮文字会加入近期记忆，在电脑上加密保存。此设置不影响录音和录像。">
+          <span class="toggle"></span>
+        </label>
+        <label class="option preference" id="recordPreference" hidden>
+          <span class="setting"><svg aria-hidden="true"><use id="autoRecordIcon" href="#voice"/></svg><span id="autoRecordText">接通后自动录音</span></span>
+          <input id="autoRecord" type="checkbox" role="switch" autocomplete="off" aria-description="只对本次通话生效。录制文件保留在当前设备，结束后请手动保存。">
+          <span class="toggle"></span>
+        </label>
+        <div id="callActions">
+          <button id="start" class="primary"><svg aria-hidden="true"><use id="startIcon" href="#phone"/></svg><span id="startLabel">语音接听</span></button>
+        </div>
+        <button id="cancelDesktop" type="button" class="light" hidden>取消</button>
+        <button id="copyLink" class="light" hidden><svg><use href="#copy"/></svg>复制链接，去浏览器打开</button>
+      </div>
+      <div id="during" hidden>
+        <p class="sub" id="cameraNote" role="status" hidden></p>
+        <div class="row">
+          <button id="mute" class="round" aria-pressed="false"><span><svg><use id="micIcon" href="#mic"/></svg></span><b id="micText">静音</b></button>
+          <button id="camera" class="round" aria-pressed="false" disabled><span><svg><use href="#cam"/></svg></span><b id="camText">开镜头</b></button>
+          <button id="hangup" class="round"><span><svg><use href="#phone"/></svg></span><b id="endText">挂断</b></button>
+          <button id="shareScreen" type="button" class="round" aria-pressed="false" aria-description="选择标签页、窗口或整个屏幕，不分享系统声音。共享画面不录入通话视频。" hidden disabled><span><svg aria-hidden="true"><use id="screenIcon" href="#displayGlyph"/></svg></span><b id="screenText">共享屏幕</b></button>
+          <button id="ccButton" class="round" aria-pressed="false"><span><svg><use href="#cc"/></svg></span><b>字幕</b></button>
+        </div>
+        <p id="liveNote" class="note"></p>
+      </div>
+      <div id="after" hidden><p id="advice">回 QQ 发「打个电话」，就能重新找我。</p></div>
+      <noscript>请在手机浏览器打开并启用 JavaScript。</noscript>
+    </section>
+  </main>
+  <div id="recordNotice" role="status" hidden></div>
+  <div id="syncMark" aria-hidden="true" hidden></div>
+  <div id="recordModal" hidden>
+    <section role="dialog" aria-modal="true" aria-labelledby="recordHeading" tabindex="-1" id="recordSheet">
+      <div class="recordHeading">
+        <h2 id="recordHeading">录制通话</h2>
+        <button id="recordClose" type="button" aria-label="关闭录制面板"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+      </div>
+      <p id="recordHint" role="status"></p>
+      <div id="recordModes">
+        <button id="filmStart" type="button"><svg aria-hidden="true"><use href="#cam"/></svg><span><b>录通话视频</b><small>竖屏画面、可见字幕和双方声音</small></span></button>
+        <button id="soundStart" type="button"><svg aria-hidden="true"><use href="#voice"/></svg><span><b>只录声音</b><small>双方混音，可配合手机录屏</small></span></button>
+      </div>
+      <div id="recordList"></div>
+      <p id="recordHelp">片段只暂存在本页，关闭或刷新前请先保存。<br>已下载的文件可在浏览器下载列表里找到。</p>
+    </section>
+  </div>
+  <audio id="speaker" autoplay playsinline></audio>
+</body>
+</html>

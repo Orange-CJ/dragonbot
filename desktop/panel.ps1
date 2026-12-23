@@ -1,0 +1,1086 @@
+﻿param([switch]$ShowCalls)
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName PresentationFramework
+Add-Type -AssemblyName System.Security
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+$script:biliOnce=($env:ASTRA_BILI_LOGIN_ONCE -eq 'yes')
+Remove-Item -LiteralPath Env:ASTRA_BILI_LOGIN_ONCE -ErrorAction SilentlyContinue
+$script:biliPhase='idle'
+$script:biliSigned=$false
+$script:voiceOnce=$env:ASTRA_VOICE_ONCE
+Remove-Item -LiteralPath Env:ASTRA_VOICE_ONCE -ErrorAction SilentlyContinue
+$script:liveOnce=($env:ASTRA_LIVE_INVITE_ONCE -eq 'yes')
+Remove-Item -LiteralPath Env:ASTRA_LIVE_INVITE_ONCE -ErrorAction SilentlyContinue
+$script:callPhase='idle'
+$script:callDesktop=$false
+$script:pendingDesktop=''
+$script:launchFailed=$false
+$script:callDelivery=''
+$script:sample=$null
+$script:sampleUntil=[datetime]::MinValue
+$script:testOnce=($env:ASTRA_QQ_TEST_ONCE -eq 'yes')
+Remove-Item -LiteralPath Env:ASTRA_QQ_TEST_ONCE -ErrorAction SilentlyContinue
+$root=$env:ASTRA_QQ_DIR
+if(!$root){$root=$PSScriptRoot}
+$repo=Split-Path -Parent $root
+$localRoot=Join-Path $repo 'local'
+$localAssets=Join-Path $localRoot 'assets'
+$dir=Join-Path $env:LOCALAPPDATA 'AstraQQ'
+[void][IO.Directory]::CreateDirectory($dir)
+$vault=Join-Path $dir 'qq.dpapi'
+$info=Join-Path $dir 'status.json'
+$utf8=[Text.UTF8Encoding]::new($false)
+$showRequest=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::AutoReset,'Local\AstraQQ_Open_v1')
+$mutex=New-Object Threading.Mutex($false,'Local\AstraQQ_Private_v1')
+try {$locked=$mutex.WaitOne(0)} catch [Threading.AbandonedMutexException] {$locked=$true}
+if(!$locked){
+    [void]$showRequest.Set()
+    $showRequest.Dispose()
+    $mutex.Dispose()
+    return
+}
+$markup=[IO.File]::ReadAllText((Join-Path $root 'panel.xaml'))
+$window=[Windows.Markup.XamlReader]::Parse($markup)
+foreach($node in ([xml]$markup).SelectNodes('//*[@Name]')){
+    $n=$node.GetAttribute('Name')
+    $part=$window.FindName($n)
+    if($null -ne $part){Set-Variable -Name "ui$n" -Value $part}
+}
+$artPath=Join-Path $localAssets 'astra-ns.jpg'
+if([IO.File]::Exists($artPath)){
+    try {
+        $picture=New-Object Windows.Media.Imaging.BitmapImage
+        $picture.BeginInit()
+        $picture.CacheOption='OnLoad'
+        $picture.UriSource=[uri]::new($artPath)
+        $picture.EndInit()
+        $picture.Freeze()
+        $uiArt.Source=$picture
+    } catch {} # Background remains legible without local illustration.
+}
+$script:worker=$null
+$script:readNext=$null
+$script:state='loading'
+$script:stats=@{handled=0;bubbles=0;calls=0;tokens=0}
+$frame=New-Object Windows.Threading.DispatcherFrame
+$script:quitting=$false
+$script:allowAutoOpen=$true
+$iconPath=Join-Path $repo 'assets\astra.ico'
+$icon=if([IO.File]::Exists($iconPath)){
+    $window.Icon=[Windows.Media.Imaging.BitmapFrame]::Create([Uri]::new($iconPath))
+    [Drawing.Icon]::new($iconPath,[Windows.Forms.SystemInformation]::SmallIconSize)
+}else{
+    [Drawing.SystemIcons]::Application.Clone()
+}
+$tray=New-Object Windows.Forms.NotifyIcon
+$tray.Icon=$icon
+$tray.Text='Astra QQ · 正在连接'
+$menu=New-Object Windows.Forms.ContextMenu
+$trayStatus=$menu.MenuItems.Add('正在连接')
+$trayStatus.Enabled=$false
+[void]$menu.MenuItems.Add('-')
+$openItem=$menu.MenuItems.Add('打开 Astra QQ')
+$openItem.DefaultItem=$true
+$liveItem=$menu.MenuItems.Add('通话中心')
+$biliItem=$menu.MenuItems.Add('B 站')
+$prefsItem=$menu.MenuItems.Add('偏好设置')
+[void]$menu.MenuItems.Add('-')
+$exitItem=$menu.MenuItems.Add('停止并退出')
+$tray.ContextMenu=$menu
+
+function Show-AstraPanel {
+    if($script:quitting){return}
+    if($window.WindowState -ne 'Normal'){$window.WindowState='Normal'}
+    Fit-WorkArea
+    if($script:tab -eq 'Settings'){Read-AutoStart}
+    if(!$window.IsVisible){$window.Show()}
+    [void]$window.Activate()
+    Write-State $script:state
+}
+function Hide-AstraPanel {
+    if($script:quitting){return}
+    $script:allowAutoOpen=$false
+    Stop-VoiceSample
+    $window.Hide()
+    Write-State $script:state
+}
+function Exit-AstraPanel {
+    $script:quitting=$true
+    $frame.Continue=$false
+}
+$openItem.Add_Click({Show-AstraPanel})
+$liveItem.Add_Click({Show-View 'Live';Show-AstraPanel})
+$biliItem.Add_Click({Show-View 'Bili';Show-AstraPanel})
+$prefsItem.Add_Click({Show-View 'Settings';Show-AstraPanel})
+$exitItem.Add_Click({Exit-AstraPanel})
+$tray.Add_MouseClick({
+    param($sender,$mouse)
+    if($mouse.Button -eq [Windows.Forms.MouseButtons]::Left){Show-AstraPanel}
+})
+$window.Add_Closing({
+    param($sender,$eventArgs)
+    if(!$script:quitting){
+        $eventArgs.Cancel=$true
+        Hide-AstraPanel
+    }
+})
+$window.Add_StateChanged({
+    if($window.WindowState -eq 'Minimized'){Hide-AstraPanel}
+})
+$window.Add_Closed({Exit-AstraPanel})
+function Write-State([string]$phase) {
+    $script:state=$phase
+    try {
+        $record=@{phase=$phase;pid=$PID;updated=[DateTime]::UtcNow.ToString('o');counts=$script:stats;callPhase=$script:callPhase;callDesktop=$script:callDesktop;callDelivery=$script:callDelivery;biliPhase=$script:biliPhase;biliSigned=$script:biliSigned;panel=$window.IsVisible;tray=$tray.Visible}
+        [IO.File]::WriteAllText($info,($record | ConvertTo-Json -Compress),$utf8)
+    } catch {}
+}
+$script:statNames='handled','bubbles','multiReply','webMode','searches','searchEngine','exaCalls','webCalls','calls','tokens','notes','turns','contextTurns','contextChars','contextWindow','contextTrigger','estimatedHistory','summaryTurns','compressions','lastInput','lastCached','lastWritten','lastTurns','lastMode','allInput','allCached','allWritten','temporary','summaryFailed','retrieval','hits','proactive','waiting','pushed','pushLimit','browsed','browseLimit','browseEnabled','result','code','browsePreference','voiceChoice','callMode','cameraMode','autoRecord','hasSilver','hasFrost','hasSugar','biliEnabled','biliSharing','biliReplies','biliComments','biliCount'
+# Keep the usual Windows caption behavior while drawing the header into the title bar.
+$chrome=[Windows.Shell.WindowChrome]::new()
+$chrome.GlassFrameThickness='0'
+$chrome.ResizeBorderThickness='0'
+$chrome.UseAeroCaptionButtons=$false
+$chrome.CornerRadius='0'
+[Windows.Shell.WindowChrome]::SetWindowChrome($window,$chrome)
+[Windows.Shell.WindowChrome]::SetIsHitTestVisibleInChrome($uiCaps,$true)
+function Fit-Panel([double]$width,[double]$height){
+    $scale=[Math]::Min(1.0,[Math]::Max(0.4,($width-16)/752.0))
+    $window.Width=[Math]::Round(752*$scale)
+    $window.Height=[Math]::Min([Math]::Round(716*$scale),[Math]::Max(310.0,$height-24))
+    $uiCanvasRoot.LayoutTransform=[Windows.Media.ScaleTransform]::new($scale,$scale)
+    $hero=[Math]::Min(238.0,[Math]::Max(140.0,[Math]::Floor($window.Height/$scale-478)))
+    if($script:state -in @('qr','refresh')){$hero=[Math]::Min(165.0,$hero)}
+    if($script:tab -eq 'Live'){$hero=[Math]::Min(140.0,$hero)}
+    $uiHeroRow.Height=[Windows.GridLength]::new($hero)
+    $chrome.CaptionHeight=$hero*$scale
+    $compact=$window.Height/$scale -lt 620
+    $uiMetricsRow.Height=if($compact){76}else{90}
+    foreach($row in @($uiQuickRow1,$uiQuickRow2,$uiQuickRow3)){$row.MinHeight=if($compact){62}else{69}}
+    $uiViewPadding.Margin=if($script:tab -eq 'Live'){'24,10,24,10'}elseif($compact){'22,12,22,12'}else{'24,18,24,18'}
+    $uiMeta.Visibility=if($hero -lt 183){'Collapsed'}else{'Visible'}
+    $uiWordmark.FontSize=if($hero -lt 184){35}else{46}
+    # Keep the optional banner at its original aspect ratio in compact layouts.
+    $uiCapBase.Background=if($hero -lt 234){'#E8F8F7FB'}else{'Transparent'}
+    $uiArt.Height=$hero
+    $uiArt.Width=$hero*(1179.0/491.0)
+    $uiIntro.Margin=if($hero -lt 184){'25,36,0,0'}else{'26,21,0,0'}
+    $uiGreeting.MaxWidth=[Math]::Max(202.0,700.0-$uiArt.Width*0.88)
+}
+function Fit-WorkArea {
+    $area=[Windows.SystemParameters]::WorkArea
+    Fit-Panel $area.Width $area.Height
+}
+$script:tab='Home'
+$script:back='Home'
+$script:connected=$false
+$script:pendingUpdate=$null
+$script:feedbackUntil=[datetime]::MinValue
+$script:hasReport=$false
+$script:preferences=@($uiProactive,$uiMulti,$uiWebAuto,$uiWebManual,$uiWebOff,$uiEngineExa,$uiEngineOpen,$uiBrowse,$uiVoiceSilver,$uiVoiceFrost,$uiVoiceSugar,$uiVoiceMarin,$uiVoiceHarema,$uiModeLive,$uiModeDeep,$uiCameraOn,$uiCameraInvite,$uiCameraOff,$uiRecordOff,$uiRecordAudio,$uiRecordVideo,$uiBiliEnable,$uiBiliShare,$uiBiliReply,$uiBiliPost)
+$script:needsConnection=@('loading','qr','refresh','pair','noKey','badLogin','badScan','badVault','blocked','failed','noNode','noDeps','disconnected','memoryError','retry','connecting')
+$script:errorStates=@('pictureError','pushError','browseBlocked','webError','apiError','sendError','noSources')
+$script:working=@('thinking','searching','reading','compressing','viewing','typing','considering','biliReading')
+function Show-Feedback([string]$text,[bool]$problem=$false){
+    $uiFooterText.Text=$text
+    $uiFooterText.Foreground=if($problem){'#A73E34'}else{'#16715E'}
+    $script:feedbackUntil=[datetime]::UtcNow.AddSeconds(5)
+}
+function Clear-Feedback {
+    $script:feedbackUntil=[datetime]::MinValue
+    $uiFooterText.Foreground='#61718A'
+    $uiFooterText.Text=if($script:connected){'记忆已在本机加密保存'}else{'关闭窗口后继续在托盘运行'}
+}
+function Show-View([string]$name,[bool]$reset=$true){
+    if($name -eq 'Help' -and $script:tab -ne 'Help'){$script:back=$script:tab}
+    if($name -ne 'Live' -and $script:sample){Stop-VoiceSample}
+    $refit=($name -ne $script:tab -and ($name -eq 'Live' -or $script:tab -eq 'Live'))
+    $script:tab=$name
+    if($refit){Fit-WorkArea}
+    $uiHomeTab.IsChecked=$name -eq 'Home'
+    $uiUsageTab.IsChecked=$name -eq 'Usage'
+    $uiSettingsTab.IsChecked=$name -eq 'Settings'
+    $uiLiveTab.IsChecked=$name -eq 'Live'
+    $uiBiliTab.IsChecked=$name -eq 'Bili'
+    $uiHelp.Foreground=if($name -eq 'Help'){'#6756BC'}else{'#536584'}
+    $page=if(($name -eq 'Home' -or $name -eq 'Usage') -and !$script:connected){'Connect'}else{$name}
+    foreach($key in @('Home','Usage','Settings','Live','Bili','Help','Connect')){
+        $control=$window.FindName($key+'View')
+        $control.Visibility=if($key -eq $page){'Visible'}else{'Collapsed'}
+    }
+    $uiNotice.Visibility=if($script:state -in $script:errorStates -or
+      ($script:state -eq 'answered' -and $script:stats.temporary) -or
+      ($page -ne 'Connect' -and !$script:connected -and $name -ne 'Help')){'Visible'}else{'Collapsed'}
+    if($reset){$uiViewport.ScrollToTop()}
+    if($name -eq 'Settings' -and $reset){Read-AutoStart}
+}
+function Set-Available {
+    $canEdit=$script:connected -and $script:hasReport -and !$script:pendingUpdate -and $script:state -notin $script:working
+    foreach($control in $script:preferences){$control.IsEnabled=$canEdit}
+    $uiVoiceSugar.IsEnabled=$canEdit -and [bool]$script:stats.hasSugar
+    $uiVoiceFrost.IsEnabled=$canEdit -and [bool]$script:stats.hasFrost
+    $uiVoiceSilver.IsEnabled=$canEdit -and [bool]$script:stats.hasSilver
+    $uiBrowse.IsEnabled=$canEdit -and $script:stats.proactive -and $script:stats.webMode -eq 'auto'
+    $uiUsageTab.IsEnabled=$script:connected
+    $uiGoLinks.IsEnabled=$script:connected
+    $uiReconnect.IsEnabled=$script:state -notin @('loading','connecting') -and !$script:pendingUpdate
+    $uiRebind.IsEnabled=!$script:pendingUpdate
+    Update-LiveButtons
+    Update-BiliButtons
+}
+function Format-Count($v){
+    if($null -eq $v){return '—'}
+    return ([long]$v).ToString('N0',[Globalization.CultureInfo]::InvariantCulture)
+}
+function Update-Meter {
+    $fraction=if($script:stats.contextWindow -gt 0){[double]$script:stats.estimatedHistory/$script:stats.contextWindow}else{0.0}
+    $uiFill.Width=[Math]::Round($uiMeter.ActualWidth*[Math]::Min(1.0,[Math]::Max(0.0,$fraction)),1)
+    $uiHistoryPercent.Text=if($fraction -gt 0 -and $fraction -lt 0.001){'< 0.1%'}else{'{0:0.#}%' -f ($fraction*100)}
+}
+$uiMeter.Add_SizeChanged({Update-Meter})
+function Sync-Statistics {
+    $s=$script:stats
+    $uiTurns.Text=Format-Count $s.turns
+    $uiNotes.Text=Format-Count $s.notes
+    $uiPushed.Text=Format-Count $s.pushed
+    $uiLimit.Text='/ '+$s.pushLimit
+    $uiBiliEnable.IsChecked=[bool]$s.biliEnabled
+    $uiBiliShare.IsChecked=[bool]$s.biliSharing
+    $uiBiliReply.IsChecked=[bool]$s.biliReplies
+    $uiBiliPost.IsChecked=[bool]$s.biliComments
+    $uiProactive.IsChecked=[bool]$s.proactive
+    $uiMulti.IsChecked=[bool]$s.multiReply
+    $uiBrowse.IsChecked=if($null -eq $s.browsePreference){[bool]$s.browseEnabled}else{[bool]$s.browsePreference}
+    $uiWebAuto.IsChecked=$s.webMode -eq 'auto'
+    $uiWebManual.IsChecked=$s.webMode -eq 'manual'
+    $uiWebOff.IsChecked=$s.webMode -eq 'off'
+    $uiEngineExa.IsChecked=$s.searchEngine -eq 'Exa'
+    $uiEngineOpen.IsChecked=$s.searchEngine -eq 'OpenAI'
+    if($script:sample -and $script:sampleChoice -ne $s.voiceChoice){Stop-VoiceSample}
+    $uiVoiceSugar.IsChecked=$s.voiceChoice -eq 'sugar'
+    $uiVoiceFrost.IsChecked=$s.voiceChoice -eq 'frost'
+    $uiVoiceSilver.IsChecked=$s.voiceChoice -eq 'silver'
+    $uiVoiceHarema.IsChecked=$s.voiceChoice -eq 'harema'
+    $uiVoiceMarin.IsChecked=$s.voiceChoice -notin @('silver','frost','sugar','harema')
+    $uiModeLive.IsChecked=$s.callMode -cne 'deep'
+    $uiModeDeep.IsChecked=$s.callMode -ceq 'deep'
+    $uiCallModeHint.Text=if($uiModeDeep.IsChecked){'由 QQ 里的 Astra 结合记忆和单帧画面回答。'}else{'她会留意画面变化，边看边聊。'}
+    $uiCameraOn.IsChecked=$null -eq $s.cameraMode -or $s.cameraMode -ceq 'on'
+    $uiCameraInvite.IsChecked=$s.cameraMode -ceq 'invite'
+    $uiCameraOff.IsChecked=!$uiCameraOn.IsChecked -and !$uiCameraInvite.IsChecked
+    $uiCameraHint.Text=if($uiCameraOn.IsChecked){'每次接通都优先用前摄，通话中随时能关。'}elseif($uiCameraInvite.IsChecked){'只有视频邀请会自动开前摄，其他通话先用语音。'}else{'接听时只连语音，通话中可以手动开镜头。'}
+    $uiRecordOff.IsChecked=$s.autoRecord -cnotin @('audio','video')
+    $uiRecordAudio.IsChecked=$s.autoRecord -ceq 'audio'
+    $uiRecordVideo.IsChecked=$s.autoRecord -ceq 'video'
+    $uiVoiceSugar.ToolTip=if($s.hasSugar){'原创 AI 声线，清甜灵动，笑着逗你的元气银龙。下次选「原生」时生效。'}else{'找不到星糖的本地配置。'}
+    $uiVoiceFrost.ToolTip=if($s.hasFrost){'原创 AI 声线，清冷、轻透，带日系动画的语调。下次选「原生」时生效。'}else{'找不到霜羽的本地配置。'}
+    $uiVoiceSilver.ToolTip=if($s.hasSilver){'原创 AI 声线，清亮、松弛，略带笑意。下次选「原生」时生效。'}else{'找不到银月的本地配置。'}
+    $uiProactiveHint.Text=if(!$s.proactive){'已暂停，只在你发消息时回复'}elseif($s.waiting){'正在等你回话，收到回复前不会追发'}else{'每天 09:00–23:00，没收到回复就不追发'}
+    $uiMultiHint.Text=if($s.multiReply){'闲聊时可以分成 1–3 条发，你接话她就停'}else{'尽量合成一条回复，内容太长时才分条'}
+    $uiWebHint.Text=switch($s.webMode){
+        'off' {'聊天搜索和主动联网都已暂停'}
+        'manual' {"发 /搜索 加问题时才会使用 $($s.searchEngine)"}
+        default {"需要查新消息时，用 $($s.searchEngine) 搜索公开资料"}
+    }
+    $uiEngineHint.Text=if($s.searchEngine -eq 'Exa'){'只发送公开检索词和日期，想看链接可以问她'}else{'用 OpenAI 内置搜索，回复附原文链接，可能额外计费'}
+    $uiBrowseHint.Text=if(!$s.proactive){'已随主动聊天暂停，保留当前选择'}elseif($s.webMode -ne 'auto'){'切换到按需搜索后生效，保留当前选择'}elseif(!$uiBrowse.IsChecked){'已关闭，主动聊天时不查网页'}else{"偶尔逛逛公开话题，今天已查 $($s.browsed) / $($s.browseLimit) 次"}
+    $uiHistorySize.Text="历史约 $(Format-Count $s.estimatedHistory)  /  $(Format-Count $s.contextWindow) tokens"
+    $uiHistoryHint.Text="原话 $(Format-Count $s.contextChars) 字符   ·   输入约 $(Format-Count $s.contextTrigger) tokens 时整理旧对话   ·   已整理 $($s.compressions) 次"
+    if($s.summaryFailed){$uiHistoryHint.Text='上次整理未成功，下次聊天时再试。早期原文仍保留在本机。'}
+    $uiReplyCount.Text="$(Format-Count $s.handled) 轮  /  $(Format-Count $s.bubbles) 条"
+    $uiRequests.Text="$(Format-Count $s.calls) 次"
+    $uiTokenTotal.Text="$(Format-Count $s.tokens) tokens"
+    $uiSearchCount.Text="$(Format-Count $s.searches) / $(Format-Count $s.webCalls) 次"
+    $uiExaCount.Text="$(Format-Count $s.exaCalls) 次"
+    $uiTodayBrowse.Text="$($s.browsed) / $($s.browseLimit) 次"
+    $uiInput.Text=if($s.lastInput){"$(Format-Count $s.lastInput) tokens"}else{'—'}
+    $uiCached.Text=if($s.lastInput){"$(Format-Count $s.lastCached) tokens"}else{'—'}
+    $uiWritten.Text=if($s.lastInput){"$(Format-Count $s.lastWritten) tokens"}else{'—'}
+    $uiSummary.Text="$(Format-Count $s.summaryTurns) 轮"
+    $uiRetrieval.Text=$s.retrieval
+    $uiHits.Text="$(Format-Count $s.hits) 条"
+    Update-Meter
+}
+function Send-Preference([string]$name,$value){
+    if(!$script:connected -or $script:pendingUpdate -or !$script:worker){
+        if($script:hasReport){Sync-Statistics}
+        return
+    }
+    $old=switch($name){
+        'browsePreference' {$script:stats.browsePreference}
+        default {$script:stats[$name]}
+    }
+    if($old -eq $value){return}
+    try{
+        $script:pendingName=$name
+        $script:pendingUpdate=[datetime]::UtcNow.AddSeconds(12)
+        Set-Available
+        Show-Feedback '正在保存设置…'
+        $msg=@{type='preference';name=$name;value=$value}|ConvertTo-Json -Compress
+        $script:worker.StandardInput.WriteLine($msg)
+        $script:worker.StandardInput.Flush()
+    }catch{Reject-Update 'unavailable'}
+}
+function Reject-Update([string]$why){
+    $script:pendingUpdate=$null
+    if($script:hasReport){Sync-Statistics}
+    Set-Available
+    $feedback=switch($why){
+        'busy' {'她还在忙，等这条聊完再改吧。'}
+        'storage' {'本机未能保存设置，请检查磁盘。'}
+        'timeout' {'尚未确认保存，请重新连接后核对。'}
+        default {'暂时改不了设置，请重新连接。'}
+    }
+    Show-Feedback $feedback $true
+}
+function Read-AutoStart {
+    $uiStartup.IsEnabled=$false
+    try{
+        $launch=Join-Path $repo '启动 Astra QQ.cmd'
+        $folder=[Environment]::GetFolderPath('Startup')
+        $path=Join-Path $folder 'Astra QQ.lnk'
+        if(![IO.File]::Exists($launch) -or ![IO.Directory]::Exists($folder)){throw 'Missing launcher'}
+        $present=[IO.File]::Exists($path)
+        if($present){
+            $entry=(New-Object -ComObject WScript.Shell).CreateShortcut($path)
+            if($entry.TargetPath -ne $launch -or $entry.Arguments){
+                $uiStartup.IsChecked=$false
+                $uiStartupHint.Text='同名快捷方式指向其他程序，未改动'
+                return
+            }
+        }
+        foreach($hive in 'HKEY_CURRENT_USER','HKEY_LOCAL_MACHINE'){
+            $reg=$hive+'\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder'
+            # Explorer need not have written a startup decision for a new shortcut.
+            $approved=[Microsoft.Win32.Registry]::GetValue($reg,'Astra QQ.lnk',$null)
+            if($approved -and $approved[0] -in @(3,7)){
+                $uiStartup.IsChecked=$false
+                $uiStartupHint.Text='已被系统禁用，可在任务管理器的启动应用中启用'
+                return
+            }
+        }
+        $uiStartupHint.Text='登录当前 Windows 账户后在托盘运行'
+        $uiStartup.IsChecked=$present
+        $uiStartup.IsEnabled=$true
+    }catch{
+        $uiStartup.IsChecked=$false
+        $uiStartupHint.Text='未找到启动器或无法读取启动文件夹'
+    }
+}
+function Change-AutoStart {
+    $wanted=$uiStartup.IsChecked
+    Read-AutoStart
+    if(!$uiStartup.IsEnabled -or $wanted -eq $uiStartup.IsChecked){return}
+    $launch=Join-Path $repo '启动 Astra QQ.cmd'
+    $path=Join-Path ([Environment]::GetFolderPath('Startup')) 'Astra QQ.lnk'
+    try{
+        $shell=New-Object -ComObject WScript.Shell
+        if($wanted){
+            if(Test-Path -LiteralPath $path){throw 'Already exists'}
+            $shortcut=$shell.CreateShortcut($path)
+            $shortcut.TargetPath=$launch
+            $shortcut.WorkingDirectory=$repo
+            $shortcut.IconLocation=$iconPath+',0'
+            $shortcut.Description='登录 Windows 后在系统托盘运行 Astra QQ 私聊助手'
+            $shortcut.WindowStyle=7
+            $shortcut.Save()
+        }else{
+            # Leave any other startup item (including same-name conflicts) untouched.
+            $shortcut=$shell.CreateShortcut($path)
+            if($shortcut.TargetPath -ne $launch -or $shortcut.Arguments){throw 'Unexpected link'}
+            Remove-Item -LiteralPath $path -ErrorAction Stop
+        }
+        Read-AutoStart
+        if($uiStartup.IsChecked -ne $wanted){throw 'Not applied'}
+        Show-Feedback '启动设置已保存'
+    }catch{
+        Read-AutoStart
+        Show-Feedback '无法更新启动设置，请检查启动文件夹。' $true
+    }
+}
+function Open-AstraDocument([string]$file){
+    if($file -notin @('人格设定.md','语音人格.md','使用说明.md')){return}
+    try{
+        if($file -eq '使用说明.md'){
+            $path=Join-Path $repo 'docs\使用说明.md'
+        }else{
+            # Personal edits stay outside the tracked prompt templates.
+            $prompts=Join-Path $localRoot 'prompts'
+            [void][IO.Directory]::CreateDirectory($prompts)
+            $path=Join-Path $prompts $file
+            if(![IO.File]::Exists($path)){
+                [IO.File]::Copy((Join-Path (Join-Path $repo 'prompts') $file),$path,$false)
+            }
+        }
+        if(![IO.File]::Exists($path)){throw 'Not found'}
+        Start-Process -FilePath (Join-Path $env:WINDIR 'System32\notepad.exe') -ArgumentList ('"'+$path+'"') -WindowStyle Normal -ErrorAction Stop
+    }catch{Show-Feedback '未找到文件或无法打开记事本。' $true}
+}
+function Set-Display($title,$detail){
+    $phase=$script:state
+    $script:connected=$phase -notin $script:needsConnection
+    $uiDetail.Text=$detail
+    $uiConnectGlyph.Visibility=if($phase -eq 'qr'){'Collapsed'}else{'Visible'}
+    $uiConnectTitle.Text=$title
+    $uiConnectHint.Text=$detail
+    $uiRepair.Visibility=if($phase -in @('badVault','badLogin','badScan','blocked')){'Visible'}else{'Collapsed'}
+    $uiHead.Text=if($script:connected){'QQ 在线'}elseif($phase -in @('qr','refresh','pair')){'待绑定'}elseif($phase -in @('loading','connecting','retry')){'连接中'}else{'需处理'}
+    $uiDot.Fill=if($script:connected){'#16AD7B'}elseif($phase -in @('qr','refresh','pair','loading','connecting','retry')){'#C6832B'}else{'#D04A5A'}
+    $uiGreeting.Text=switch($phase){
+        'online' {if($script:stats.waiting){'还等着你接话呢。'}else{'靠窗的位置，给你留着呢。'}}
+        'answered' {if($script:stats.temporary){'这回只带了近期对话。'}else{'回好啦。还有什么新鲜事？'}}
+        'thinking' {'等一下，让我想想。'}
+        'searching' {'我去翻翻最近的消息。'}
+        'viewing' {'让我看看，这次又是什么图？'}
+        'biliReading' {'我去翻翻 B 站。'}
+        'reading' {'正读着呢，别催。'}
+        'retry' {'网络开了个小差，正在重新连接。'}
+        'badLogin' {'我还没连回 QQ。'}
+        'apiError' {'先看一眼模型连接吧。'}
+        'typing' {$detail.Split('。')[0]+'…'}
+        'considering' {'在想今天跟你聊点什么。'}
+        'compressing' {'旧星图有点多，我整理一下。'}
+        'sent' {'刚给你发了消息，等你回我。'}
+        'qr' {'用手机 QQ 扫一下，来找我。'}
+        default {$title}
+    }
+    $tray.Text="Astra QQ · $title"
+    $trayStatus.Text=$title
+    if(!$script:connected){
+        $script:pendingUpdate=$null
+        if($phase -notin @('connecting','loading')){Set-SourceLinks @()}
+    }
+    Fit-WorkArea
+    $jump=$phase -in @('qr','pair','badScan','badLogin','badVault','failed','noKey','noNode','noDeps','memoryError','blocked')
+    if($jump -or ($script:tab -eq 'Usage' -and !$script:connected)){Show-View 'Home'}
+    else{Show-View $script:tab $false}
+    if([datetime]::UtcNow -ge $script:feedbackUntil){Clear-Feedback}
+    Set-Available
+}
+function Paint-QR($rows,[bool]$live=$false,[bool]$bili=$false) {
+    $side=$rows.Count
+    if ($side -lt 21 -or $side -gt 177) {throw 'QR'}
+    $size = $side+8
+    $pixels=[byte[]]::new($size*$size)
+    for($i=0;$i -lt $pixels.Length;$i++){$pixels[$i]=255}
+    for($y=0;$y -lt $side;$y++){
+        for($x=0;$x -lt $side;$x++){
+            if($rows[$y][$x] -eq '1'){$pixels[($y+4)*$size+$x+4]=0}
+        }
+    }
+    $bitmap=[Windows.Media.Imaging.BitmapSource]::Create($size,$size,96,96,[Windows.Media.PixelFormats]::Gray8,$null,$pixels,$size)
+    $bitmap.Freeze()
+    if($bili){
+        $uiBiliQr.Source=$bitmap
+        $uiBiliQr.Width=$size*[Math]::Max(1,[Math]::Floor(206.0/$size))
+        $uiBiliQr.Height=$uiBiliQr.Width
+        return
+    }
+    if($live){
+        $uiLiveQr.Source=$bitmap
+        $uiLiveQr.Width=$size*[Math]::Max(1,[Math]::Floor(212.0/$size))
+        $uiLiveQr.Height=$uiLiveQr.Width
+        $uiLiveQr.Visibility='Visible'
+        return
+    }
+    $uiQr.Source=$bitmap
+    $qrMax=[Math]::Min(260.0,[Math]::Max(182.0,$window.Height-433))
+    $uiQr.Width=$size*[Math]::Max(1,[Math]::Floor($qrMax/$size))
+    $uiQr.Height=$uiQr.Width
+    $uiQr.Visibility='Visible'
+}
+function Get-MemoryKey {
+    $path=Join-Path $dir 'memory-key.dpapi'
+    $scope=[Security.Cryptography.DataProtectionScope]::CurrentUser
+    if([IO.File]::Exists($path)){
+        $bytes=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($path),$null,$scope)
+    } else {
+        if([IO.Directory]::GetFiles($dir,'memory-*.enc').Length -gt 0){throw 'Missing key'}
+        $bytes=[byte[]]::new(32)
+        $rng=[Security.Cryptography.RandomNumberGenerator]::Create()
+        try{$rng.GetBytes($bytes)}finally{$rng.Dispose()}
+        $sealed=[Security.Cryptography.ProtectedData]::Protect($bytes,$null,$scope)
+        [IO.File]::WriteAllBytes($path+'.tmp',$sealed)
+        [IO.File]::Move($path+'.tmp',$path)
+    }
+    try{
+        if($bytes.Length -ne 32){throw 'Invalid key'}
+        return [Convert]::ToBase64String($bytes)
+    } finally {[Array]::Clear($bytes,0,$bytes.Length)}
+}
+function Read-Login {
+    if(!(Test-Path -LiteralPath $vault)){return $null}
+    $payload=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($vault),$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)
+    try { return ($utf8.GetString($payload) | ConvertFrom-Json) } finally {[Array]::Clear($payload,0,$payload.Length)}
+}
+function Save-Login($data) {
+    $payload=$utf8.GetBytes(($data | ConvertTo-Json -Compress))
+    try {
+        $sealed=[Security.Cryptography.ProtectedData]::Protect($payload,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)
+        $temp=$vault+'.tmp'
+        [IO.File]::WriteAllBytes($temp,$sealed)
+        if([IO.File]::Exists($vault)){[IO.File]::Replace($temp,$vault,[NullString]::Value)}
+        else{[IO.File]::Move($temp,$vault)}
+    } finally {[Array]::Clear($payload,0,$payload.Length)}
+}
+function Set-SourceLinks($links) {
+    $uiSources.Children.Clear()
+    $uiSourceCard.Visibility='Collapsed'
+    $uiGoLinks.Visibility='Collapsed'
+    $n=0
+    foreach($entry in @($links)){
+        if($n -ge 3){break}
+        $uri=$null
+        if(!$entry -or ![Uri]::TryCreate([string]$entry.url,[UriKind]::Absolute,[ref]$uri)){continue}
+        if($uri.Scheme -notin @('https','http') -or $uri.IsLoopback -or !$uri.IsDefaultPort -or $uri.UserInfo -or $uri.HostNameType -ne [UriHostNameType]::Dns){continue}
+        if($uri.Host -notmatch '\.' -or $uri.Host -match '(?i)(^|\.)(localhost|local|lan|internal|home|onion|intranet|invalid)\.?$'){continue}
+        $n++
+        if($n -eq 1){
+            $heading=New-Object Windows.Controls.TextBlock
+            $heading.Text='最近的搜索来源  ·  点击打开原文'
+            $heading.FontSize=13
+            $heading.Foreground='#536481'
+            $heading.Margin='0,0,0,4'
+            [void]$uiSources.Children.Add($heading)
+        }
+        $caption=New-Object Windows.Controls.TextBlock
+        $caption.Text=($uri.IdnHost+'  ·  '+[string]$entry.title)
+        $caption.TextTrimming='CharacterEllipsis'
+        $caption.FontSize=13
+        $caption.Foreground='#3859BA'
+        $button=New-Object Windows.Controls.Button
+        $button.Style=$window.Resources['Tool']
+        $button.HorizontalContentAlignment='Stretch'
+        $button.Background='#F0F5FF'
+        $button.BorderThickness='0'
+        $button.Padding='10,8'
+        $button.Margin='0,3,0,0'
+        $button.Cursor='Hand'
+        $button.Content=$caption
+        $button.ToolTip=$uri.AbsoluteUri
+        $button.Tag=$uri
+        $button.Add_Click({
+            param($sender,$args)
+            $target=$sender.Tag
+            if($target -isnot [Uri] -or $target.Scheme -notin @('http','https') -or $target.IsLoopback -or $target.UserInfo){return}
+            try {
+                $open=New-Object Diagnostics.ProcessStartInfo
+                $open.FileName=$target.AbsoluteUri
+                $open.UseShellExecute=$true
+                [void][Diagnostics.Process]::Start($open)
+            } catch {
+                $uiWarning.Text='未能用默认浏览器打开来源。'
+                $uiWarning.Visibility='Visible'
+            }
+        })
+        [void]$uiSources.Children.Add($button)
+    }
+    if($n -gt 0){$uiSourceCard.Visibility='Visible';$uiGoLinks.Visibility='Visible'}
+}
+function Stop-VoiceSample {
+    if($script:sample){
+        try{$script:sample.Stop();$script:sample.Dispose()}catch{}
+        $script:sample=$null
+    }
+    $uiPreviewGlyph.Data='M3 1 L13 7 L3 13 Z'
+    $uiPreviewText.Text='试听'
+}
+function Get-VoiceSamplePath {
+    $file=switch($script:stats.voiceChoice){
+        'sugar'  {'voice-sugar.wav'}
+        'harema' {'voice-harema.wav'}
+        'frost'  {'voice-frost.wav'}
+        'silver' {'voice-silver.wav'}
+        default  {'voice-marin.wav'}
+    }
+    return Join-Path $localAssets $file
+}
+function Invoke-VoiceSample {
+    if($script:sample){Stop-VoiceSample;return}
+    if($script:callPhase -in @('connecting','active') -or !$script:hasReport -or $script:pendingUpdate){return}
+    $script:sampleChoice=$script:stats.voiceChoice
+    try{
+        $path=Get-VoiceSamplePath
+        $recording=Get-Item -LiteralPath $path -ErrorAction Stop
+        # Optional preview clips are mono, 24 kHz, 16-bit PCM.
+        $script:sample=[System.Media.SoundPlayer]::new($path)
+        $script:sample.Load()
+        $script:sample.Play()
+        $script:sampleUntil=[datetime]::UtcNow.AddSeconds(0.15+$recording.Length/48000.0)
+        $uiPreviewGlyph.Data='M2 1 H14 V13 H2 Z'
+        $uiPreviewText.Text='停止'
+    }catch{
+        Stop-VoiceSample
+        Show-Feedback '无法播放本地示例，请检查试听文件和声音输出。' $true
+    }
+}
+function Update-LiveButtons {
+    $sampleExists=[IO.File]::Exists((Get-VoiceSamplePath))
+    $uiVoiceSample.IsEnabled=$sampleExists -and $script:hasReport -and !$script:pendingUpdate -and $script:callPhase -notin @('connecting','active')
+    $uiVoiceSample.ToolTip=if($sampleExists){'播放本机试听片段'}else{'尚未添加这条声线的本地试听片段'}
+    if($script:sample -and !$uiVoiceSample.IsEnabled){Stop-VoiceSample}
+    $busy=$script:callPhase -in @('opening','ready','connecting','active')
+    foreach($button in @($uiDesktopVoice,$uiDesktopVideo,$uiLiveStart)){
+        $button.Visibility=if($busy){'Collapsed'}else{'Visible'}
+        $button.IsEnabled=$script:connected -and !$busy -and $script:hasReport -and !$script:pendingDesktop -and !$script:pendingUpdate
+    }
+    $uiLiveEnd.Visibility=if($busy){'Visible'}else{'Collapsed'}
+    $uiLiveEnd.Content=if($script:callPhase -in @('connecting','active')){'挂断电话'}elseif($script:callDesktop){'取消通话'}else{'取消邀请'}
+}
+function Update-LiveView([string]$phase,$rows=$null,[bool]$desktop=$false,[bool]$video=$false){
+    if($phase -notin @('idle','opening','ready','connecting','active','expired','ended','failed')){return}
+    $script:callPhase=$phase
+    $busy=$phase -in @('opening','ready','connecting','active')
+    $script:callDesktop=$desktop -and $busy
+    if(!$busy){$script:pendingDesktop=''}
+    if($phase -in @('opening','idle')){$script:callDelivery='';$script:launchFailed=$false}
+    $uiLiveQr.Source=$null
+    $uiLiveQr.Visibility='Collapsed'
+    $uiLivePicture.Visibility='Visible'
+    $uiLiveArtHint.Text='中文 · 日语 · 原生 · 日语变声'
+    $uiLiveFoot.Text='请保持电脑唤醒'
+    $uiLiveBadge.Text=if(!$busy){'电脑与手机'}elseif(!$desktop){'手机通话'}elseif($video){'电脑视频'}else{'电脑语音'}
+    $uiLiveTitle.Text=switch($phase){
+        'opening' {if($desktop){'正在打开通话页…'}else{'正在准备通话链接…'}}
+        'ready' {if($desktop){'在浏览器中开始通话'}else{'用手机相机扫码'}}
+        'connecting' {'正在接通…'}
+        'active' {'正在和 Astra 通话'}
+        'expired' {if($desktop){'通话页已过期'}else{'邀请已过期'}}
+        'ended' {if($desktop -and $script:launchFailed){'无法打开通话页'}else{'通话已结束'}}
+        'failed' {'这次没能接通'}
+        default {'和 Astra 打个电话'}
+    }
+    $uiLiveHint.Text=switch($phase){
+        'opening' {if($desktop){'正在这台电脑上准备通话。'}else{'正在检查临时网址能否打开，通常需要一分钟。邀请会从准备好时开始计时。'}}
+        'ready' {
+            if(!$desktop){'用 Safari 或 Chrome 选好声音，再点接听。通话码仅用一次，请勿转发。'}
+            elseif($video){'选好语言，点「开始视频通话」。请允许浏览器使用麦克风和摄像头。'}
+            else{'选好语言，点「开始语音通话」。请允许浏览器使用麦克风，接通后也能打开镜头。'}
+        }
+        'connecting' {'正在建立实时语音连接。接通后就可以说话了。'}
+        'active' {if($desktop){'在浏览器中开关镜头、静音、看字幕或挂断。'}else{"可在手机上开关镜头、静音、看字幕或挂断。`n切到后台会关镜头，也可能中断语音。"}}
+        'expired' {if($desktop){'超过 5 分钟未开始，请重新选择语音或视频通话。'}else{'超过 5 分钟未接听，临时链接和二维码已经失效。可以重新生成。'}}
+        'ended' {if($desktop -and $script:launchFailed){'请检查 Windows 的默认浏览器设置，然后重新拨打。'}else{'想再聊一会儿，选语音或视频通话就好。手机也可以扫码接听。'}}
+        'failed' {if($desktop){'请检查浏览器权限、网络和 API 额度，再试一次。'}else{'手机临时网址可能暂时无法访问。也可以在这台电脑上直接通话。'}}
+        default {"语音和视频会在电脑浏览器中打开。`n想用手机，可以扫码或在 QQ 里说「打个电话」。"}
+    }
+    if($phase -eq 'ready' -and !$desktop -and $rows){
+        Paint-QR $rows $true
+        $uiLivePicture.Visibility='Collapsed'
+    }
+    if($desktop -and $phase -eq 'ready'){$uiLiveArtHint.Text='请在 5 分钟内开始'}
+    if($phase -eq 'active'){$uiLiveArtHint.Text='通话中'}
+    if(!$desktop -and $phase -eq 'opening'){$uiLiveArtHint.Text='正在确认公网连接'}
+    Update-LiveButtons
+}
+function Send-LiveAction([string]$action) {
+    if(!$script:worker -or $action -notin @('new','end','desktop-voice','desktop-video')){return}
+    if($action -in @('desktop-voice','desktop-video')){
+        if(!$script:connected -or !$script:hasReport -or $script:pendingDesktop -or $script:callPhase -in @('opening','ready','connecting','active')){return}
+        $script:pendingDesktop=$action
+        Update-LiveButtons
+    }
+    if($action -eq 'end'){$script:pendingDesktop=''}
+    try{
+        $msg=@{type='call';action=$action}|ConvertTo-Json -Compress
+        $script:worker.StandardInput.WriteLine($msg)
+    }catch{Update-LiveView 'failed' $null ($script:callDesktop -or $action.StartsWith('desktop-'))}
+}
+function Start-AstraBrowser([string]$link){
+    $info=[Diagnostics.ProcessStartInfo]::new()
+    $info.FileName=$link
+    $info.UseShellExecute=$true
+    $info.WindowStyle='Normal'
+    [void][Diagnostics.Process]::Start($info)
+}
+function Open-DesktopCall([string]$link,[bool]$video){
+    # Only the explicitly requested launch may open an exact loopback URL.
+    $expected=if($video){'desktop-video'}else{'desktop-voice'}
+    $requested=$script:pendingDesktop
+    $script:pendingDesktop=''
+    if(!$requested){return}
+    try{
+        if($requested -cne $expected -or $link -cnotmatch '\Ahttp://127\.0\.0\.1:([1-9][0-9]{3,4})/#[0-9a-f]{48}\z'){throw 'Invalid local call'}
+        $port=[int]$Matches[1]
+        if($port -lt 1024 -or $port -gt 65535){throw 'Invalid local port'}
+        Start-AstraBrowser $link
+    }catch{
+        $script:launchFailed=$true
+        Send-LiveAction 'end'
+    }
+}
+function Send-BiliAction([string]$action) {
+    if(!$script:worker -or !$script:connected -or $action -notin @('login','cancel','logout','resume')){return}
+    try{
+        $msg=@{type='bili';action=$action}|ConvertTo-Json -Compress
+        $script:worker.StandardInput.WriteLine($msg)
+        $script:worker.StandardInput.Flush()
+    }catch{Show-Feedback 'B 站连接中断，请重新连接 QQ。' $true}
+}
+function Update-BiliButtons {
+    $ok=$script:connected -and $script:hasReport -and !$script:pendingUpdate
+    $uiBiliSign.IsEnabled=$ok -and $script:biliPhase -ne 'storage'
+    $uiBiliCancel.IsEnabled=$ok
+    $uiBiliExit.IsEnabled=$ok
+    $uiBiliResume.IsEnabled=$ok
+    $canBrowse=$script:stats.biliEnabled -and $script:stats.webMode -eq 'auto'
+    $uiBiliShareHint.Text=if(!$canBrowse){'自动联网或 B 站暂停中'}elseif(!$script:stats.browseEnabled){'随主动聊天和主动联网暂停'}else{'发给你的 QQ，没回复不追发'}
+    $uiBiliReplyHint.Text=if(!$canBrowse){'自动联网或 B 站暂停中'}elseif(!$script:biliSigned){'小号登录后生效，仅回复新的互动'}else{'只回新 @ 和直接回复，会标注 AI'}
+    $uiBiliPostHint.Text=if(!$canBrowse){'自动联网或 B 站暂停中'}elseif(!$script:stats.biliComments){'不在视频下主动发言'}else{'仅发有内容的评论，每天最多一条'}
+    if(!$script:biliSigned -and !$script:stats.biliComments){$uiBiliPost.IsEnabled=$false}
+    $uiBiliEnableHint.Text=if(!$script:stats.biliEnabled){'已暂停浏览、分享和公开互动'}elseif($script:stats.webMode -eq 'off'){'随联网设置暂停'}elseif($script:stats.webMode -eq 'manual'){'手动模式，发 /B站 加分区或链接'}else{'发 /B站 选片，或直接发视频给她'}
+    $uiBiliSummary.Text='AI 科技、数学科普、二次元、游戏、搞笑鬼畜轮着看。发 /B站 最近 查看本地片单。'
+}
+function Receive-Bili($item){
+    $script:biliPhase=$item.phase
+    $script:biliSigned=[bool]$item.signed
+    $scanning=$item.phase -in @('starting','qr','scanned','checking')
+    $uiBiliWelcome.Visibility=if($scanning){'Collapsed'}else{'Visible'}
+    $uiBiliScan.Visibility=if($scanning){'Visible'}else{'Collapsed'}
+    $uiBiliSign.Visibility=if($item.signed){'Collapsed'}else{'Visible'}
+    $uiBiliExit.Visibility=if($item.signed){'Visible'}else{'Collapsed'}
+    $uiBiliResume.Visibility=if($item.signed -and $item.paused){'Visible'}else{'Collapsed'}
+    if($item.phase -eq 'qr' -and $item.matrix){Paint-QR $item.matrix $false $true}
+    elseif($item.phase -notin @('qr')){$uiBiliQr.Source=$null}
+    $uiBiliScanHint.Text=switch($item.phase){
+        'starting' {'正在申请 B 站登录码…'}
+        'scanned' {'已扫码，请核对小号并在手机上确认'}
+        'checking' {'正在确认登录状态…'}
+        default {'用哔哩哔哩 App 扫码，请先切到专用小号'}
+    }
+    $uiBiliName.Text=if($item.signed){'已登录 · '+$item.name}else{'Astra 的 B 站小号'}
+    $uiBiliStatus.Text=switch($item.phase){
+        'signed' {'登录信息已在本机加密。QQ 私聊不会带到评论区。'}
+        'listening' {'已检查新 @ 和直接回复。登录前的留言不会补回。'}
+        'partial' {'有一类通知暂时读不到，稍后会再检查。'}
+        'replied' {'刚刚回复了一条公开留言。'}
+        'posted' {'刚刚发了一条视频评论。'}
+        'expiredLogin' {'小号登录已过期，扫码后继续。'}
+        'expired' {'二维码已过期，请重新申请。'}
+        'limited' {'B 站暂时限制访问，休息 30 分钟再看。'}
+        'paused' {'公开发言未获确认，已暂停。请核对 B 站消息后再恢复。'}
+        'error' {'暂时没能检查 B 站消息，稍后再试。'}
+        'storage' {'小号存储异常，已停止公开互动。'}
+        'loginError' {'这次登录没成功。请核对手机提示，稍后再扫码。'}
+        default {'游客也能看公开视频。登录后，她可以用专用小号回复别人。'}
+    }
+    $uiBiliCounts.Text=if($item.signed){'今日已回复 '+[int]$item.replyCount+' 条 · 主动评论 '+[int]$item.commentCount+' 条'}else{'不会读取浏览器的登录信息'}
+    Update-BiliButtons
+    if($script:connected){Set-Available}
+}
+function Receive-State($item) {
+    $phase=$item.type
+    if($phase -eq 'biliState'){
+        Receive-Bili $item
+        Write-State $script:state
+        return
+    }
+    if($phase -eq 'desktopDeclined'){
+        if($script:pendingDesktop){
+            $script:pendingDesktop=''
+            Update-LiveButtons
+            $uiLiveFoot.Text='请稍后再试'
+        }
+        return
+    }
+    if($phase -eq 'liveStatus'){
+        $desktop=$item.desktop -eq $true
+        Update-LiveView $item.phase $item.matrix $desktop ([bool]$item.video)
+        if($desktop -and $item.phase -eq 'ready'){
+            Open-DesktopCall $item.localUrl ([bool]$item.video)
+        }
+        Write-State $script:state
+        return
+    }
+    if($phase -eq 'liveDelivery'){
+        if($item.delivery -in @('sent','unconfirmed','rejected','unavailable')){$script:callDelivery=$item.delivery}
+        if(!$script:callDesktop -and $script:callPhase -eq 'ready'){
+            $uiLiveFoot.Text=if($item.delivery -eq 'sent'){'QQ 已接受邀请 · 也可以直接扫码'}else{'QQ 外链未确认 · 请直接扫码'}
+        }
+        Write-State $script:state
+        return
+    }
+    if($phase -in @('disconnected','failed','badLogin','memoryError') -and ($script:pendingDesktop -or $script:callPhase -in @('opening','ready','connecting','active'))){
+        Update-LiveView 'failed' $null ($script:callDesktop -or [bool]$script:pendingDesktop)
+    }
+    if($phase -eq 'sources'){Set-SourceLinks $item.items;return}
+    if($phase -eq 'vault'){
+        try{Save-Login $item.login}
+        catch{$uiWarning.Text='未能保存 QQ 凭据，下次打开需要再次扫码。';$uiWarning.Visibility='Visible'}
+        return
+    }
+    if($phase -eq 'preferenceError'){Reject-Update $item.reason;return}
+    if($null -ne $item.calls){
+        $script:stats=@{}
+        foreach($n in $script:statNames){$script:stats[$n]=$item.$n}
+        $script:hasReport=$true
+        Sync-Statistics
+    }
+    if($phase -eq 'preferences'){
+        $script:pendingUpdate=$null
+        Set-Available
+        if($script:pendingName -eq 'voiceChoice'){Show-Feedback '声线已保存，下次选「原生」时生效'}
+        elseif($script:pendingName -eq 'callMode'){Show-Feedback '回复方式已保存，下次接通时生效'}
+        elseif($script:pendingName -eq 'cameraMode'){Show-Feedback '镜头设置已保存，下次打开通话邀请时生效'}
+        elseif($script:pendingName -eq 'autoRecord'){Show-Feedback '录制设置已保存，下次打开通话邀请时生效'}
+        else{Show-Feedback '设置已保存，下一条消息生效'}
+        $script:pendingName=$null
+        Write-State $script:state
+        return
+    }
+    $uiQr.Visibility='Collapsed'
+    $uiQr.Source=$null
+    $engine=$script:stats.searchEngine
+    $script:state=$phase
+
+    switch($phase){
+        'qr' {Paint-QR $item.matrix;Set-Display '用手机 QQ 扫码' '在手机上确认绑定 QQ 机器人。页面可能显示「第三方机器人」。二维码过期后会自动更新。'}
+        'refresh' {Set-Display '正在刷新二维码' '请稍等片刻。'}
+        'connecting' {Set-Display '正在连接 QQ' '正在建立机器人长连接。'}
+        'retry' {Set-Display '正在重新连接' 'QQ 连接中断，程序会自动重试。'}
+        'pair' {Set-Display '确认你的 QQ 账号' ("用你的 QQ 私聊机器人，发送「绑定 "+$item.pin+"」。不要把这条口令发到群里。")}
+        'online' {Set-Display '已连接 QQ' '重启后会恢复最近的对话。发 /回忆 加主题搜索记忆，/记忆 查看全部。'}
+        'memoryError' {Set-Display '无法读写加密记忆' '已暂停聊天。请检查磁盘空间、Windows 账户和本机记忆文件后重新连接。'}
+        'considering' {Set-Display 'Astra 正在想话题' '她有时会选择保持安静。'}
+        'sent' {Set-Display '主动私聊已发出' 'QQ 已接受消息。收到你下一条普通私聊前，她不会再次主动发送。'}
+        'testSent' {Set-Display '主动私聊测试已发出' 'QQ 已接受测试消息。试发不计入每日额度，等你回一句再继续。'}
+        'browseBlocked' {Set-Display 'QQ 拒收了网址' '已暂停主动联网，其他消息照常。发 /主动联网 开 可恢复。'}
+        'pushError' {Set-Display '主动发送未获确认' ("已暂停主动聊天，私聊回复仍可用。请核对 QQ 权限后发 /主动 开。代码 "+$item.code)}
+        'biliReading' {Set-Display '正在看 B 站' '正在查看视频简介、公开分镜和可用字幕。'}
+        'viewing' {Set-Display 'Astra 正在看图' '只处理你私聊发来的附件，图片不会存入长期记忆。'}
+        'pictureError' {Set-Display '图片没能打开' '可以换成 JPG、PNG 或 GIF，从相册重新发送。'}
+        'typing' {Set-Display 'Astra 正在打字' ("已发送 "+$item.done+" / "+$item.total+" 条。你现在接话，她会停下来听你说。")}
+        'searching' {Set-Display 'Astra 正在联网搜索' ("正在用 "+$engine+" 查公开资料。发 /搜索引擎 查看或切换。")}
+        'reading' {Set-Display 'Astra 正在读资料' '正在核对 Exa 返回的内容和原文。'}
+        'noSources' {Set-Display '暂时没有可核对的来源' '未能取得有出处的结果。可以换个关键词再试。'}
+        'webError' {Set-Display '联网查询未完成' ("检查网络或 API 权限。状态码 "+$item.http+"（0 表示未取得响应）。")}
+        'compressing' {Set-Display 'Astra 正在整理旧对话' '保留近期原话，整理更早的内容。摘要确认后才会替换旧记录。'}
+        'thinking' {Set-Display 'Astra 正在思考' '已收到你的私聊，正在等待模型返回。'}
+        'answered' {
+            if($item.temporary){Set-Display '已回复 · 临时缩短上下文' '这次只带了近期对话，旧原文仍保存在本机。发 /上下文 查看详情。'}
+            else{Set-Display '已回复 · 在线' '发 /上下文 查看用量，发 /摘要 查看整理过的旧对话。'}
+        }
+        'apiError' {Set-Display '模型请求未完成' ("请检查网络或 API 账单。状态码 "+$item.http+"（0 表示未取得响应）。")}
+        'sendError' {Set-Display 'QQ 回复失败' '请尝试发送 /状态 检查连接。若仍然失败，请重新连接。'}
+        'noKey' {Set-Display '找不到 OpenAI 密钥' '请设置当前 Windows 用户的 OPENAI_API_KEY，然后点击重新连接。'}
+        'badLogin' {Set-Display 'QQ 登录失败' '检查网络后重新连接。若原凭据已失效，请重新扫码。'}
+        'badScan' {Set-Display '暂时无法取得二维码' '请确认能连接 q.qq.com，稍后点击重新扫码。'}
+        'blocked' {Set-Display 'QQ 拒绝连接' '请在 QQ 开放平台检查机器人是否已上线或处于沙箱模式。'}
+        'badVault' {Set-Display '无法读取原绑定' '请用原来的 Windows 账户打开，或点击重新扫码绑定。'}
+        'noDeps' {Set-Display '尚未安装依赖' '请在项目根目录运行 npm ci --ignore-scripts，再重新连接。'}
+        'noNode' {Set-Display '未找到 Node.js' '请安装 Node.js 22 或更新版本，再重新连接。'}
+        default {Set-Display '连接已停止' '点击重新连接即可重试。'}
+    }
+    if($script:allowAutoOpen -and $phase -in @('qr','pair','noKey','badLogin','badScan','badVault','blocked','failed','memoryError','noNode','noDeps','disconnected')){
+        if(!$window.IsVisible){Show-AstraPanel}
+    }
+    Write-State $phase
+    if($phase -eq 'online' -and $script:biliOnce){
+        $script:biliOnce=$false
+        Show-View 'Bili'
+        Show-AstraPanel
+        Send-BiliAction 'login'
+    }
+    # Apply a local launch choice once through the normal preference path.
+    if($phase -eq 'online' -and $script:voiceOnce){
+        $requestedVoice=$script:voiceOnce
+        $script:voiceOnce=$null
+        if($requestedVoice -cin @('sugar','frost','silver','marin','harema')){Send-Preference 'voiceChoice' $requestedVoice}
+    }
+}
+function Stop-Bridge {
+   Receive-Bili @{phase='idle';signed=$false}
+   Stop-VoiceSample
+   Update-LiveView 'idle'
+   Set-SourceLinks @()
+   if($null -ne $script:worker){
+      try {$script:worker.StandardInput.Close(); if(!$script:worker.WaitForExit(1200)){$script:worker.Kill()}}catch{}
+      $script:worker.Dispose();$script:worker=$null
+   }
+   $script:readNext=$null
+}
+function Find-Runtime {
+   $installed = Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+   $candidates=@()
+   if($installed){$candidates+=$installed.Source}
+   $location=Join-Path $localRoot 'node-path.txt'
+   if(Test-Path -LiteralPath $location){$candidates+=[IO.File]::ReadAllText($location).Trim()}
+   foreach($candidate in $candidates){if([IO.File]::Exists($candidate) -and [Diagnostics.FileVersionInfo]::GetVersionInfo($candidate).FileMajorPart -ge 22){return $candidate}}
+}
+function Start-Bridge([bool]$fresh) {
+  Stop-Bridge
+  $uiWarning.Visibility='Collapsed'
+  $script:pendingUpdate=$null
+  $script:hasReport=$false
+  $script:feedbackUntil=[datetime]::MinValue
+  foreach($choice in $script:preferences){$choice.IsChecked=$false}
+  $uiBrowseHint.Text='连接后可用'
+  $uiEngineHint.Text='连接后可用'
+  $uiQr.Visibility='Collapsed'
+  $script:stats=@{handled=0;bubbles=0;calls=0;tokens=0}
+  Write-State 'loading'
+  Set-Display '正在连接' '正在准备 QQ 连接…'
+  $token=[Environment]::GetEnvironmentVariable('OPENAI_API_KEY','User')
+  if(!$token){Receive-State @{type='noKey'};return}
+  $account=$null
+  if(!$fresh){try{$account=Read-Login}catch{Receive-State @{type='badVault'};return}}
+  try{$memoryKey=Get-MemoryKey}catch{Receive-State @{type='memoryError'};return}
+  $exe=Find-Runtime
+  if(!$exe){Receive-State @{type='noNode'};return}
+  foreach($package in '@tencent-connect\qqbot-nodejs','@tencent-connect\qqbot-connector','qrcode-terminal','ws'){
+      if(![IO.File]::Exists((Join-Path $repo "node_modules\$package\package.json"))){Receive-State @{type='noDeps'};return}
+  }
+  $config=New-Object Diagnostics.ProcessStartInfo
+  $config.FileName=$exe
+  $config.Arguments='bridge.mjs'
+  $config.WorkingDirectory=Join-Path $repo 'src'
+  $config.UseShellExecute=$false
+  $config.RedirectStandardInput=$true
+  $config.RedirectStandardOutput=$true
+  $config.RedirectStandardError=$true
+  $config.StandardOutputEncoding=$utf8
+  $config.CreateNoWindow=$true
+  $config.EnvironmentVariables['OPENAI_API_KEY']=$token
+  $config.EnvironmentVariables.Remove('ASTRA_FFMPEG')
+  $ffmpeg=Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if($ffmpeg){$config.EnvironmentVariables['ASTRA_FFMPEG']=$ffmpeg.Source}
+  $config.EnvironmentVariables.Remove('NODE_OPTIONS')
+  $config.EnvironmentVariables.Remove('NODE_DEBUG')
+  $script:worker=[Diagnostics.Process]::Start($config)
+  $script:worker.StartInfo.EnvironmentVariables.Remove('OPENAI_API_KEY')
+  $script:worker.BeginErrorReadLine()
+  $script:worker.StandardInput.WriteLine((@{login=$account;memoryKey=$memoryKey;testOnce=$script:testOnce;liveOnce=$script:liveOnce}|ConvertTo-Json -Compress))
+  $script:liveOnce=$false
+  $script:testOnce=$false
+  $script:worker.StandardInput.Flush()
+  $script:readNext=$script:worker.StandardOutput.ReadLineAsync()
+}
+function Invoke-Start([bool]$fresh) {
+   try{Start-Bridge $fresh}catch{Stop-Bridge; Receive-State @{type='failed'}}
+}
+$timer=New-Object Windows.Threading.DispatcherTimer
+$timer.Interval=[TimeSpan]::FromMilliseconds(180)
+$timer.Add_Tick({
+    try{
+       if($script:sample -and [datetime]::UtcNow -ge $script:sampleUntil){Stop-VoiceSample}
+       if($showRequest.WaitOne(0)){Show-AstraPanel}
+       if($script:pendingUpdate -and [datetime]::UtcNow -gt $script:pendingUpdate){Reject-Update 'timeout'}
+       if($script:feedbackUntil -ne [datetime]::MinValue -and [datetime]::UtcNow -gt $script:feedbackUntil){Clear-Feedback}
+       for($i=0;$i -lt 12 -and $script:readNext -and $script:readNext.IsCompleted;$i++){
+           $line=$script:readNext.Result
+           if ($null -eq $line) {
+               $script:readNext=$null
+               if($script:state -notin @('noKey','badLogin','blocked','failed','badScan')){Receive-State @{type='disconnected'}}
+               break
+           }
+           $script:readNext=$script:worker.StandardOutput.ReadLineAsync()
+           Receive-State ($line|ConvertFrom-Json)
+           $line=$null
+       }
+    }catch{Stop-Bridge;Receive-State @{type='failed'}}
+})
+$uiHomeTab.Add_Checked({if($script:tab -ne 'Home'){Show-View 'Home'}})
+$uiSettingsTab.Add_Checked({if($script:tab -ne 'Settings'){Show-View 'Settings'}})
+$uiUsageTab.Add_Checked({if($script:tab -ne 'Usage'){Show-View 'Usage'}})
+$uiBiliTab.Add_Checked({if($script:tab -ne 'Bili'){Show-View 'Bili'}})
+$uiBiliEnable.Add_Click({Send-Preference 'biliEnabled' ([bool]$uiBiliEnable.IsChecked)})
+$uiBiliShare.Add_Click({Send-Preference 'biliSharing' ([bool]$uiBiliShare.IsChecked)})
+$uiBiliReply.Add_Click({Send-Preference 'biliReplies' ([bool]$uiBiliReply.IsChecked)})
+$uiBiliPost.Add_Click({Send-Preference 'biliComments' ([bool]$uiBiliPost.IsChecked)})
+$uiBiliSign.Add_Click({Send-BiliAction 'login'})
+$uiBiliCancel.Add_Click({Send-BiliAction 'cancel'})
+$uiBiliExit.Add_Click({Send-BiliAction 'logout'})
+$uiBiliResume.Add_Click({Send-BiliAction 'resume'})
+$uiLiveTab.Add_Checked({if($script:tab -ne 'Live'){Show-View 'Live'}})
+$uiDesktopVoice.Add_Click({Send-LiveAction 'desktop-voice'})
+$uiDesktopVideo.Add_Click({Send-LiveAction 'desktop-video'})
+$uiLiveStart.Add_Click({Send-LiveAction 'new'})
+$uiLiveEnd.Add_Click({Send-LiveAction 'end'})
+$uiVoicePersona.Add_Click({Open-AstraDocument '语音人格.md'})
+$uiVoiceSugar.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'sugar'})
+$uiVoiceFrost.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'frost'})
+$uiVoiceSilver.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'silver'})
+$uiVoiceHarema.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'harema'})
+$uiVoiceMarin.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'marin'})
+$uiModeLive.Add_Click({Send-Preference 'callMode' 'live'})
+$uiModeDeep.Add_Click({Send-Preference 'callMode' 'deep'})
+$uiCameraOn.Add_Click({Send-Preference 'cameraMode' 'on'})
+$uiCameraInvite.Add_Click({Send-Preference 'cameraMode' 'invite'})
+$uiCameraOff.Add_Click({Send-Preference 'cameraMode' 'off'})
+$uiRecordOff.Add_Click({Send-Preference 'autoRecord' 'off'})
+$uiRecordAudio.Add_Click({Send-Preference 'autoRecord' 'audio'})
+$uiRecordVideo.Add_Click({Send-Preference 'autoRecord' 'video'})
+$uiVoiceSample.Add_Click({Invoke-VoiceSample})
+$uiHelp.Add_Click({if($script:tab -eq 'Help'){Show-View $script:back}else{Show-View 'Help'}})
+$uiBack.Add_Click({Show-View $script:back})
+$uiGoLinks.Add_Click({Show-View 'Usage';$uiViewport.UpdateLayout();$uiSourceCard.BringIntoView();$uiViewport.ScrollToBottom()})
+$uiClose.Add_Click({Hide-AstraPanel})
+$uiMinimize.Add_Click({Hide-AstraPanel})
+$uiHide.Add_Click({Hide-AstraPanel})
+$window.Add_PreviewKeyDown({
+    param($sender,$evt)
+    if($evt.Key -eq 'Escape'){
+        $evt.Handled=$true
+        if($script:tab -eq 'Help'){Show-View $script:back}else{Hide-AstraPanel}
+    }
+})
+$uiProactive.Add_Click({Send-Preference 'proactive' ([bool]$uiProactive.IsChecked)})
+$uiBrowse.Add_Click({Send-Preference 'browsePreference' ([bool]$uiBrowse.IsChecked)})
+$uiMulti.Add_Click({Send-Preference 'multiReply' ([bool]$uiMulti.IsChecked)})
+$uiWebAuto.Add_Click({Send-Preference 'webMode' 'auto'})
+$uiWebManual.Add_Click({Send-Preference 'webMode' 'manual'})
+$uiWebOff.Add_Click({Send-Preference 'webMode' 'off'})
+$uiEngineExa.Add_Click({Send-Preference 'searchEngine' 'Exa'})
+$uiEngineOpen.Add_Click({Send-Preference 'searchEngine' 'OpenAI'})
+$uiStartup.Add_Click({Change-AutoStart})
+$uiPersona.Add_Click({Open-AstraDocument '人格设定.md'})
+$uiManual.Add_Click({Open-AstraDocument '使用说明.md'})
+function Confirm-Interrupt {
+    if($script:callPhase -in @('opening','ready','connecting','active')){
+        return [Windows.MessageBox]::Show($window,'继续会结束当前通话或使邀请失效。要继续吗？','Astra QQ','YesNo','Question','No') -eq 'Yes'
+    }
+    if($script:state -notin $script:working){return $true}
+    return [Windows.MessageBox]::Show($window,'Astra 正在处理消息，继续会打断这次回复。要继续吗？','Astra QQ','YesNo','Question','No') -eq 'Yes'
+}
+function Request-Rebind {
+    if((Test-Path -LiteralPath $vault) -and [Windows.MessageBox]::Show($window,'将断开当前机器人。扫码成功后，本地会保存新的绑定。要继续吗？','重新扫码','YesNo','Question','No') -ne 'Yes'){return}
+    Show-View 'Home'
+    Invoke-Start $true
+}
+$uiQuit.Add_Click({if(Confirm-Interrupt){Exit-AstraPanel}})
+$uiReconnect.Add_Click({if(Confirm-Interrupt){Show-View 'Home';Invoke-Start $false}})
+$uiRebind.Add_Click({Request-Rebind})
+$uiRepair.Add_Click({Request-Rebind})
+Fit-WorkArea
+Show-View 'Home'
+Set-Available
+
+# ShowDialog ends when a WPF window hides. A separate dispatcher frame
+# keeps tray events, the QQ pipe and the reconnect timer alive until explicit exit.
+try {
+  $tray.Visible=$true
+  if(!(Test-Path -LiteralPath $vault)){Show-AstraPanel}
+  elseif($ShowCalls){
+      Show-View 'Live'
+      $window.ShowActivated=$false
+      $window.Show()
+      $window.ShowActivated=$true
+  }
+  Invoke-Start $false
+  $timer.Start()
+  [Windows.Threading.Dispatcher]::PushFrame($frame)
+} finally {
+  $script:quitting=$true
+  $timer.Stop()
+  $tray.Visible=$false
+  Stop-Bridge
+  $window.Close()
+  Write-State 'stopped'
+  $tray.Dispose()
+  $menu.Dispose()
+  $icon.Dispose()
+  $showRequest.Dispose()
+  $mutex.ReleaseMutex()
+  $mutex.Dispose()
+}

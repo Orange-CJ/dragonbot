@@ -1,0 +1,755 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Astra QQ · 私聊助手" Width="752" Height="716" WindowStartupLocation="CenterScreen"
+        WindowStyle="None" ResizeMode="CanMinimize" Background="#F5F5FA" Foreground="#27283F"
+        FontFamily="Microsoft YaHei UI, Segoe UI" FontSize="14" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display" SnapsToDevicePixels="True">
+  <Window.Resources>
+    <SolidColorBrush x:Key="Muted" Color="#686B83"/>
+    <SolidColorBrush x:Key="Accent" Color="#6756BC"/>
+    <Style x:Key="Card" TargetType="Border">
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="BorderBrush" Value="#E4E4EF"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="15"/>
+    </Style>
+    <Style x:Key="Small" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style x:Key="Label" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="14.5"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style x:Key="Rule" TargetType="Border">
+      <Setter Property="Height" Value="1"/>
+      <Setter Property="Background" Value="#EBEEF5"/>
+      <Setter Property="Margin" Value="55,0,19,0"/>
+    </Style>
+    <Style x:Key="Tool" TargetType="Button">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FocusVisualStyle" Value="{DynamicResource {x:Static SystemParameters.FocusVisualStyleKey}}"/>
+      <Setter Property="Foreground" Value="#394B69"/>
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="BorderBrush" Value="#D9DFEC"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="14,8"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Grid Background="Transparent">
+              <Border x:Name="Box" CornerRadius="8" Background="{TemplateBinding Background}"
+                      BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"/>
+              <Border x:Name="Hover" Background="#6049B8" CornerRadius="8" Opacity="0"/>
+              <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Hover" Property="Opacity" Value="0.08"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="Hover" Property="Opacity" Value="0.17"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="#7796E8"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Plain" TargetType="Button" BasedOn="{StaticResource Tool}">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="9,7"/>
+      <Setter Property="Foreground" Value="#536584"/>
+    </Style>
+    <Style x:Key="Caption" TargetType="Button" BasedOn="{StaticResource Plain}">
+      <Setter Property="Width" Value="33"/>
+      <Setter Property="Height" Value="31"/>
+      <Setter Property="Foreground" Value="#352F53"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#CFFFFFFF"/></Trigger>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="#554987"/></Trigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource Tool}">
+      <Setter Property="Background" Value="{StaticResource Accent}"/>
+      <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style x:Key="PageTab" TargetType="RadioButton">
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Foreground" Value="#57647F"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="Margin" Value="0,0,26,0"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Grid Background="Transparent">
+              <Border Name="Highlight" Background="#F4F2FF" CornerRadius="7" Margin="-6,8" Visibility="Collapsed"/>
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="4,0"/>
+              <Border Name="Active" Background="{StaticResource Accent}" VerticalAlignment="Bottom" Height="3" CornerRadius="1.5,1.5,0,0" Visibility="Collapsed"/>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Highlight" Property="Visibility" Value="Visible"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+                <Setter TargetName="Active" Property="Visibility" Value="Visible"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Switch" TargetType="CheckBox">
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Grid Width="43" Height="32" Background="Transparent">
+              <Border x:Name="Track" Height="24" CornerRadius="12" Background="#BCC6D7" VerticalAlignment="Center">
+                <Ellipse x:Name="Knob" Width="18" Height="18" Fill="White" Margin="3,0" HorizontalAlignment="Left"/>
+              </Border>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Track" Property="Background" Value="#7361C9"/>
+                <Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Track" Property="Opacity" Value="0.84"/></Trigger>
+              <Trigger Property="IsPressed" Value="True"><Setter TargetName="Knob" Property="Height" Value="16"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Pill" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="#576782"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="MinWidth" Value="56"/>
+      <Setter Property="Height" Value="29"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="Part" Background="Transparent" BorderThickness="1" BorderBrush="Transparent" Padding="9,0" CornerRadius="7">
+              <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Part" Property="Background" Value="#E9E6F8"/></Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="Part" Property="Background" Value="White"/>
+                <Setter TargetName="Part" Property="BorderBrush" Value="#DCE2F0"/>
+                <Setter Property="Foreground" Value="{StaticResource Accent}"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+  <Grid Name="CanvasRoot" Background="#F5F5FA">
+    <Grid.RowDefinitions>
+      <RowDefinition Name="HeroRow" Height="238"/>
+      <RowDefinition Height="52"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+      <RowDefinition Height="64"/>
+    </Grid.RowDefinitions>
+    <!-- The header is also a native draggable caption. Only the artwork is decorative. -->
+    <Grid Name="Hero" Background="#E9E8F0" ClipToBounds="True" TextElement.Foreground="#26243E">
+      <Rectangle IsHitTestVisible="False">
+        <Rectangle.Fill><LinearGradientBrush StartPoint="0,0.1" EndPoint="0.64,0.95">
+          <GradientStop Color="#F5F4FA" Offset="0"/><GradientStop Color="#EEECF6" Offset="0.52"/><GradientStop Color="#D6D6EB" Offset="1"/>
+        </LinearGradientBrush></Rectangle.Fill>
+      </Rectangle>
+      <!-- Native fallback for installations without a personal banner. -->
+      <Viewbox Name="FallbackSky" IsHitTestVisible="False" HorizontalAlignment="Right" Stretch="Uniform" MaxWidth="500">
+        <Viewbox.Style>
+          <Style TargetType="Viewbox">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Style.Triggers>
+              <DataTrigger Binding="{Binding ElementName=Art, Path=Source}" Value="{x:Null}">
+                <Setter Property="Visibility" Value="Visible"/>
+              </DataTrigger>
+            </Style.Triggers>
+          </Style>
+        </Viewbox.Style>
+        <Canvas Width="500" Height="238" SnapsToDevicePixels="False">
+          <Ellipse Width="380" Height="360" Canvas.Left="102" Canvas.Top="-62">
+            <Ellipse.Fill>
+              <RadialGradientBrush>
+                <GradientStop Color="#FCFCFF" Offset="0"/>
+                <GradientStop Color="#A5E9E6FF" Offset="0.47"/>
+                <GradientStop Color="#00E9E6FF" Offset="1"/>
+              </RadialGradientBrush>
+            </Ellipse.Fill>
+          </Ellipse>
+          <Ellipse Width="192" Height="192" Canvas.Left="196" Canvas.Top="23" Stroke="#B2A9D8" StrokeThickness="0.7"/>
+          <Ellipse Width="204" Height="204" Canvas.Left="190" Canvas.Top="17" Stroke="#8F83BB" StrokeThickness="0.8" StrokeDashArray="1 7"/>
+          <Ellipse Width="265" Height="265" Canvas.Left="159.5" Canvas.Top="-13.5" Stroke="#82FFFFFF"/>
+          <Canvas RenderTransformOrigin="0,0" Canvas.Left="292" Canvas.Top="119">
+            <Canvas.RenderTransform><RotateTransform Angle="-14"/></Canvas.RenderTransform>
+            <Ellipse Canvas.Left="-234" Canvas.Top="-61" Width="468" Height="122" Stroke="#99FFFFFF" StrokeThickness="1.3"/>
+            <Ellipse Canvas.Left="-214" Canvas.Top="-52" Width="428" Height="104" Stroke="#867569B4" StrokeThickness="0.9"/>
+            <Ellipse Canvas.Left="-194" Canvas.Top="-29" Width="8" Height="8" Fill="#897BBE"/>
+            <Ellipse Canvas.Left="142" Canvas.Top="33" Width="10" Height="10" Fill="#FAFAFF"/>
+          </Canvas>
+          <Path Fill="#A095D5" Data="M185 59 Q186 72 198 73 Q186 74 185 87 Q184 74 172 73 Q184 72 185 59 Z M375 151 Q376 169 393 170 Q376 171 375 189 Q374 171 357 170 Q374 169 375 151 Z"/>
+          <Path Fill="#FFFFFF" Data="M151 127 L153 135 L161 137 L153 139 L151 147 L149 139 L141 137 L149 135 Z M410 84 L412 92 L420 94 L412 96 L410 104 L408 96 L400 94 L408 92 Z"/>
+          <Ellipse Canvas.Left="238" Canvas.Top="65" Width="108" Height="108" Fill="#5CFFFFFF" Stroke="#D5FFFFFF" StrokeThickness="1.2"/>
+          <Path Data="M292 75 C296 107 304 115 336 119 C304 123 296 131 292 163 C288 131 280 123 248 119 C280 115 288 107 292 75 Z">
+            <Path.Fill>
+              <LinearGradientBrush StartPoint="0.2,0" EndPoint="0.75,1">
+                <GradientStop Color="#AF9FE4" Offset="0"/>
+                <GradientStop Color="#6659AF" Offset="0.7"/>
+                <GradientStop Color="#53478D" Offset="1"/>
+              </LinearGradientBrush>
+            </Path.Fill>
+          </Path>
+          <Path Fill="#8B7CC0" Data="M325 76 Q326 86 336 87 Q326 88 325 98 Q324 88 314 87 Q324 86 325 76"/>
+        </Canvas>
+      </Viewbox>
+      <Image Name="Art" Stretch="Uniform" Width="572" Height="238" HorizontalAlignment="Right" VerticalAlignment="Center" RenderOptions.BitmapScalingMode="HighQuality" IsHitTestVisible="False">
+        <Image.OpacityMask>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+            <GradientStop Color="#00FFFFFF" Offset="0.087"/>
+            <GradientStop Color="#FFFFFFFF" Offset="0.12"/>
+          </LinearGradientBrush>
+        </Image.OpacityMask>
+      </Image>
+      <StackPanel Margin="23,15,0,0" Name="Brand" Orientation="Horizontal" VerticalAlignment="Top" IsHitTestVisible="False">
+        <Viewbox Width="24" Height="24">
+          <Canvas Width="24" Height="24">
+            <Path Fill="#6554A1" Data="M10 0 Q11.4 11 20 12 Q11.4 13 10 24 Q8.6 13 0 12 Q8.6 11 10 0"/>
+            <Path Fill="#9382C9" Data="M19 0 Q19.6 4.2 24 5 Q19.6 5.6 19 10 Q18.4 5.6 14 5 Q18.4 4.2 19 0 M20.5 16 Q21 19 24 19.5 Q21 20 20.5 23 Q20 20 17 19.5 Q20 19 20.5 16"/>
+          </Canvas>
+        </Viewbox>
+        <TextBlock Text="Astra QQ" FontFamily="Segoe UI Variable Text" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center" Margin="8,0,0,0"/>
+      </StackPanel>
+      <Border Name="CapBase" CornerRadius="8" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,8,7,0">
+        <StackPanel Name="Caps" Orientation="Horizontal">
+        <Button Name="Minimize" Style="{StaticResource Caption}" ToolTip="最小化到托盘" AutomationProperties.Name="最小化到托盘"><Viewbox Width="17" Height="17" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M4 12 H20" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.55"/></Canvas></Viewbox></Button>
+        <Button Name="Close" Margin="3,0,0,0" Style="{StaticResource Caption}" ToolTip="关闭窗口，保留后台运行" AutomationProperties.Name="关闭窗口，保留后台运行">
+          <Viewbox Width="18" Height="18" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M5.5 5.5 L18.5 18.5 M18.5 5.5 L5.5 18.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.5"/></Canvas></Viewbox>
+        </Button>
+        </StackPanel>
+      </Border>
+      <StackPanel Name="Intro" Margin="32,21,0,0" VerticalAlignment="Center" HorizontalAlignment="Left" IsHitTestVisible="False">
+        <StackPanel Orientation="Horizontal">
+          <TextBlock Name="Wordmark" Text="Astra" FontFamily="Georgia" FontSize="46" VerticalAlignment="Center" Margin="-2,0,0,0" TextOptions.TextFormattingMode="Ideal"/>
+          <Border Name="Badge" Margin="11,9,0,0" BorderThickness="1" BorderBrush="#CCDCD7ED" Background="#BFFFFFFF" VerticalAlignment="Center" CornerRadius="14" Padding="9,4">
+            <StackPanel Orientation="Horizontal">
+              <Ellipse Name="Dot" Fill="#FECC82" Width="7" Height="7" VerticalAlignment="Center" Margin="0,1,7,0"/>
+              <TextBlock Name="Head" Text="正在连接" FontWeight="SemiBold" FontSize="12.5"/>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+        <TextBlock Name="Greeting" Margin="1,9,0,0" Foreground="#43405B" Text="正在准备 QQ 连接…" FontSize="15" TextTrimming="CharacterEllipsis" MaxWidth="211" TextWrapping="Wrap" LineHeight="21" MaxHeight="43" HorizontalAlignment="Left"/>
+        <StackPanel Name="Meta" Orientation="Horizontal" Margin="1,21,0,0" TextElement.Foreground="#58586F" TextElement.FontSize="12.5">
+          <Viewbox Width="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M6 5 H18 Q19 5 19 6 V18 Q19 19 18 19 H6 Q5 19 5 18 V6 Q5 5 6 5 Z M9 9 H15 V15 H9 Z M9 2 V5 M15 2 V5 M9 19 V22 M15 19 V22 M2 9 H5 M2 15 H5 M19 9 H22 M19 15 H22" Stroke="#58586F" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.65"/></Canvas></Viewbox><TextBlock Text="GPT-6.3 Astra" VerticalAlignment="Center"/>
+          <Border Background="#C1BFD2" Width="1" Height="11" Margin="10,0"/>
+          <Viewbox Width="15" Height="15" Margin="0,0,5,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M7 10 V7 A5 5 0 0 1 17 7 V10 M6 10 H18 Q20 10 20 12 V19 Q20 21 18 21 H6 Q4 21 4 19 V12 Q4 10 6 10 Z M12 14 V17" Stroke="#58586F" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.7"/></Canvas></Viewbox><TextBlock Text="仅本人私聊" VerticalAlignment="Center"/>
+        </StackPanel>
+      </StackPanel>
+    </Grid>
+    <Border Background="White" Grid.Row="1" BorderThickness="0,0,0,1" BorderBrush="#DFE5F0">
+      <DockPanel Margin="24,0,16,0" LastChildFill="False">
+        <RadioButton Name="HomeTab" Style="{StaticResource PageTab}" GroupName="Pages" AutomationProperties.Name="概览" IsChecked="True"><StackPanel Orientation="Horizontal"><Viewbox Width="17" Height="17" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M3 4 Q3 3 4 3 H9 Q10 3 10 4 V9 Q10 10 9 10 H4 Q3 10 3 9 Z M14 4 Q14 3 15 3 H20 Q21 3 21 4 V9 Q21 10 20 10 H15 Q14 10 14 9 Z M3 15 Q3 14 4 14 H9 Q10 14 10 15 V20 Q10 21 9 21 H4 Q3 21 3 20 Z M14 15 Q14 14 15 14 H20 Q21 14 21 15 V20 Q21 21 20 21 H15 Q14 21 14 20 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="概览"/></StackPanel></RadioButton>
+        <RadioButton Name="UsageTab" Style="{StaticResource PageTab}" GroupName="Pages" AutomationProperties.Name="用量统计" ><StackPanel Orientation="Horizontal"><Viewbox Width="17" Height="17" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M3 20 H21 M5 16 V11 M12 16 V4 M19 16 V8" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="用量统计"/></StackPanel></RadioButton>
+        <RadioButton Name="SettingsTab" Style="{StaticResource PageTab}" GroupName="Pages" AutomationProperties.Name="偏好设置" ><StackPanel Orientation="Horizontal"><Viewbox Width="17" Height="17" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M3 7 H7 M13 7 H21 M3 17 H12 M18 17 H21 M13 7 A3 3 0 1 1 7 7 A3 3 0 1 1 13 7 M18 17 A3 3 0 1 1 12 17 A3 3 0 1 1 18 17" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="偏好设置"/></StackPanel></RadioButton>
+        <RadioButton Name="LiveTab" Style="{StaticResource PageTab}" GroupName="Pages" Margin="0,0,5,0" AutomationProperties.Name="通话中心" ><StackPanel Orientation="Horizontal"><Viewbox Width="17" Height="17" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M5 3 H8 L10 8 L7.5 10.5 Q9.5 14.5 13.5 16.5 L16 14 L21 16 V19 Q21 21 19 21 C11 21 3 13 3 5 Q3 3 5 3 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="通话中心"/></StackPanel></RadioButton>
+        <RadioButton Name="BiliTab" Style="{StaticResource PageTab}" GroupName="Pages" Margin="0,0,4,0" AutomationProperties.Name="B 站"><StackPanel Orientation="Horizontal"><Viewbox Width="18" Height="18" Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M3 7 Q2 7 2 10 V18 Q2 21 5 21 H19 Q22 21 22 18 V10 Q22 7 19 7 Z M6 2 L11 7 M18 2 L13 7 M8 12 V15 M16 12 V15" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.9"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="B 站"/></StackPanel></RadioButton>
+        <Button Name="Help" Style="{StaticResource Plain}" AutomationProperties.Name="使用指南" DockPanel.Dock="Right" VerticalAlignment="Center"><StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M12 6 Q8 3 2 4 V19 Q8 18 12 21 Q16 18 22 19 V4 Q16 3 12 6 V21" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="使用指南"/></StackPanel></Button>
+        <Button Name="GoLinks" Style="{StaticResource Plain}" AutomationProperties.Name="最近来源" DockPanel.Dock="Right" VerticalAlignment="Center" Visibility="Collapsed" Foreground="#365BC1" Margin="0,0,6,0"><StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M9 15 15 9 M13 6 15 4 A4.2 4.2 0 0 1 21 10 L17 14 Q14 17 11 14 M11 18 9 20 A4.2 4.2 0 0 1 3 14 L7 10 Q10 7 13 10" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="最近来源"/></StackPanel></Button>
+      </DockPanel>
+    </Border>
+    <StackPanel Grid.Row="2">
+      <Border Name="Notice" Background="#FFF2DE" Padding="24,11" Visibility="Collapsed">
+        <DockPanel LastChildFill="True">
+          <Viewbox Width="17" Height="17" Margin="0,0,9,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M21.5 12 A9.5 9.5 0 1 1 2.5 12 A9.5 9.5 0 1 1 21.5 12 M12 11 V16 M12 7 V7.5" Stroke="#9B590C" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.9"/></Canvas></Viewbox>
+          <TextBlock Name="Detail" TextWrapping="Wrap" Foreground="#7F4808" FontSize="13" VerticalAlignment="Center"/>
+        </DockPanel>
+      </Border>
+      <TextBlock Name="Warning" Visibility="Collapsed" Background="#FFF1EE" Foreground="#9A3724" TextWrapping="Wrap" Padding="24,9" FontSize="13"/>
+    </StackPanel>
+    <ScrollViewer Name="Viewport" Grid.Row="3" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False" CanContentScroll="False" PanningMode="VerticalOnly">
+      <Grid Name="ViewPadding" Margin="24,18,24,18" VerticalAlignment="Top">
+        <StackPanel Name="HomeView">
+          <Border Style="{StaticResource Card}">
+            <Grid Name="MetricsRow" Height="90">
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="1"/><ColumnDefinition/><ColumnDefinition Width="1"/><ColumnDefinition/></Grid.ColumnDefinitions>
+              <Grid Grid.Column="0" ToolTip="留在本机的完整问答轮数，已整理进摘要的轮次另计。" Background="Transparent">
+              <StackPanel Margin="22,0,0,0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Border CornerRadius="14" Width="44" Height="44" Background="#EFEBFF" VerticalAlignment="Center">
+                  <Viewbox Width="23" Height="23" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M21 11.3 C21 16.4 16.9 20 11.8 20 Q9.5 20 7.9 19.1 L3 20.5 4.3 16 A9.1 8.5 0 1 1 21 11.3 Z M8 10 h8 M8 14 h5" Stroke="#7563D1" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox>
+                </Border>
+                <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+                  <TextBlock Text="近期对话" FontSize="13" Foreground="#53637F"/>
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Name="Turns" Text="—" FontSize="26" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display"/>
+
+                    <TextBlock Text="轮" FontSize="12.5" Foreground="#657490" VerticalAlignment="Bottom" Margin="6,0,0,5"/>
+                  </StackPanel>
+                </StackPanel>
+              </StackPanel>
+            </Grid>
+              <Border Grid.Column="1" Height="42" Background="#E7EBF3"/>
+              <Grid Grid.Column="2" ToolTip="你主动要求记住的内容和自动提取的偏好。" Background="Transparent">
+              <StackPanel Margin="22,0,0,0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Border CornerRadius="14" Width="44" Height="44" Background="#E6EEFF" VerticalAlignment="Center">
+                  <Viewbox Width="23" Height="23" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M12 2 22 7 12 12 2 7 Z M2 12 12 17 22 12 M2 17 12 22 22 17" Stroke="#4C76C9" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox>
+                </Border>
+                <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+                  <TextBlock Text="长期记忆" FontSize="13" Foreground="#53637F"/>
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Name="Notes" Text="—" FontSize="26" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display"/>
+
+                    <TextBlock Text="条" FontSize="12.5" Foreground="#657490" VerticalAlignment="Bottom" Margin="6,0,0,5"/>
+                  </StackPanel>
+                </StackPanel>
+              </StackPanel>
+            </Grid>
+              <Border Grid.Column="3" Height="42" Background="#E7EBF3"/>
+              <Grid Grid.Column="4" ToolTip="本地时间今天已主动发出的次数与上限。" Background="Transparent">
+              <StackPanel Margin="22,0,0,0" Orientation="Horizontal" VerticalAlignment="Center">
+                <Border CornerRadius="14" Width="44" Height="44" Background="#FBE8F4" VerticalAlignment="Center">
+                  <Viewbox Width="23" Height="23" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M21 3 3 10 Q2 10.6 3 11 L10 14 13 21 Q13.6 22 14 21 Z M10 14 20 4" Stroke="#B25394" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox>
+                </Border>
+                <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
+                  <TextBlock Text="今日主动" FontSize="13" Foreground="#53637F"/>
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Name="Pushed" Text="—" FontSize="26" FontWeight="SemiBold" FontFamily="Segoe UI Variable Display"/>
+                    <TextBlock Name="Limit" VerticalAlignment="Bottom" Text="/ 6" FontSize="16" Foreground="#657490" Margin="5,0,0,4"/>
+                    <TextBlock Text="次" FontSize="12.5" Foreground="#657490" VerticalAlignment="Bottom" Margin="6,0,0,5"/>
+                  </StackPanel>
+                </StackPanel>
+              </StackPanel>
+            </Grid>
+            </Grid>
+          </Border>
+          <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+            <StackPanel>
+              <Grid Name="QuickRow1" MinHeight="69" Margin="19,0,20,0">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center"><Viewbox Width="20" Height="20" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M20.6 14 A9 9 0 1 1 10 3 A8.5 8.5 0 0 0 20.6 14 Z M17 2 V8 M14 5 H20 M21 8 V11 M19.5 9.5 H22.5" Stroke="#777191" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox></StackPanel>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,7,10,7">
+                <TextBlock Style="{StaticResource Label}" Text="主动聊天"/>
+                <TextBlock Name="ProactiveHint" Style="{StaticResource Small}" Text="每天 09:00–23:00，没收到回复就不追发" Margin="0,4,0,0"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal"><CheckBox Name="Proactive" Style="{StaticResource Switch}" AutomationProperties.Name="主动聊天" ToolTip="关闭后清除待跟进的话题，暂停主动消息。" /></StackPanel>
+            </Grid>
+              <Border Style="{StaticResource Rule}"/>
+              <Grid Name="QuickRow2" MinHeight="69" Margin="19,0,20,0">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center"><Viewbox Width="20" Height="20" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M3 4 H14 Q16 4 16 6 V12 Q16 14 14 14 H8 L4 17 V14 H3 Q2 14 2 12 V6 Q2 4 3 4 Z M19.5 8.5 Q22 8.5 22 11 V17 Q22 19 20 19 V22 L16 19 H11 Q9 19 9 17.2 M6 9 H12" Stroke="#777191" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox></StackPanel>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,7,10,7">
+                <TextBlock Style="{StaticResource Label}" Text="自然连发"/>
+                <TextBlock Name="MultiHint" Style="{StaticResource Small}" Text="闲聊时可以分成 1–3 条发，你接话她就停" Margin="0,4,0,0"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal"><CheckBox Name="Multi" Style="{StaticResource Switch}" AutomationProperties.Name="自然连发" ToolTip="关闭后会尽量合成一条回复，过长的内容仍会分条。" /></StackPanel>
+            </Grid>
+              <Border Style="{StaticResource Rule}"/>
+              <Grid Name="QuickRow3" MinHeight="69" Margin="19,0,20,0">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center"><Viewbox Width="20" Height="20" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M21.5 12 A9.5 9.5 0 1 1 2.5 12 A9.5 9.5 0 1 1 21.5 12 Z M2.5 12 H21.5 M12 2.5 C6.7 7 6.7 17 12 21.5 C17.3 17 17.3 7 12 2.5 Z" Stroke="#777191" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox></StackPanel>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,7,10,7">
+                <TextBlock Style="{StaticResource Label}" Text="联网搜索"/>
+                <TextBlock Name="WebHint" Style="{StaticResource Small}" Text="按需要查询公开资料" Margin="0,4,0,0"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal"><Border CornerRadius="9" Padding="3" Background="#F1F0F7" VerticalAlignment="Center"><StackPanel Orientation="Horizontal"><RadioButton Style="{StaticResource Pill}" Name="WebAuto" GroupName="WebMode" Content="按需" ToolTip="遇到新消息或需要核实的内容时再搜"/><RadioButton Style="{StaticResource Pill}" Name="WebManual" GroupName="WebMode" Content="手动" ToolTip="只在你发 /搜索 等明确指令时搜索"/><RadioButton Style="{StaticResource Pill}" Name="WebOff" GroupName="WebMode" Content="关闭" ToolTip="暂停聊天搜索与主动联网"/></StackPanel></Border></StackPanel>
+            </Grid>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+        <StackPanel Name="UsageView" Visibility="Collapsed">
+          <Border Style="{StaticResource Card}" Padding="19,14">
+            <StackPanel>
+              <Grid>
+                <StackPanel Orientation="Horizontal">
+                  <Viewbox Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M12 2 22 7 12 12 2 7 Z M2 12 12 17 22 12 M2 17 12 22 22 17" Stroke="#6958B6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.9"/></Canvas></Viewbox>
+                  <TextBlock Text="上下文" Style="{StaticResource Label}"/>
+                  <TextBlock Name="HistorySize" Text="正在读取本机记录" Margin="15,0,0,0" VerticalAlignment="Center" FontSize="13" Foreground="#5E6B86"/>
+                </StackPanel>
+                <TextBlock Name="HistoryPercent" Text="—" HorizontalAlignment="Right" Foreground="{StaticResource Accent}" FontWeight="SemiBold"/>
+              </Grid>
+              <Grid Name="Meter" Height="6" Margin="0,12,0,10">
+                <Border Background="#EAF0FA" CornerRadius="3"/>
+                <Border Name="Fill" Width="0" Background="#8071CA" CornerRadius="3" HorizontalAlignment="Left"/>
+              </Grid>
+              <TextBlock Name="HistoryHint" Style="{StaticResource Small}" Text="达到阈值后会整理较早的对话" />
+            </StackPanel>
+          </Border>
+          <Grid Margin="0,13,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="13"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource Card}" Grid.Column="0" Padding="19,15">
+              <StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,11">
+                  <Viewbox Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M3 20 H21 M5 16 V11 M12 16 V4 M19 16 V8" Stroke="#6958B6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.9"/></Canvas></Viewbox><TextBlock Text="本次连接" Style="{StaticResource Label}"/>
+                </StackPanel>
+                <Grid Margin="0,3.8">
+                  <TextBlock Text="已回复" FontSize="13" Foreground="#61718B" VerticalAlignment="Center"/>
+                  <TextBlock Name="ReplyCount" FontSize="13" FontWeight="SemiBold" Text="—" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+                <Grid Margin="0,3.8">
+                  <TextBlock Text="请求总数" FontSize="13" Foreground="#61718B" VerticalAlignment="Center"/>
+                  <TextBlock Name="Requests" FontSize="13" FontWeight="SemiBold" Text="—" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+                <Grid Margin="0,3.8">
+                  <TextBlock Text="模型用量" FontSize="13" Foreground="#61718B" VerticalAlignment="Center"/>
+                  <TextBlock Name="TokenTotal" FontSize="13" FontWeight="SemiBold" Text="—" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+                <Grid Margin="0,3.8">
+                  <TextBlock Text="搜索 / 工具调用" FontSize="13" Foreground="#61718B" VerticalAlignment="Center"/>
+                  <TextBlock Name="SearchCount" FontSize="13" FontWeight="SemiBold" Text="—" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+                <Grid Margin="0,3.8">
+                  <TextBlock Text="Exa 搜索" FontSize="13" Foreground="#61718B" VerticalAlignment="Center"/>
+                  <TextBlock Name="ExaCount" FontSize="13" FontWeight="SemiBold" Text="—" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+                <Grid Margin="0,3.8">
+                  <TextBlock Text="今日主动联网" FontSize="13" Foreground="#61718B" VerticalAlignment="Center"/>
+                  <TextBlock Name="TodayBrowse" FontSize="13" FontWeight="SemiBold" Text="—" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+              </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}" Grid.Column="2" Padding="19,15">
+              <StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,11">
+                  <Viewbox Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M12 6 Q8 3 2 4 V19 Q8 18 12 21 Q16 18 22 19 V4 Q16 3 12 6 V21" Stroke="#6958B6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.9"/></Canvas></Viewbox><TextBlock Text="对话与记忆" Style="{StaticResource Label}"/>
+                </StackPanel>
+                <Grid Margin="0,3.8">
+                  <TextBlock Text="上次输入" FontSize="13" Foreground="#61718B" VerticalAlignment="Center"/>
+                  <TextBlock Name="Input" FontSize="13" FontWeight="SemiBold" Text="—" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+                <Grid Margin="0,3.8">
+                  <TextBlock Text="上次缓存命中" FontSize="13" Foreground="#61718B" VerticalAlignment="Center"/>
+                  <TextBlock Name="Cached" FontSize="13" FontWeight="SemiBold" Text="—" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+                <Grid Margin="0,3.8">
+                  <TextBlock Text="上次缓存写入" FontSize="13" Foreground="#61718B" VerticalAlignment="Center"/>
+                  <TextBlock Name="Written" FontSize="13" FontWeight="SemiBold" Text="—" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+                <Grid Margin="0,3.8">
+                  <TextBlock Text="摘要覆盖" FontSize="13" Foreground="#61718B" VerticalAlignment="Center"/>
+                  <TextBlock Name="Summary" FontSize="13" FontWeight="SemiBold" Text="—" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+                <Grid Margin="0,3.8">
+                  <TextBlock Text="记忆检索" FontSize="13" Foreground="#61718B" VerticalAlignment="Center"/>
+                  <TextBlock Name="Retrieval" FontSize="13" FontWeight="SemiBold" Text="—" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+                <Grid Margin="0,3.8">
+                  <TextBlock Text="上次选中" FontSize="13" Foreground="#61718B" VerticalAlignment="Center"/>
+                  <TextBlock Name="Hits" FontSize="13" FontWeight="SemiBold" Text="—" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+              </StackPanel>
+            </Border>
+          </Grid>
+          <Border Name="SourceCard" Style="{StaticResource Card}" Padding="18,12" Visibility="Collapsed" Margin="0,13,0,0">
+            <StackPanel Name="Sources"/>
+          </Border>
+        </StackPanel>
+        <StackPanel Name="SettingsView" Visibility="Collapsed">
+          <Border Style="{StaticResource Card}">
+            <StackPanel>
+              <Grid MinHeight="62" Margin="19,0,20,0">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center"><Viewbox Width="20" Height="20" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M17 10 A7 7 0 1 1 3 10 A7 7 0 1 1 17 10 M15 15 21 21" Stroke="#777191" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox></StackPanel>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,7,10,7">
+                <TextBlock Style="{StaticResource Label}" Text="搜索引擎"/>
+                <TextBlock Name="EngineHint" Style="{StaticResource Small}" Text="聊天始终使用 OpenAI" Margin="0,4,0,0"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal"><Border CornerRadius="9" Padding="3" Background="#F1F0F7" VerticalAlignment="Center"><StackPanel Orientation="Horizontal"><RadioButton Style="{StaticResource Pill}" Name="EngineExa" GroupName="Engine" Content="Exa" ToolTip="提炼公开检索词交给 Exa，日常只回聊天正文"/><RadioButton Style="{StaticResource Pill}" Name="EngineOpen" GroupName="Engine" Content="OpenAI" ToolTip="用 OpenAI 内置搜索，回复带原文链接，可能额外计费"/></StackPanel></Border></StackPanel>
+            </Grid>
+              <Border Style="{StaticResource Rule}"/>
+              <Grid MinHeight="62" Margin="19,0,20,0">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center"><Viewbox Width="20" Height="20" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M21.5 12 A9.5 9.5 0 1 1 2.5 12 A9.5 9.5 0 1 1 21.5 12 Z M2.5 12 H21.5 M12 2.5 C6.7 7 6.7 17 12 21.5 C17.3 17 17.3 7 12 2.5 Z" Stroke="#777191" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox></StackPanel>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,7,10,7">
+                <TextBlock Style="{StaticResource Label}" Text="主动联网"/>
+                <TextBlock Name="BrowseHint" Style="{StaticResource Small}" Text="主动聊天时偶尔看看公开话题" Margin="0,4,0,0"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal"><CheckBox Name="Browse" Style="{StaticResource Switch}" AutomationProperties.Name="主动联网" ToolTip="需要同时开启主动聊天和按需联网。暂停期间会保留你的选择。" /></StackPanel>
+            </Grid>
+              <Border Style="{StaticResource Rule}"/>
+              <Grid MinHeight="62" Margin="19,0,20,0">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center"><Viewbox Width="20" Height="20" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M3 4 H21 V17 H3 Z M8 21 H16 M12 17 V21 M10 7 15 10.5 10 14 Z" Stroke="#777191" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox></StackPanel>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,7,10,7">
+                <TextBlock Style="{StaticResource Label}" Text="登录时启动"/>
+                <TextBlock Name="StartupHint" Style="{StaticResource Small}" Text="登录当前 Windows 账户后在托盘运行" Margin="0,4,0,0"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal"><CheckBox Name="Startup" Style="{StaticResource Switch}" AutomationProperties.Name="登录时启动" ToolTip="只管理这台电脑当前 Windows 账户的 Astra QQ 自启动快捷方式。" /></StackPanel>
+            </Grid>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+            <StackPanel>
+              <Grid MinHeight="64" Margin="19,0,20,0">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="36"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center"><Viewbox Width="20" Height="20" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M4 15 16 3 Q17 2 18 3 L21 6 Q22 7 21 8 L9 20 3 21 Z M14.5 4.5 19.5 9.5 M14 21 H21" Stroke="#777191" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox></StackPanel>
+              <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,7,10,7">
+                <TextBlock Style="{StaticResource Label}" Text="人格设定"/>
+                <TextBlock Name="PersonaHint" Style="{StaticResource Small}" Text="编辑银龙的性格和说话方式，保存后下次聊天生效" Margin="0,4,0,0"/>
+              </StackPanel>
+              <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal"><Button Name="Persona" Style="{StaticResource Tool}" AutomationProperties.Name="编辑设定" ><StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M4 15 16 3 Q17 2 18 3 L21 6 Q22 7 21 8 L9 20 3 21 Z M14.5 4.5 19.5 9.5 M14 21 H21" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="编辑设定"/></StackPanel></Button></StackPanel>
+            </Grid>
+              <Border Style="{StaticResource Rule}"/>
+              <DockPanel Margin="19,8,19,8" LastChildFill="False">
+                <TextBlock Text="管理连接" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <Button Name="Quit" Style="{StaticResource Plain}" AutomationProperties.Name="停止并退出" DockPanel.Dock="Right" Foreground="#AF4552"><StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M9 4 H5 Q3 4 3 6 V18 Q3 20 5 20 H9 M9 12 H21 M16 7 L21 12 16 17" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="停止并退出"/></StackPanel></Button>
+                <Button Name="Rebind" Style="{StaticResource Plain}" AutomationProperties.Name="重新扫码" DockPanel.Dock="Right" Margin="0,0,10,0"><StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M3 3 H9 V9 H3 Z M15 3 H21 V9 H15 Z M3 15 H9 V21 H3 Z M15 15 H18 V18 H21 V21 M15 21 H16 M21 15 H20.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="重新扫码"/></StackPanel></Button>
+              </DockPanel>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+        <StackPanel Name="LiveView" Visibility="Collapsed">
+          <Border Style="{StaticResource Card}" Padding="22,7">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="236"/></Grid.ColumnDefinitions>
+              <StackPanel Margin="1,0,12,0" VerticalAlignment="Center">
+                <Grid>
+                  <StackPanel Orientation="Horizontal">
+                    <Border CornerRadius="8" Padding="10,4" Background="#EEEBFF" HorizontalAlignment="Left">
+                      <TextBlock Text="Astra Live" Foreground="#6352B0" FontSize="12.5" FontWeight="SemiBold"/>
+                    </Border>
+                    <TextBlock Name="LiveBadge" Text="电脑与手机" Margin="11,0,0,0" FontSize="13" Foreground="#5E6B86" VerticalAlignment="Center"/>
+                  </StackPanel>
+                  <Button Name="VoicePersona" Style="{StaticResource Plain}" HorizontalAlignment="Right" Padding="8,3" Height="27" Foreground="#6453AF" Content="编辑语音人格" ToolTip="只改变通话时的语气和接话方式。用 UTF-8 保存，下一通生效。"/>
+                </Grid>
+                <TextBlock Name="LiveTitle" Text="和 Astra 打个电话" FontSize="21" FontWeight="SemiBold" Margin="0,8,0,4" TextWrapping="Wrap"/>
+                <TextBlock Name="LiveHint" FontSize="13.5" LineHeight="21" Foreground="#536381" TextWrapping="Wrap" MinHeight="43" Text="语音和视频会在电脑浏览器中打开。&#10;想用手机，可以扫码或在 QQ 里说「打个电话」。"/>
+                <StackPanel Orientation="Horizontal" Margin="0,9,0,0">
+                  <TextBlock VerticalAlignment="Center" FontSize="13" Foreground="#475475" Text="原生声线" Margin="0,0,6,0"/>
+                  <Border CornerRadius="9" Padding="3" Background="#F1F0F7" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal">
+                      <RadioButton Name="VoiceSugar" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="星糖" MinWidth="43" ToolTip="原创 AI 声线，清甜灵动，笑着逗你的元气银龙。下次选「原生」时生效。"/>
+                      <RadioButton Name="VoiceFrost" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="霜羽" MinWidth="43" ToolTip="原创 AI 声线，清冷、轻透，带日系动画的语调。下次选「原生」时生效。"/>
+                      <RadioButton Name="VoiceSilver" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="银月" MinWidth="43" ToolTip="原创 AI 声线，清亮、松弛，略带笑意。下次选「原生」时生效。"/>
+                      <RadioButton Name="VoiceHarema" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Harema" MinWidth="70" ToolTip="日语原声。你说中文，她用日语回答。下次选「原生」时生效。"/>
+                      <RadioButton Name="VoiceMarin" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Marin" MinWidth="55" ToolTip="原来的内置声线。下次选「原生」时生效。"/>
+                    </StackPanel>
+                  </Border>
+                  <Button Name="VoiceSample" Style="{StaticResource Plain}" Margin="4,0,0,0" Padding="4,6" Foreground="#6453AF" ToolTip="播放所选声线的 AI 合成示例，离线试听不产生 API 费用" AutomationProperties.Name="试听所选声线">
+                    <StackPanel Orientation="Horizontal">
+                      <Path Name="PreviewGlyph" Data="M3 1 L13 7 L3 13 Z" Fill="#6A58B3" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                      <TextBlock Name="PreviewText" Text="试听"/>
+                    </StackPanel>
+                  </Button>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,11,0,0">
+                  <Button Name="DesktopVoice" Style="{StaticResource Primary}" MinWidth="118" Height="38" Padding="12,7" ToolTip="在这台电脑上打语音电话，只开启麦克风" AutomationProperties.Name="电脑语音通话">
+                    <StackPanel Orientation="Horizontal">
+                      <Path Data="M3 1 H6 L8 5 L6 7 Q7 10 10 11 L12 9 L16 11 V14 Q16 16 14 16 C7 16 1 10 1 3 Q1 1 3 1 Z" Stroke="White" StrokeLineJoin="Round" StrokeThickness="1.55" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                      <TextBlock Text="语音通话" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </Button>
+                  <Button Name="DesktopVideo" Style="{StaticResource Tool}" MinWidth="118" Height="38" Padding="12,7" Margin="9,0,0,0" ToolTip="在这台电脑上打视频电话，接通后开启摄像头" AutomationProperties.Name="电脑视频通话">
+                    <StackPanel Orientation="Horizontal">
+                      <Path Data="M3 1 H11 Q13 1 13 3 V11 Q13 13 11 13 H3 Q1 13 1 11 V3 Q1 1 3 1 Z M13 5 L18 2 V12 L13 9" Stroke="#6152AE" StrokeLineJoin="Round" StrokeThickness="1.55" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                      <TextBlock Text="视频通话" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </Button>
+                  <Button Name="LiveStart" Content="手机通话码" Style="{StaticResource Tool}" MinWidth="106" Margin="9,0,0,0" Height="38" ToolTip="生成一次性通话码，用手机相机扫码接听"/>
+                  <Button Name="LiveEnd" Content="取消邀请" Style="{StaticResource Tool}" MinWidth="128" Height="38" Visibility="Collapsed" Foreground="#A23C55"/>
+                </StackPanel>
+              </StackPanel>
+              <Border Grid.Column="1" CornerRadius="16" Background="#F4F4FC" Height="214" Width="232" HorizontalAlignment="Right">
+                <Grid>
+                  <StackPanel Name="LivePicture" VerticalAlignment="Center">
+                    <Grid HorizontalAlignment="Center" Width="156" Height="156">
+                      <Ellipse Stroke="#DAD7F6" StrokeThickness="1" />
+                      <Ellipse Margin="9" Stroke="White" StrokeThickness="3">
+                        <Ellipse.Fill><ImageBrush ImageSource="{Binding Source, ElementName=Art}" Viewbox="0.446,0.03,0.28,0.68" ViewboxUnits="RelativeToBoundingBox" Stretch="UniformToFill"/></Ellipse.Fill>
+                      </Ellipse>
+                      <Border Background="#7361C0" HorizontalAlignment="Right" VerticalAlignment="Bottom" Width="38" Height="38" CornerRadius="19" Margin="0,0,7,11" BorderBrush="#F4F4FC" BorderThickness="3">
+                        <Viewbox Height="18" Width="18">
+                          <Canvas Height="24" Width="24"><Path Data="M3 10 V14 M7.5 6 V18 M12 2 V22 M16.5 8 V16 M21 10 V14" Stroke="White" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeThickness="2.4"/></Canvas>
+                        </Viewbox>
+                      </Border>
+                    </Grid>
+                    <TextBlock Name="LiveArtHint" Margin="0,10,0,0" Foreground="#645F85" Text="中文 · 日语 · 原生 · 日语变声" FontSize="12.5" TextAlignment="Center"/>
+                  </StackPanel>
+                  <Image Name="LiveQr" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Fill" Visibility="Collapsed" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                </Grid>
+              </Border>
+            </Grid>
+          </Border>
+          <Border Margin="0,10,0,0" Style="{StaticResource Card}" Padding="21,11">
+            <StackPanel>
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+                <TextBlock Style="{StaticResource Label}" Text="中文和日语的回复方式"/>
+                <TextBlock Name="CallModeHint" Style="{StaticResource Small}" Margin="0,3,0,0" Text="她会留意画面变化，边看边聊。"/>
+              </StackPanel>
+              <Border Grid.Column="1" CornerRadius="9" Padding="3" Background="#F1F0F7" VerticalAlignment="Center">
+                <UniformGrid Columns="2" Rows="1" Width="228">
+                  <RadioButton Name="ModeLive" Style="{StaticResource Pill}" GroupName="CallMode" Content="实时" ToolTip="由 Live 直接回答，适合看动态画面。原生和日语变声始终用 Live。"/>
+                  <RadioButton Name="ModeDeep" Style="{StaticResource Pill}" GroupName="CallMode" Content="深度" ToolTip="由 QQ 里的 Astra 结合记忆和单帧画面回答。原生和日语变声始终用 Live。"/>
+                </UniformGrid>
+              </Border>
+            </Grid>
+            <Border Style="{StaticResource Rule}" Margin="0,7"/>
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+                <TextBlock Style="{StaticResource Label}" Text="手机接听时开镜头"/>
+                <TextBlock Name="CameraHint" Style="{StaticResource Small}" Margin="0,3,0,0" Text="每次接通都优先用前摄，通话中随时能关。"/>
+              </StackPanel>
+              <Border Grid.Column="1" CornerRadius="9" Padding="3" Background="#F1F0F7" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal">
+                  <RadioButton Name="CameraOn" Style="{StaticResource Pill}" GroupName="CameraMode" Content="每次" Width="65" ToolTip="点「开视频接听」并接通后才会尝试开前摄。"/>
+                  <RadioButton Name="CameraInvite" Style="{StaticResource Pill}" GroupName="CameraMode" Content="仅视频邀请" Width="98" ToolTip="只有在 QQ 里明确邀请视频通话时才会自动开前摄。"/>
+                  <RadioButton Name="CameraOff" Style="{StaticResource Pill}" GroupName="CameraMode" Content="关闭" Width="65" ToolTip="接听时只连语音，通话中可以手动开镜头。"/>
+                </StackPanel>
+              </Border>
+            </Grid>
+            <Border Style="{StaticResource Rule}" Margin="0,7"/>
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel Margin="0,0,12,0" VerticalAlignment="Center">
+                <TextBlock Style="{StaticResource Label}" Text="接通后自动录制"/>
+                <TextBlock Style="{StaticResource Small}" Margin="0,3,0,0" Text="接通前可以取消，挂断后请在通话页保存。"/>
+              </StackPanel>
+              <Border Grid.Column="1" CornerRadius="9" Padding="3" Background="#F1F0F7" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal">
+                  <RadioButton Name="RecordOff" Style="{StaticResource Pill}" GroupName="CallRecording" Content="关闭" MinWidth="60" ToolTip="需要时仍可在通话中手动录制"/>
+                  <RadioButton Name="RecordAudio" Style="{StaticResource Pill}" GroupName="CallRecording" Content="只录声音" MinWidth="84" ToolTip="录下你和 Astra 的声音"/>
+                  <RadioButton Name="RecordVideo" Style="{StaticResource Pill}" GroupName="CallRecording" Content="通话视频" MinWidth="84" ToolTip="录下通话画面和双方声音。不开镜头时显示 Astra 头像。"/>
+                </StackPanel>
+              </Border>
+            </Grid>
+            <WrapPanel Orientation="Horizontal" Margin="0,9,0,0">
+              <TextBlock Name="LiveFoot" Style="{StaticResource Small}" Text="请保持电脑唤醒" Foreground="#6352B0"/>
+              <TextBlock Style="{StaticResource Small}" Text="　·　每通最长 15 分钟，开镜头时费率较高。"/>
+            </WrapPanel>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+        <StackPanel Name="BiliView" Visibility="Collapsed">
+          <Grid Height="280">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="12"/><ColumnDefinition Width="280"/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource Card}" Padding="20,0">
+              <StackPanel VerticalAlignment="Center">
+              <Grid Height="64">
+                <StackPanel VerticalAlignment="Center" Margin="0,0,54,0">
+                  <TextBlock Style="{StaticResource Label}" Text="刷 B 站"/>
+                  <TextBlock Name="BiliEnableHint" Margin="0,4,0,0" Text="发 /B站 或视频链接，和她一起看" Style="{StaticResource Small}"/>
+                </StackPanel>
+                <CheckBox Name="BiliEnable" Style="{StaticResource Switch}" HorizontalAlignment="Right" AutomationProperties.Name="刷 B 站"/>
+              </Grid>
+              <Border Height="1" Background="#EEEFF5"/>
+              <Grid Height="64">
+                <StackPanel VerticalAlignment="Center" Margin="0,0,54,0">
+                  <TextBlock Style="{StaticResource Label}" Text="主动分享给我"/>
+                  <TextBlock Name="BiliShareHint" Margin="0,4,0,0" Text="在 QQ 私聊发推荐，没回复不追发" Style="{StaticResource Small}"/>
+                </StackPanel>
+                <CheckBox Name="BiliShare" Style="{StaticResource Switch}" HorizontalAlignment="Right" AutomationProperties.Name="主动分享给我"/>
+              </Grid>
+              <Border Height="1" Background="#EEEFF5"/>
+              <Grid Height="64">
+                <StackPanel VerticalAlignment="Center" Margin="0,0,54,0">
+                  <TextBlock Style="{StaticResource Label}" Text="自动回复 @ 和跟帖"/>
+                  <TextBlock Name="BiliReplyHint" Margin="0,4,0,0" Text="登录后只回新消息，公开标注 AI" Style="{StaticResource Small}"/>
+                </StackPanel>
+                <CheckBox Name="BiliReply" Style="{StaticResource Switch}" HorizontalAlignment="Right" AutomationProperties.Name="自动回复 @ 和跟帖"/>
+              </Grid>
+              <Border Height="1" Background="#EEEFF5"/>
+              <Grid Height="64">
+                <StackPanel VerticalAlignment="Center" Margin="0,0,54,0">
+                  <TextBlock Style="{StaticResource Label}" Text="主动发新评论"/>
+                  <TextBlock Name="BiliPostHint" Margin="0,4,0,0" Text="公开发言，每天最多一条，默认关闭" Style="{StaticResource Small}"/>
+                </StackPanel>
+                <CheckBox Name="BiliPost" Style="{StaticResource Switch}" HorizontalAlignment="Right" AutomationProperties.Name="主动发新评论"/>
+              </Grid>
+              </StackPanel>
+            </Border>
+            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="11,10">
+              <Grid>
+                <StackPanel Name="BiliWelcome" VerticalAlignment="Center" HorizontalAlignment="Center" Width="244">
+                  <Border Background="#F2F1FD" CornerRadius="19" Width="64" Height="61" HorizontalAlignment="Center">
+                    <Viewbox Width="36" Height="36"><Canvas Width="24" Height="24"><Path Data="M3 7 Q2 7 2 10 V18 Q2 21 5 21 H19 Q22 21 22 18 V10 Q22 7 19 7 Z M6 2 L11 7 M18 2 L13 7 M8 12 V15 M16 12 V15" Stroke="#705FCA" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox>
+                  </Border>
+                  <TextBlock Name="BiliName" FontWeight="SemiBold" FontSize="17" TextAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,12,0,6" Text="Astra 的 B 站小号"/>
+                  <TextBlock Name="BiliStatus" TextAlignment="Center" Style="{StaticResource Small}" LineHeight="20" MinHeight="42" Text="游客也能看公开视频。登录后，&#10;她可以用专用小号回复别人。"/>
+                  <StackPanel Orientation="Horizontal" Margin="0,11,0,0" HorizontalAlignment="Center">
+                    <Button Name="BiliResume" Style="{StaticResource Primary}" Content="恢复互动" Visibility="Collapsed" Margin="0,0,6,0"/>
+                    <Button Name="BiliSign" Style="{StaticResource Primary}" Content="扫码登录小号"/>
+                    <Button Name="BiliExit" Style="{StaticResource Tool}" Content="退出小号" Visibility="Collapsed" ToolTip="移除这台电脑保存的 B 站登录凭据"/>
+                  </StackPanel>
+                  <TextBlock Name="BiliCounts" FontSize="12" Margin="0,11,0,0" Foreground="#736B97" TextAlignment="Center" Text="不会读取浏览器的登录信息"/>
+                </StackPanel>
+                <StackPanel Name="BiliScan" VerticalAlignment="Center" Visibility="Collapsed">
+                  <TextBlock Name="BiliScanHint" FontSize="13" TextAlignment="Center" Foreground="#4F4591" Text="请用 B 站专用小号扫码"/>
+                  <Border Height="207" Margin="0,1" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <Image Name="BiliQr" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Fill" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                  </Border>
+                  <Button Name="BiliCancel" Style="{StaticResource Plain}" Content="取消登录" HorizontalAlignment="Center" Padding="10,4"/>
+                </StackPanel>
+              </Grid>
+            </Border>
+          </Grid>
+          <Border Style="{StaticResource Card}" Padding="15,6" Margin="0,8,0,0">
+            <TextBlock Name="BiliSummary" FontSize="13" Foreground="#536381" TextWrapping="Wrap" LineHeight="20" Text="AI 科技、数学科普、二次元、游戏、搞笑鬼畜轮着看。发 /B站 最近 查看本地片单。"/>
+          </Border>
+        </StackPanel>
+        <StackPanel Name="HelpView" Visibility="Collapsed">
+          <Border Style="{StaticResource Card}" Padding="21,16">
+            <StackPanel>
+              <StackPanel Margin="0,0,0,10">
+                <TextBlock Text="在 QQ 里和她聊天" Style="{StaticResource Label}" Margin="0,0,0,4"/>
+                <TextBlock FontSize="13" Foreground="#536381" Text="说「打个电话」或「咱们视频一下」，挂断发 /挂断。文字、照片和梗图都能发。用 /记忆 查看长期记忆，用 /回忆 加主题找回相关内容。发 /上下文 看用量。" TextWrapping="Wrap" LineHeight="21"/>
+              </StackPanel>
+              <StackPanel Margin="0,0,0,10">
+                <TextBlock Text="想查点什么？" Style="{StaticResource Label}" Margin="0,0,0,4"/>
+                <TextBlock FontSize="13" Foreground="#536381" Text="发 /搜索 加问题就能查公开资料。用 Exa 时，想看链接可以接着问「出处呢？」。发 /帮助 查看其他指令。" TextWrapping="Wrap" LineHeight="21"/>
+              </StackPanel>
+              <StackPanel Margin="0,0,0,10">
+                <TextBlock Text="后台运行" Style="{StaticResource Label}" Margin="0,0,0,4"/>
+                <TextBlock FontSize="13" Foreground="#536381" Text="关掉窗口后可以点托盘星形图标再打开。锁屏时照常聊天，睡眠或关机时无法回复。" TextWrapping="Wrap" LineHeight="21"/>
+              </StackPanel>
+              <StackPanel Margin="0,0,0,10">
+                <TextBlock Text="隐私和费用" Style="{StaticResource Label}" Margin="0,0,0,4"/>
+                <TextBlock FontSize="13" Foreground="#536381" Text="记忆在本机加密。OpenAI 会收到私聊内容、图片和相关记忆。Exa 只接收公开检索词和日期。模型和内置搜索可能计费。" TextWrapping="Wrap" LineHeight="21"/>
+              </StackPanel>
+              <StackPanel Orientation="Horizontal">
+                <Button Name="Manual" Style="{StaticResource Tool}" AutomationProperties.Name="打开完整说明" ><StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M13 4 H20 V11 M20 4 10 14 M9 5 H5 Q3 5 3 7 V19 Q3 21 5 21 H17 Q19 21 19 19 V15" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="打开完整说明"/></StackPanel></Button>
+                <Button Name="Back" Style="{StaticResource Plain}" AutomationProperties.Name="返回" Margin="10,0,0,0"><StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M10 5 3 12 10 19 M3 12 H21" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="返回"/></StackPanel></Button>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+        <Border Name="ConnectView" Visibility="Collapsed" Style="{StaticResource Card}" Padding="20,14" MinHeight="226">
+          <StackPanel VerticalAlignment="Center">
+            <Border Name="ConnectGlyph" Background="#EBF0FC" CornerRadius="16" Width="50" Height="50" HorizontalAlignment="Center" Margin="0,0,0,12"><Viewbox Width="26" Height="26" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M9 15 15 9 M13 6 15 4 A4.2 4.2 0 0 1 21 10 L17 14 Q14 17 11 14 M11 18 9 20 A4.2 4.2 0 0 1 3 14 L7 10 Q10 7 13 10" Stroke="#4969CD" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.7"/></Canvas></Viewbox></Border>
+            <TextBlock Name="ConnectTitle" TextAlignment="Center" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap" Text="正在连接 QQ"/>
+            <Image Name="Qr" Margin="0,8,0,0" Visibility="Collapsed" HorizontalAlignment="Center" Stretch="Fill" RenderOptions.BitmapScalingMode="NearestNeighbor" />
+            <TextBlock Name="ConnectHint" TextWrapping="Wrap" Margin="0,9,0,0" HorizontalAlignment="Center" TextAlignment="Center" LineHeight="22" MaxWidth="460" Foreground="#475B78"/>
+            <Button Name="Repair" Style="{StaticResource Tool}" AutomationProperties.Name="重新扫码" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,12,0,0"><StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M3 3 H9 V9 H3 Z M15 3 H21 V9 H15 Z M3 15 H9 V21 H3 Z M15 15 H18 V18 H21 V21 M15 21 H16 M21 15 H20.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="重新扫码"/></StackPanel></Button>
+          </StackPanel>
+        </Border>
+      </Grid>
+    </ScrollViewer>
+    <Border Grid.Row="4" Background="White" BorderBrush="#E0E6EF" BorderThickness="0,1,0,0">
+      <Grid Margin="24,0,24,0">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Name="FooterStatus">
+          <Viewbox Width="17" Height="17" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M12 2 Q16 5 20 5 V11 Q20 18 12 22 Q4 18 4 11 V5 Q8 5 12 2 Z M8.5 11.8 11 14.3 15.7 9.6" Stroke="#70819E" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox>
+          <TextBlock Name="FooterText" MaxWidth="420" VerticalAlignment="Center" Style="{StaticResource Small}" Text="关闭窗口后继续在托盘运行"/>
+        </StackPanel>
+        <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <Button Name="Reconnect" Style="{StaticResource Tool}" AutomationProperties.Name="重新连接" Height="36" Margin="0,0,10,0"><StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M20 4 V10 H14 M4 20 V14 H10 M4 9 A8.3 8.3 0 0 1 19.8 9.5 M20 15 A8.3 8.3 0 0 1 4.2 14.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="重新连接"/></StackPanel></Button>
+          <Button Name="Hide" Style="{StaticResource Primary}" AutomationProperties.Name="收至托盘" Height="36"><StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M4 12 2 16 V20 Q2 21 4 21 H20 Q22 21 22 20 V16 L20 12 M2 16 H8 L10 18 H14 L16 16 H22 M12 2 V13 M7.4 8.4 12 13 16.6 8.4" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="收至托盘"/></StackPanel></Button>
+        </StackPanel>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

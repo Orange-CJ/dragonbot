@@ -1,0 +1,307 @@
+import {webcrypto,randomBytes} from 'node:crypto';
+import {sensitive,restorable} from '../memory/memory.mjs';
+import {speechGate,privateRequest} from './live-interruption.mjs';
+const {subtle}=webcrypto;
+const enc=new TextEncoder();
+const curve={name:'ECDH',namedCurve:'P-256'};
+const algorithm={name:'AES-GCM',length:256};
+const id=()=>randomBytes(12).toString('hex');
+const validText=(s,max)=>typeof s==='string'&&s.trim().length>0&&s.length<=max&&
+  !/[\x00-\x1f<>\[\]\\]|https?:|trycloudflare\.com|data:(?:audio|image)/i.test(s)&&!sensitive(s);
+const validTurn=t=>validText(t?.user,720)&&validText(t?.assistant,1050)&&restorable(t);
+
+// Fresh WebCrypto keys per call. The tunnel relays encrypted captions, local
+// voice and the occasional requested still. Microphone/video tracks use WebRTC.
+export async function exchange(peer){
+  if(typeof peer!=='string'||!/^[a-zA-Z0-9+/]{87}=$/.test(peer))throw new Error('invalid public key');
+  const theirs=await subtle.importKey('raw',Buffer.from(peer,'base64'),curve,false,[]);
+  const ours=await subtle.generateKey(curve,false,['deriveKey']);
+  const aes=await subtle.deriveKey({name:'ECDH',public:theirs},ours.privateKey,algorithm,false,['encrypt','decrypt']);
+  const publicKey=Buffer.from(await subtle.exportKey('raw',ours.publicKey)).toString('base64');
+  return {publicKey,
+    async seal(payload,tag){
+      const iv=randomBytes(12);
+      const box=await subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(tag)},aes,enc.encode(JSON.stringify(payload)));
+      return {iv:iv.toString('base64'),box:Buffer.from(box).toString('base64')};
+    },
+    async openImage(packet,tag){
+      if(typeof packet?.iv!=='string'||packet.iv.length!==16||typeof packet.box!=='string'||packet.box.length>220000)return null;
+      const iv=Buffer.from(packet.iv,'base64');
+      if(iv.length!==12)return null;
+      const buf=Buffer.from(await subtle.decrypt({name:'AES-GCM',iv,additionalData:enc.encode(tag)},aes,Buffer.from(packet.box,'base64')));
+      if(buf.length<128||buf.length>160000||buf[0]!==255||buf[1]!==216||buf[2]!==255||buf.at(-2)!==255||buf.at(-1)!==217)return null;
+      return buf.toString('base64');
+    }
+  };
+}
+
+// Encrypted long polling for both local voices. Hold the current packet until
+// the client confirms playback, a newer utterance supersedes it, or the call ends.
+export function voiceFeed(waitMs=9500){
+  const listeners=new Set();
+  let seq=0,value={type:'waiting'},ended=false;
+  function publish(next){
+    if(ended)return;
+    value=next;seq++;
+    for(const wake of [...listeners])wake();
+  }
+  function poll(after,cancel){
+    if(ended||after!==seq)return Promise.resolve(ended?null:{seq,value});
+    if(listeners.size>=3)throw new Error('too many reads');
+    return new Promise(resolve=>{
+      const finish=()=>{
+        clearTimeout(timeout);listeners.delete(finish);
+        cancel?.removeEventListener('abort',finish);
+        resolve(ended||after===seq?null:{seq,value});
+      };
+      const timeout=setTimeout(finish,waitMs);
+      listeners.add(finish);cancel?.addEventListener('abort',finish,{once:true});
+      if(cancel?.aborted)finish();
+    });
+  }
+  function close(){
+    ended=true;value=null;
+    for(const wake of [...listeners])wake();
+  }
+  return {publish,poll,close,get type(){return value?.type;},get version(){return seq;}};
+}
+
+// Live often emits ASCII punctuation even between Chinese words. Match the
+// caption to the Mandarin prosody without changing decimals or digit groups.
+export function mandarinLine(text){
+  const line=text.trim();
+  if(!/\p{Script=Han}/u.test(line))return line;
+  return line.replace(/(?<!\d),|,(?!\d)/gu,'，').replaceAll('!','！').replaceAll('?','？')
+    .replaceAll(';','；').replace(/([，。！？；]) +/gu,'$1')
+    .replace(/(\p{Script=Han})[ \u3000]+(?=\p{Script=Han})/gu,'$1');
+}
+
+export function conversation({voice,delegate,signal,language='ja',remember=false,settleMs=620,frameMs=2400,waitMs=9500,now=Date.now}){
+  if(!['ja','zh'].includes(language))throw new Error('unsupported language');
+  const chinese=language==='zh';
+  const history=[],seen=new Set(),feed=voiceFeed(waitMs),gate=speechGate(language);
+  const {publish,poll}=feed;
+  let begun=false,ended=false,privateCall=false,privacyTail='';
+  let timer,turn,revision=0,fragments=[],committedEnd=-1,latestEnd=-1;
+  let camera=0,screen=false,highest=0,frameJob,capture,staged,received=0,windowAt=Date.now(),turns=0;
+  // Only the phone can offer a quiet moment. Never pair an unsolicited line
+  // with a fabricated user turn or reuse its camera frame for a real question.
+  let topic=null,unanswered='',previousTopic='',quietUntil=0,nextTopic=0,checks=0;
+  const resetQuiet=()=>{quietUntil=now()+5500;};
+  function clearFrame(){
+    clearTimeout(capture?.ttl);
+    frameJob?.resolve(null);frameJob=null;capture=null;
+  }
+  function discard(continuation=false){
+    revision++;turn?.abort();turn=null;
+    clearTimeout(topic?.timer);topic=null;
+    clearTimeout(timer);
+    if(!continuation)clearFrame();
+    staged=null;
+  }
+  function stop(){
+    if(ended)return;
+    ended=true;discard();gate.clear();privacyTail='';feed.close();fragments=[];seen.clear();
+    voice.close();
+  }
+  signal.addEventListener('abort',stop,{once:true});
+  if(signal.aborted)stop();
+  function resume(){
+    if(!remember||privateCall)return [];
+    const pairs=history.filter(validTurn).slice(-8);
+    return restorable({user:pairs.map(p=>p.user).join('').slice(-6300),assistant:'ok'})?pairs.map(p=>({...p})):[];
+  }
+  function start(){
+    if(begun||ended)return;
+    begun=true;
+    if(fragments.length){plan();return;}
+    const rev=revision;
+    voice.ready.then(audio=>{
+      if(ended||revision!==rev||fragments.length)return;
+      const zh=chinese?'喂，听得见吗？我在呢。':'喂？……呵呵，等你呢。';
+      staged={id:id(),greeting:true,line:chinese?zh:'もしもし。……ふふ、待ってたよ。'};
+      publish({type:'speak',id:staged.id,end:-1,zh,...audio});
+    }).catch(()=>{if(!ended&&revision===rev)publish({type:'error',kind:'voice'});});
+  }
+  function listen(e){
+    if(ended||typeof e.delta!=='string'||!e.delta||!Number.isFinite(e.start_ms)||
+      !Number.isFinite(e.end_ms)||e.end_ms<e.start_ms||e.end_ms<committedEnd)return;
+    const marker=e.event_id||[e.start_ms,e.end_ms,e.delta].join('/');
+    if(seen.has(marker))return;
+    seen.add(marker);if(seen.size>1400)seen.delete(seen.values().next().value);
+    privacyTail=(privacyTail+e.delta).replace(/\s/g,'').slice(-400);
+    if(privateRequest(privacyTail))privateCall=true;
+    const next=gate.push(e,{busy:!!(staged||turn),draft:!!turn&&(!staged||!!topic&&!staged.started),voiceText:staged?.line});
+    if(next)acceptSpeech(next);
+  }
+  function acceptSpeech(e){
+    if(!fragments.length&&!/[\p{N}\p{L}]/u.test(e.delta))return;
+    resetQuiet();
+    // A delayed final word can cross the silence threshold while the
+    // previous frame is in flight. Cancel the draft, keep just that still.
+    const samePhrase=!!(!topic&&capture&&capture.version===camera&&Date.now()-capture.at<1300&&
+      e.end_ms-capture.end<=1400&&e.start_ms-latestEnd<900);
+    discard(samePhrase);
+    latestEnd=Math.max(latestEnd,e.end_ms);
+    fragments.push({at:e.start_ms,text:e.delta.slice(0,1500)});fragments=fragments.slice(-240);
+    const recent=words();
+    if(privateRequest(recent))privateCall=true;
+    if(capture&&(!validText(recent,1300)||recent.startsWith('/')))clearFrame();
+    if(feed.type!=='listening'&&!frameJob)publish({type:'listening',heard:recent.slice(-110),end:latestEnd});
+    if(begun)plan();
+  }
+  function words(){
+    return fragments.slice().sort((a,b)=>a.at-b.at).map(p=>p.text).join('').trim();
+  }
+  function plan(){
+    clearTimeout(timer);
+    const t=words();
+    const delay=settleMs<100?settleMs:/[，,、…]$|(?:我想|就是|然后|那个|还有|因为|等一下)$/.test(t)?1400:
+      /[。？！?!]$/.test(t)?Math.max(480,settleMs-190):settleMs;
+    timer=setTimeout(()=>void respond(revision),delay);
+  }
+  function requestFrame(){
+    if(!camera)return null;
+    if(capture?.version===camera)return capture.promise;
+    const snap=capture={version:camera,at:Date.now(),end:latestEnd};
+    snap.ttl=setTimeout(()=>{if(capture===snap)clearFrame();},Math.max(2500,frameMs+50));
+    snap.promise=new Promise(resolve=>{
+      const ticket=id(),version=camera;
+      const job=frameJob={ticket,version,resolve:img=>{
+        clearTimeout(job.timeout);
+        if(frameJob===job)frameJob=null;
+        resolve(img);
+      }};
+      job.timeout=setTimeout(()=>job.resolve(null),frameMs);
+      publish({type:'frame',ticket,version,...(topic?{topic:topic.id}:{})});
+    });
+    return snap.promise;
+  }
+  function shift(){
+    clearFrame();
+    committedEnd=Math.max(committedEnd,latestEnd);fragments=[];
+  }
+  function dropTopic(){
+    if(!topic)return;
+    discard();publish({type:'idle'});resetQuiet();
+  }
+  function offerTopic(d){
+    if(!begun||!camera||camera!==d.version||typeof d.id!=='string'||!/^[a-f0-9]{48}$/.test(d.id))return false;
+    if(topic?.id===d.id)return true;
+    if(d.after!==feed.version||turn||staged||fragments.length||unanswered||now()<quietUntil||
+        now()<nextTopic||checks>=30||feed.type!=='idle')return false;
+    checks++;nextTopic=now()+30000;
+    clearFrame();
+    const job=turn=new AbortController();
+    const slot=topic={id:d.id,timer:setTimeout(dropTopic,14000)};
+    const alive=()=>!ended&&topic===slot&&camera===d.version&&!job.signal.aborted;
+    void (async()=>{
+      const frame=await requestFrame();
+      if(!frame||!alive())return;
+      clearFrame();
+      const result=await delegate({proactive:true,hybrid:true,language,history:history.slice(-4),
+        previousTopic,frame,screen,signal:job.signal,alive});
+      if(!alive()||!validText(result?.out,100)||result.searchQuery||result.out.trim()===previousTopic)return;
+      const line=chinese?mandarinLine(result.out):result.ja;
+      if(!validText(line,95)||!(chinese?/[\p{L}\p{N}]/u:/[ぁ-んァ-ヿ]/u).test(line))return;
+      const sound=await voice.speak(line.trim(),result.tone,job.signal);
+      if(!alive())return;
+      const zh=chinese?line:result.out.trim();
+      staged={id:id(),line:line.trim(),topic:slot.id,zh,started:false};
+      publish({type:'speak',id:staged.id,topic:slot.id,end:latestEnd,zh,...sound});
+    })().catch(()=>{}).finally(()=>{
+      // Poor visibility, a deliberate pass and a failed optional lookup are
+      // all silence. Never show them as an error in the middle of a call.
+      if(alive()&&!staged)dropTopic();
+    });
+    return true;
+  }
+  async function respond(rev){
+    if(ended||rev!==revision||!begun)return;
+    const question=words();
+    if(!question||!/[\p{L}\p{N}]/u.test(question)){shift();publish({type:'idle'});return;}
+    const job=turn=new AbortController();
+    const alive=()=>!ended&&revision===rev&&!job.signal.aborted;
+    if(Date.now()-windowAt>60000){windowAt=Date.now();received=0;}
+    if(++received>14||++turns>125){shift();publish({type:'error',kind:'pace'});return;}
+    let stage='thinking';
+    try{
+      const safe=validText(question,1300)&&!question.startsWith('/');
+      const frame=safe&&camera?await requestFrame():null;
+      if(!alive())return;
+      publish({type:stage});
+      const result=safe?await delegate({question,history:history.slice(-6),hybrid:true,language,signal:job.signal,frame,screen:!!frame&&screen,
+        ...(unanswered?{opener:unanswered}:{}),alive}):{ja:'その話は、ここだけの秘密にしておこう。',out:'这件事，就当作我们之间的秘密吧。',tone:'soft'};
+      if(!alive())return;
+      const line=chinese?result?.out:result?.ja;
+      if(!validText(line,110)||!(chinese?/[\p{L}\p{N}]/u:/[ぁ-んァ-ヿ]/u).test(line)||
+         !validText(result?.out,240))throw new Error('bad reply');
+      stage='voice';publish({type:'rendering'});
+      const spoken=chinese?mandarinLine(line):line.trim();
+      const sound=await voice.speak(spoken,result.tone,job.signal);
+      if(!alive())return;
+      const zh=chinese?spoken:result.out.trim();
+      staged={id:id(),line:spoken,pair:safe?{user:question,assistant:zh}:null,started:false};
+      publish({type:'speak',id:staged.id,end:latestEnd,zh,...sound});
+    }catch{
+      if(!alive())return;
+      shift();publish({type:'error',kind:stage});
+    }
+  }
+  function control(d){
+    if(ended)return false;
+    if(d.action==='topic')return offerTopic(d);
+    if(d.action==='skipTopic'){
+      if(!topic||topic.id!==d.id||d.version!==camera)return false;
+      dropTopic();return true;
+    }
+    if(d.action==='camera'&&highest>0&&d.version===highest&&d.on===!!camera)return screen===(d.on&&d.screen===true);
+    if(d.action==='camera'&&Number.isSafeInteger(d.version)&&d.version>highest&&d.version<1000000&&typeof d.on==='boolean'){
+      dropTopic();resetQuiet();
+      clearFrame();highest=d.version;camera=d.on?highest:0;screen=d.on&&d.screen===true;
+      const inflight=!!turn&&!staged&&fragments.length>0;
+      if(inflight){discard();publish({type:'listening'});plan();}
+      return true;
+    }
+    if(!staged||d.id!==staged.id)return false;
+    if(d.action==='began'){
+      if(topic){
+        clearTimeout(topic.timer);
+        topic.timer=setTimeout(dropTopic,30000);
+      }
+      if(!staged.greeting)shift();
+      staged.started=true;return true;
+    }
+    if(d.action==='played'||d.action==='skipped'){
+      resetQuiet();
+      if(topic){
+        if(staged.started&&d.action==='played'){
+          previousTopic=unanswered=staged.zh;
+          nextTopic=now()+30000;
+        }
+        clearTimeout(topic.timer);topic=null;
+      }else if(d.action==='played'&&staged.pair)unanswered='';
+      if(d.action==='played'&&staged.pair&&validTurn(staged.pair)){
+        history.push(staged.pair);if(history.length>10)history.shift();
+      }
+      if(!staged.greeting)shift();
+      if(d.action==='played')gate.rememberVoice(staged.line);
+      staged=null;turn=null;
+      const follow=gate.atBoundary();
+      if(follow)acceptSpeech(follow);
+      else publish({type:'idle'});
+      return true;
+    }
+    return false;
+  }
+  async function image(d,box){
+    const pending=frameJob;
+    if(!pending||ended||d.version!==camera||d.ticket!==pending.ticket||d.version!==pending.version||pending.busy)return false;
+    pending.busy=true;
+    let picture=null;
+    try{if(d.packet)picture=await box.openImage(d.packet,'frame:'+d.ticket);}catch{}
+    if(frameJob!==pending||ended||camera!==d.version)return false;
+    pending.resolve(picture);return true;
+  }
+  return {start,listen,control,image,poll,resume,stop,get version(){return feed.version;}};
+}

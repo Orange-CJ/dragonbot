@@ -1,0 +1,372 @@
+import http from 'node:http';
+import {readFileSync} from 'node:fs';
+import {randomBytes,timingSafeEqual} from 'node:crypto';
+import {once} from 'node:events';
+import {connectLive} from './live-model.mjs';
+import {canSpeak,openSpeech} from './live-speech.mjs';
+import {conversation,exchange} from './live-hybrid.mjs';
+import {liveConversation} from './live-japanese.mjs';
+import {canConvert,openConverter} from './live-vc-worker.mjs';
+import {conversionSession} from './live-vc.mjs';
+import {tunnel,verifyOrigin} from './live-tunnel.mjs';
+
+const secret=()=>randomBytes(24).toString('hex');
+const valid=s=>typeof s==='string'&&/^[a-f0-9]{48}$/.test(s);
+const equal=(a,b)=>valid(a)&&valid(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
+const minutes=60000;
+export const invitationMs=5*minutes,callMs=15*minutes;
+export const fallback='QQ 没让我贴通话链接。点电脑托盘里的星星，选「通话中心」，用手机相机扫一次性二维码。';
+export const inviteText=(url,accelerated=true,autoCamera=true)=>{
+  const hello=(accelerated?'喂，靠窗的位置给你留着呢。':'这次日语用原版，咱们慢慢聊。')+
+    (autoCamera?'点「开视频接听」后会先开前摄，随时能关。':'点「语音接听」就好，想开镜头也随你。');
+  return hello+'链接五分钟内有效，别转发哦。\n'+url;
+};
+export const hasCallLink=s=>/\b[a-z0-9-]+\.trycloudflare\.com\b|127\.0\.0\.1:\d{1,5}\/#[a-f0-9]{48}/i.test(s);
+export {voiceCommand} from './call-skill.mjs';
+
+function loadArtwork(){
+  try{return readFileSync(new URL('../../local/assets/astra-ns.jpg',import.meta.url));}
+  catch{return null;} // The call page has a built-in star avatar.
+}
+const files=new Map([
+  ['/', ['live.html','text/html; charset=utf-8']],
+  ['/phone.css',['live.css','text/css; charset=utf-8']],
+  ['/phone.js',['live-client.js','text/javascript; charset=utf-8']],
+  ['/voice-stream.js',['live-vc-client.js','text/javascript; charset=utf-8']],
+  ['/topics.js',['live-topics.js','text/javascript; charset=utf-8']],
+  ['/record.js',['live-record.js','text/javascript; charset=utf-8']],
+  ['/film.js',['live-film.js','text/javascript; charset=utf-8']],
+  ['/pcm.js',['live-pcm.js','text/javascript; charset=utf-8']],
+  ['/favicon.ico',['../../assets/astra.ico','image/x-icon']]
+]);
+const headers={
+  'Cache-Control':'no-store, private, max-age=0','Referrer-Policy':'no-referrer',
+  'X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY',
+  'Cross-Origin-Resource-Policy':'same-origin',
+  'Permissions-Policy':'camera=(self), geolocation=(), microphone=(self), display-capture=()',
+  'Content-Security-Policy':"default-src 'none'; img-src 'self' blob:; connect-src 'self'; media-src blob: 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+};
+const json='application/json; charset=utf-8';
+function end(res,status,body={},type=json,mediaOrigin,desktopPage=false){
+  if(res.destroyed||res.writableEnded)return;
+  const bytes=type===json?Buffer.from(JSON.stringify(body)):body;
+  const extra=mediaOrigin?{'Content-Security-Policy':headers['Content-Security-Policy'].replace("connect-src 'self'",
+    "connect-src 'self' "+new URL(mediaOrigin).origin.replace(/^http/,'ws'))}:{};
+  // Only a locally dialled desktop page can ask for display access. A phone
+  // invitation opened on a PC still gets the restrictive default.
+  if(desktopPage)extra['Permissions-Policy']=headers['Permissions-Policy'].replace('display-capture=()','display-capture=(self)');
+  res.writeHead(status,{...headers,...extra,'Content-Type':type,'Content-Length':Buffer.byteLength(bytes)});
+  res.end(bytes);
+}
+async function read(req,limit){
+  if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||'')||
+     (+req.headers['content-length']||0)>limit||req.headers['content-encoding'])return null;
+  let bytes=0;
+  const chunks=[];
+  for await(const b of req){
+    bytes+=b.length;
+    if(bytes>limit)return null;
+    chunks.push(b);
+  }
+  try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{return null;}
+}
+export function validOffer(sdp){
+  if(typeof sdp!=='string'||sdp.length>57000||!/^v=0\r?\n/.test(sdp))return false;
+  const media=Array.from(sdp.matchAll(/^m=(\S+)/gm),m=>m[1]);
+  const video=media.includes('video');
+  if(media.length!==(video?3:2)||!media.includes('audio')||!media.includes('application')||
+    !/^a=fingerprint:/m.test(sdp)||!/^a=ice-ufrag:/m.test(sdp))return false;
+  if(!video)return true;
+  const block=sdp.split(/^m=/m).find(section=>section.startsWith('video '));
+  return !!block&&/^video \d+ UDP\/TLS\/RTP\/SAVPF \d+/i.test(block)&&/^a=sendonly\r?$/m.test(block)&&
+    !/^a=(?:recvonly|inactive|sendrecv)\r?$/m.test(block)&&/^a=rtpmap:\d+ (?:H264|VP8|VP9|AV1)\/90000/im.test(block);
+}
+
+// Older QQ shortcuts and clients can still suggest a language, never a route.
+const localLanguages=new Map([['ja','ja'],['zh','zh'],['hybrid','ja'],['live-ja','ja'],['hybrid-zh','zh'],['live-zh','zh']]);
+
+export const recordingMode=value=>value==='audio'||value==='video'?value:'off';
+export const callMode=value=>value==='deep'?'deep':'live';
+export const cameraMode=value=>value===undefined||value==='on'?'on':value==='invite'?'invite':'off';
+export const cameraOn=(mode,video)=>mode==='on'||(mode==='invite'&&video===true);
+
+export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefault=()=>'off',onCommit=()=>{},onStatus=()=>{},delegate,translate,
+  provider=connectLive,expose=tunnel,verify=verifyOrigin,now=Date.now,artwork=loadArtwork,
+  available=canSpeak,speech=openSpeech,converterAvailable=canConvert,converter=openConverter,makeConversation=conversation,prewarm=false,
+  inviteLifetime=invitationMs,maxDuration=callMs,heartbeat=38000}){
+  let current=null,lastAttempt=-Infinity;
+  const active=c=>c===current&&!c.abort.signal.aborted;
+  function suggestedRecording(){
+    try{return recordingMode(recordingDefault());}catch{return 'off';}
+  }
+  function settings(c){
+    try{
+      const prefs=callDefaults();
+      return {realtime:callMode(prefs.callMode)==='live',autoCamera:c.desktop?c.video:cameraOn(cameraMode(prefs.cameraMode),c.video)};
+    }catch{return {realtime:true,autoCamera:c.desktop&&c.video};}
+  }
+  function status(c,phase){
+    if(c!==current)return;
+    c.phase=phase;
+    onStatus(phase,phase==='ready'?c.link:undefined,c.desktop?{desktop:true,video:c.video}:undefined);
+  }
+  function stop(reason='ended',discard=false){
+    const c=current;
+    if(!c)return false;
+    c.discard=discard;
+    status(c,reason);
+    current=null;
+    clearInterval(c.timer);
+    c.token=c.control=c.link='';
+    c.abort.abort();
+    c.conversion?.close();
+    c.voice?.close();c.box=null;
+    c.socket?.close();
+    c.transport?.stop();
+    if(c.page&&!c.page.destroyed)c.page.end('{}');
+    if(c.server){
+      c.server.close();
+      c.server.closeAllConnections();
+    }
+    return true;
+  }
+  function expired(c){
+    if(!active(c))return true;
+    const t=now();
+    if(t<c.start||t>=c.deadline||(c.lastBeat&&t-c.lastBeat>heartbeat)){
+      stop(c.phase==='ready'?'expired':c.phase==='active'?'ended':'failed');
+      return true;
+    }
+    return false;
+  }
+  function prepare(c,language){
+    if(c.voiceLanguage===language&&(c.voice||c.warmFailed))return;
+    // Keep just one local model on the GPU. A late result from a retired
+    // worker must never unlock a call or disable the replacement voice.
+    const previous=c.voice;
+    c.voice=null;
+    previous?.close();
+    c.voiceLanguage=language;
+    c.warm=c.warmFailed=c.graphReady=false;
+    try{
+      const worker=c.voice=language==='vc-ja'?converter({signal:c.abort.signal}):
+        speech({signal:c.abort.signal,accelerated:c.accelerated,language});
+      worker.ready.then(audio=>{
+        if(!active(c)||c.voice!==worker)return;
+        c.warm=true;c.graphReady=audio?.accelerated===true;
+      }).catch(()=>{if(active(c)&&c.voice===worker)c.warmFailed=true;});
+    }catch{c.warmFailed=true;}
+  }
+  function suggest(c,language){
+    c.preferred=language;
+    if(prewarm&&language&&available(language))prepare(c,language);
+  }
+  async function serve(c,req,res){
+    if(!active(c)||!c.origin||req.headers.host!==c.host||
+       (c.origin.startsWith('https:')&&req.headers['x-forwarded-proto']!=='https'))return end(res,403);
+    if(expired(c))return end(res,410);
+    const path=req.url.split('?',1)[0];
+    if(req.method==='GET'||req.method==='HEAD'){
+      if(path===c.probe&&c.phase==='opening')return end(res,200,c.proof,'text/plain');
+      const file=c.files.get(path);
+      if(!file)return end(res,404);
+      return end(res,200,file.bytes,file.type,path==='/'?c.origin:undefined,path==='/'&&c.desktop);
+    }
+    if(req.method!=='POST'||req.headers.origin!==c.origin||!['/api/check','/api/watch','/api/art','/api/session','/api/ping','/api/end','/api/cancel','/api/warm','/api/next','/api/action','/api/frame'].includes(path))
+      return end(res,403);
+    if(['/api/frame','/api/action','/api/next'].includes(path)&&(!c.hybrid||!c.socket||!c.control))return end(res,403);
+    const data=await read(req,path==='/api/session'?64000:path==='/api/frame'?221500:750);
+    if(!data||expired(c))return end(res,400);
+    if(['/api/frame','/api/action','/api/next'].includes(path)){
+      if(!equal(c.control,data.control)||!c.hybrid||!c.box)return end(res,403);
+      if(path==='/api/action'){
+        if(data.action==='camera'&&data.screen===true&&!c.desktop)return end(res,403);
+        return end(res,200,{accepted:c.hybrid.control(data)});
+      }
+      if(path==='/api/frame')return end(res,200,{accepted:await c.hybrid.image(data,c.box)});
+      if(!Number.isSafeInteger(data.after)||data.after<0)return end(res,400);
+      const cancel=new AbortController();
+      const disconnect=()=>cancel.abort();
+      res.once('close',disconnect);
+      const snap=await c.hybrid.poll(data.after,cancel.signal);
+      res.off('close',disconnect);
+      if(!active(c)||!snap||res.destroyed)return end(res,200,{});
+      const packet=await c.box.seal(snap.value,'reply:'+snap.seq);
+      if(!active(c)||snap.seq!==c.hybrid.version)return end(res,200,{});
+      return end(res,200,{seq:snap.seq,packet});
+    }
+    if(path==='/api/end'||path==='/api/ping'){
+      if(!equal(c.control,data.control))return end(res,403);
+      if(path==='/api/end'){
+        end(res,200);
+        c.control='';
+        return setTimeout(()=>{if(active(c))stop();},120).unref();
+      }
+      if(!c.socket||!['connecting','active'].includes(c.phase))return end(res,409);
+      c.lastBeat=now();
+      if(c.phase!=='active'){status(c,'active');c.hybrid?.start();}
+      return end(res,200,{remaining:Math.max(0,c.deadline-now())});
+    }
+    if(!equal(c.token,data.token)||c.phase!=='ready')return end(res,410);
+    if(path==='/api/watch'){
+      // A local tab may close without an unload beacon. Keep this response
+      // open through the call. Whitespace keeps the socket live and the final
+      // JSON is completed by stop(), without ever extending either deadline.
+      if(!c.desktop||c.page)return end(res,409);
+      c.page=res;
+      res.writeHead(200,{...headers,'Content-Type':json});
+      res.write(' ');
+      const pulse=setInterval(()=>{if(!res.destroyed)res.write(' ');},15000);
+      pulse.unref();
+      res.once('close',()=>{
+        clearInterval(pulse);
+        if(active(c))stop();
+      });
+      return;
+    }
+    if(path==='/api/cancel'){
+      c.token=c.link='';
+      end(res,200);
+      return setTimeout(()=>{if(active(c))stop();},120).unref();
+    }
+    if(path==='/api/check')return end(res,200,{remaining:c.deadline-now(),duration:maxDuration,video:c.video,...(c.desktop?{desktop:true}:{}),
+      autoRecord:suggestedRecording(),autoCamera:settings(c).autoCamera,
+      hybrid:available('ja'),chinese:available('zh'),...(converterAvailable()?{conversion:true}:{}),
+      preferred:c.preferred,revision:c.warmRevision});
+    if(path==='/api/warm'){
+      const {language='ja',revision=0}=data;
+      if(!['ja','zh','vc-ja'].includes(language)||!Number.isSafeInteger(revision)||revision<0||revision>1000000)
+        return end(res,400);
+      if(revision<c.warmRevision||(revision>0&&revision===c.warmRevision&&language!==c.voiceLanguage))
+        return end(res,409,{code:'stale'});
+      if(!(language==='vc-ja'?converterAvailable():available(language)))return end(res,503,{code:'voice'});
+      c.warmRevision=revision;
+      prepare(c,language);
+      return end(res,200,{ready:!!c.warm,failed:!!(c.voice?.closed||c.warmFailed),requestedAcceleration:c.accelerated,accelerated:!!c.graphReady});
+    }
+    if(path==='/api/art')return end(res,c.art?200:204,c.art||'','image/jpeg');
+    if(!valid(data.control)||!validOffer(data.sdp)||equal(data.token,data.control))return end(res,400);
+
+    const converted=data.mode==='vc-ja';
+    const language=converted?'vc-ja':localLanguages.get(data.mode);
+    if(!language&&data.mode!==undefined&&data.mode!=='native')return end(res,400);
+    const {realtime:direct,autoCamera}=settings(c);
+    if(language&&(!c.warm||c.voiceLanguage!==language||!c.voice||c.voice.closed||typeof data.pub!=='string'||data.pub.length!==88))
+      return end(res,409,{code:'voice'});
+    if(!language)c.voice?.close();
+    // Redeem before any await. Two tabs / retries must never create two calls.
+    c.token=c.link='';
+    c.control=data.control;
+    c.deadline=now()+40000;
+    status(c,'connecting');
+    const remember=data.remember===true;
+    try{
+      const context=await readContext();
+      if(!active(c)||!context||res.destroyed)throw new Error('cancelled');
+      if(language){
+        c.box=await exchange(data.pub);
+        if(!active(c)||res.destroyed)throw new Error('cancelled');
+        if(converted){
+          c.conversion=conversionSession({server:c.server,origin:c.origin,
+            authorize:value=>active(c)&&equal(value,c.control),voice:c.voice,box:c.box,translate,signal:c.abort.signal,
+            onFailure:()=>{if(active(c))stop('failed')}});
+        }else c.hybrid=direct?liveConversation({language,voice:c.voice,signal:c.abort.signal,translate,remember}):
+          makeConversation({language,voice:c.voice,signal:c.abort.signal,delegate,remember});
+      }
+      c.socket=await provider({key,sdp:data.sdp,context,remember,signal:c.abort.signal,delegate,hybrid:c.hybrid,
+        ...(converted?{conversion:c.conversion}:{}),
+        onClosed:({graceful,turns})=>{
+          if(active(c))stop(graceful?'ended':'failed');
+          if(!c.discard&&c.lastBeat&&remember&&graceful&&turns?.length)onCommit(turns,context);
+        }});
+      if(!active(c)||res.destroyed){
+        c.socket.close();
+        if(active(c))stop('ended');
+        return;
+      }
+      c.lastBeat=now();
+      c.deadline=c.lastBeat+maxDuration;
+      // A stale invitation can only lose automatic recording. Never silently
+      // enable it or change audio to video after the caller saw the choice.
+      const requested=recordingMode(data.autoRecord);
+      const confirmed=requested!=='off'&&suggestedRecording()===requested;
+      // A changed setting may cancel an automatic start, never upgrade a voice answer.
+      const camera=data.autoCamera===true&&autoCamera&&/^m=video /m.test(data.sdp)&&settings(c).autoCamera;
+      end(res,201,{sdp:c.socket.sdp,remaining:maxDuration,...(language?{pub:c.box.publicKey,realtime:converted||direct}:{}),
+        ...(converted?{conversion:true}:!language&&context.harema===true?{nativeJapanese:true}:{}),
+        ...(camera?{autoCamera:true}:{}),
+        ...(confirmed?{autoRecord:requested}:{})});
+    }catch(e){
+      if(!active(c))return;
+      end(res,502,{code:[401,403].includes(e.http)?'access':e.http===429?'quota':'connection'});
+      setTimeout(()=>{if(active(c))stop('failed');},350).unref();
+    }
+  }
+  async function invite({accelerated=true,video=false,preferred,desktop=false}={}){
+    if(preferred!==undefined&&!localLanguages.has(preferred))throw new Error('unknown mode');
+    const language=localLanguages.get(preferred);
+    if(current&&!expired(current)){
+      // A local launch is private to the panel. Never reuse it as a QQ invitation
+      // (or silently replace a phone invitation with a desktop call).
+      if(current.desktop||desktop)throw new Error('busy');
+      if(current.phase==='ready'){
+        if(current.accelerated!==accelerated)throw new Error('differentMode');
+        // A new suggestion never grants mic/camera access or redeems a link.
+        current.video=video===true;
+        if(language&&language!==current.preferred){
+          current.warmRevision++;
+          suggest(current,language);
+        }
+        return current.link;
+      }
+      throw new Error('busy');
+    }
+    const start=now();
+    if(!desktop){
+      if(start>=lastAttempt&&start-lastAttempt<5000)throw new Error('cooldown');
+      lastAttempt=start;
+    }
+    const c=current={start,warmRevision:0,desktop:desktop===true,accelerated:accelerated===true,video:video===true,deadline:start+148000,abort:new AbortController(),files:new Map(),
+      proof:secret(),probe:'/check/'+secret()};
+    status(c,'opening');
+    c.timer=setInterval(()=>expired(c),1000);
+    c.timer.unref();
+    try{
+      for(const [path,[name,type]] of files)c.files.set(path,{type,bytes:readFileSync(new URL('../../web/call/'+name,import.meta.url))});
+      c.art=artwork();
+      const server=c.server=http.createServer({maxHeaderSize:8192,headersTimeout:8500,requestTimeout:12000,
+        keepAliveTimeout:3500},(req,res)=>{serve(c,req,res).catch(()=>end(res,400));});
+      server.maxConnections=32;
+      server.setTimeout(30000,s=>s.destroy());
+      server.listen(0,'127.0.0.1');
+      await once(server,'listening');
+      server.on('error',()=>{if(active(c))stop('failed');});
+      const signal=c.abort.signal;
+      if(signal.aborted){server.close();throw new Error('cancelled');}
+      // Only the bound QQ owner or the local panel can request an invitation.
+      // Overlap GPU startup with opening the page or tunnel. A mere GET never
+      // starts an API session or extends the five-minute invitation deadline.
+      suggest(c,language??'ja');
+      const port=server.address().port;
+      if(c.desktop){
+        c.origin='http://127.0.0.1:'+port;
+      }else{
+        c.transport=await expose({port,signal,onExit:()=>{if(active(c))stop('failed');}});
+        if(!active(c)){c.transport.stop();throw new Error('cancelled');}
+        c.origin=c.transport.origin;
+      }
+      c.host=new URL(c.origin).host;
+      if(!c.desktop)await verify(c.origin,c.probe,c.proof,signal);
+      if(expired(c))throw new Error('cancelled');
+      c.deadline=now()+inviteLifetime;
+      c.token=secret();
+      c.link=c.origin+'/#'+c.token;
+      status(c,'ready');
+      return c.link;
+    }catch(e){
+      if(active(c)){stop('failed');throw new Error(c.desktop?'desktop':'tunnel');}
+      throw new Error('cancelled');
+    }
+  }
+  return {invite,stop,get phase(){return current?.phase||'idle';},get busy(){return !!current;},get desktop(){return current?.desktop===true;}};
+}

@@ -1,0 +1,154 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {setTimeout as wait} from 'node:timers/promises';
+import http from 'node:http';
+import {createCalls,hasCallLink,invitationMs} from '../../src/calls/live.mjs';
+import {createDialogue} from '../../src/chat/dialogue.mjs';
+import {initial} from '../../src/memory/memory.mjs';
+
+const key=()=>randomBytes(24).toString('hex');
+const offer='v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fingerprint:sha-256 F1:02\r\na=ice-ufrag:ef65\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\na=rtpmap:96 H264/90000\r\n';
+function setup(t,extra={}){
+  const log={tunnel:0,verify:0,provider:0,closed:0,status:[]};
+  let time=17000000;
+  const calls=createCalls({
+    key:'secret-for-test-only',now:()=>time,readContext:async()=>({private:'never-in-html'}),available:()=>false,
+    expose:async()=>{log.tunnel++;throw Error('tunnel forbidden');},
+    verify:async()=>{log.verify++;throw Error('origin probe forbidden');},
+    provider:async opts=>{
+      log.provider++;return {sdp:'mock answer',close(){log.closed++;opts.onClosed({graceful:true,turns:[]});}};
+    },
+    onStatus:(phase,url,local)=>log.status.push({phase,url,local}),...extra
+  });
+  t.after(()=>calls.stop());
+  return {calls,log,advance:n=>time+=n};
+}
+function client(url){
+  const {origin,hash,hostname,port}=new URL(url);
+  const token=hash.slice(1);
+  const post=(p,payload={},from=origin)=>fetch(origin+'/api/'+p,{method:'POST',headers:{origin:from,'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  const check=()=>post('check',{token});
+  return {origin,hostname,port,token,post,check};
+}
+
+for(const video of [false,true])test('desktop '+(video?'video':'voice')+' overrides phone defaults, skips public transport, redeems once',async t=>{
+  const {calls,log}=setup(t,{recordingDefault:()=>'video',callDefaults:()=>({cameraMode:video?'off':'on'})});
+  const url=await calls.invite({desktop:true,video});
+  assert.match(url,/^http:\/\/127\.0\.0\.1:\d+\/#[a-f0-9]{48}$/);
+  assert(hasCallLink(url));
+  const {origin,token,post,check}=client(url);
+  assert.equal(calls.desktop,true);
+  assert.deepEqual(log.status.map(s=>s.phase),['opening','ready']);
+  assert.deepEqual(log.status.at(-1),{phase:'ready',url,local:{desktop:true,video}});
+  await assert.rejects(calls.invite({video:!video}),/busy/);
+  await assert.rejects(calls.invite({desktop:true}),/busy/);
+  const html=await fetch(origin);
+  assert.equal(html.status,200);
+  assert.equal(html.headers.get('referrer-policy'),'no-referrer');
+  assert.match(html.headers.get('permissions-policy'),/display-capture=\(self\)/);
+  assert.match(html.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+  const page=await html.text();
+  assert.match(page,/id="shareScreen"[^>]*hidden disabled/);
+  assert.doesNotMatch(page,new RegExp(token+'|secret-for-test-only|never-in-html'));
+  const prefs=await (await check()).json();
+  assert.equal(prefs.desktop,true);
+  assert.equal(prefs.autoCamera,video);
+  assert.equal(prefs.autoRecord,'video');
+  assert.equal(log.provider,0);
+  assert.equal((await post('check',{token},'https://example.invalid')).status,403);
+  assert.equal((await post('check',{token:key()})).status,410);
+  const badHost=await new Promise((resolve,reject)=>{
+    http.get(origin,{headers:{host:'example.invalid'}},r=>{r.resume();resolve(r.statusCode);}).on('error',reject);
+  });
+  assert.equal(badHost,403);
+  const control=key();
+  const body={token,mode:'native',sdp:offer,control,autoCamera:true,autoRecord:'video'};
+  const results=await Promise.all([post('session',body),post('session',body)]);
+  assert.deepEqual(results.map(r=>r.status).sort(),[201,410]);
+  const answer=await results.find(r=>r.ok).json();
+  assert.equal(!!answer.autoCamera,video);
+  assert.equal(answer.autoRecord,'video');
+  assert.equal(log.provider,1);
+  assert.equal((await post('ping',{control})).status,200);
+  assert.equal((await post('end',{control:key()})).status,403);
+  assert.equal(calls.phase,'active');
+  assert.equal((await post('end',{control})).status,200);
+  await wait(225);
+  assert.equal(calls.busy,false);
+  assert.equal(calls.desktop,false);
+  assert.equal(log.closed,1);
+  assert.equal(log.tunnel+log.verify,0);
+  assert.equal(log.status.filter(s=>!!s.url).length,1);
+  assert.deepEqual(log.status.map(s=>s.phase),['opening','ready','connecting','active','ended']);
+});
+test('a failed phone tunnel does not delay local calls, including immediate redial after cancel',async t=>{
+  const {calls,log,advance}=setup(t);
+  await assert.rejects(calls.invite(),/tunnel/);
+  const first=client(await calls.invite({desktop:true}));
+  assert.equal((await first.post('cancel',{token:first.token})).status,200);
+  await wait(225);
+  assert(!calls.busy);
+  const second=client(await calls.invite({desktop:true,video:true}));
+  assert.notEqual(second.token,first.token);
+  assert.equal((await second.post('check',{token:first.token})).status,410);
+  advance(invitationMs+1);
+  await assert.rejects(second.check().then(response=>{if(!response.ok)throw Error('expired');}));
+  assert(!calls.busy);
+  assert.equal(log.tunnel,1);
+  assert.equal(log.verify+log.provider,0);
+  assert.equal(log.status.at(-1).phase,'expired');
+});
+for(const answered of [false,true])test('closing the only authenticated desktop tab ends '+(answered?'the connected call':'the pending call'),async t=>{
+  const {calls,log}=setup(t);
+  const {post,token}=client(await calls.invite({desktop:true}));
+  assert.equal((await post('watch',{token:key()})).status,410);
+  const tab=await post('watch',{token});
+  assert.equal(tab.status,200);
+  assert.equal((await post('watch',{token})).status,409);
+  if(answered){
+    const control=key();
+    assert.equal((await post('session',{token,control,sdp:offer})).status,201);
+    assert.equal((await post('ping',{control})).status,200);
+    assert.equal(calls.phase,'active');
+  }
+  await tab.body.cancel();
+  for(let i=0;i<40&&calls.busy;i++)await wait(25);
+  assert.equal(calls.busy,false);
+  assert.equal(log.closed,answered?1:0);
+  assert.equal(log.status.at(-1).phase,'ended');
+});
+test('a pending mobile invitation cannot become a desktop capability',async t=>{
+  const {calls}=setup(t,{expose:async()=>({origin:'https://mobile.example.invalid',stop(){}}),verify:async()=>{}});
+  const mobile=await calls.invite();
+  await assert.rejects(calls.invite({desktop:true,video:true}),/busy/);
+  assert.equal(calls.desktop,false);
+  assert.equal(await calls.invite(),mobile);
+});
+test('PC actions stay private and QQ cannot reuse a local invitation',async t=>{
+  const saved=initial(Date.now()),messages=[],reports=[];
+  let service;
+  const bot=createDialogue({owner:'owner',report:(type,event)=>reports.push({type,event}),
+    openStorage:()=>({load:()=>saved,save:data=>Object.assign(saved,data)}),
+    voiceFactory:hooks=>{service=setup(t,hooks);return service.calls;},
+    send:async(target,text)=>messages.push(text),recall:{prune(){},async sync(){},async search(){return [];},mode:'local'}});
+  bot.ready();
+  assert.equal(await bot.localCall('desktop-unknown'),false);
+  assert.equal(await bot.localCall('desktop-voice'),true);
+  assert.equal(await bot.localCall('desktop-video'),false);
+  assert.equal(service.log.status.at(-1).local.video,false);
+  assert.equal(messages.length,0);
+  const url=service.log.status.at(-1).url,token=client(url).token;
+  await bot.handle({content:'/视频通话',kind:'c2c',messageId:'one',author:{id:'owner'},replyTarget:{scope:'c2c',targetId:'owner',msgId:'one'}});
+  assert.equal(messages.length,1);
+  assert.match(messages[0],/电脑/);
+  assert.equal(service.log.status.at(-1).url,url);
+  assert(!JSON.stringify({messages,saved,reports}).includes(token));
+  assert(!JSON.stringify({messages,saved,reports}).includes('127.0.0.1'));
+  await bot.localCall('end');
+  assert.equal(await bot.localCall('desktop-video'),true);
+  assert.equal(service.log.status.at(-1).local.video,true);
+  assert.equal(service.log.provider+service.log.tunnel+service.log.verify,0);
+  bot.disconnect();
+  assert(!service.calls.busy);
+});
