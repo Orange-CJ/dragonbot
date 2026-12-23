@@ -12,11 +12,17 @@
   "docs/使用说明.md",
   "docs/可选组件.md",
   "docs/开发指南.md",
+  "docs/部署与回滚.md",
   "package-lock.json",
   "package.json",
   "prompts/人格设定.md",
   "prompts/语音人格.md",
+  "scripts/deploy.mjs",
   "scripts/doctor.mjs",
+  "scripts/releases/build.mjs",
+  "scripts/releases/store.mjs",
+  "scripts/releases/switch.mjs",
+  "scripts/releases/windows.mjs",
   "scripts/setup-memory.mjs",
   "scripts/source-files.json",
   "scripts/source.mjs",
@@ -77,6 +83,7 @@
   "tests/memory/memory.test.mjs",
   "tests/memory/recall.test.mjs",
   "tests/project/checkout.test.mjs",
+  "tests/project/deployment.test.mjs",
   "tests/project/desktop.test.mjs",
   "tests/search/discover.test.mjs",
   "tests/search/exa.test.mjs",
@@ -95,5 +102,6 @@
   "web/call/live-vc-client.js",
   "web/call/live.css",
   "web/call/live.html",
-  "启动 Astra QQ.cmd"
+  "启动 Astra QQ.cmd",
+  "版本管理.cmd"
 ]

@@ -1,5 +1,7 @@
 import http from 'node:http';
 import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {localRoot} from '../paths.mjs';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {once} from 'node:events';
 import {connectLive} from './live-model.mjs';
@@ -25,7 +27,7 @@ export const hasCallLink=s=>/\b[a-z0-9-]+\.trycloudflare\.com\b|127\.0\.0\.1:\d{
 export {voiceCommand} from './call-skill.mjs';
 
 function loadArtwork(){
-  try{return readFileSync(new URL('../../local/assets/astra-ns.jpg',import.meta.url));}
+  try{return readFileSync(join(localRoot,'assets','astra-ns.jpg'));}
   catch{return null;} // The call page has a built-in star avatar.
 }
 const files=new Map([

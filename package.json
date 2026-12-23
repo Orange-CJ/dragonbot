@@ -13,6 +13,11 @@
     "setup:memory": "npm ci --prefix src/memory/engine --ignore-scripts && node scripts/setup-memory.mjs",
     "test:full": "node scripts/setup-memory.mjs --check && npm test",
     "doctor": "node scripts/doctor.mjs",
+    "versions": "node scripts/deploy.mjs status",
+    "deploy:prepare": "node scripts/deploy.mjs prepare",
+    "deploy:activate": "node scripts/deploy.mjs activate",
+    "deploy": "node scripts/deploy.mjs deploy",
+    "rollback": "node scripts/deploy.mjs rollback",
     "check": "node scripts/source.mjs && npm test",
     "pack:source": "node scripts/source.mjs --zip"
   },

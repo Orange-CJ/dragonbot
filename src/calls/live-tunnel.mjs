@@ -5,16 +5,23 @@ import {fileURLToPath} from 'node:url';
 import {dirname} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {resolve4} from 'node:dns/promises';
-import {tunnelExe as exe,tunnelSha256 as checksum} from '../paths.mjs';
+import {localRoot,tunnelExe as exe,tunnelSha256 as checksum} from '../paths.mjs';
 
 const self=fileURLToPath(import.meta.url);
-const dir=dirname(self);
+const dir=dirname(exe);
 const allowed=/^https:\/\/[a-z0-9][a-z0-9-]{2,61}[a-z0-9]\.trycloudflare\.com$/;
 function environment(){
   // No API keys, credentials, inherited proxy settings, Node options or
   // personal cloudflared configuration are passed to the tunnel.
   return {SystemRoot:process.env.SystemRoot,Path:process.env.Path,TEMP:process.env.TEMP,
     TMP:process.env.TMP,USERPROFILE:dir,HOME:dir};
+}
+
+// The Node supervisor resolves the pinned binary again in a fresh process.
+// Only it needs the location of the installed overlay.
+export function supervisorOptions(){
+  return {cwd:dir,env:{...environment(),ASTRA_QQ_LOCAL:localRoot},
+    windowsHide:true,stdio:['pipe','pipe','ignore']};
 }
 
 // A tiny supervisor holds a pipe to the owning worker. Closing the app or
@@ -62,8 +69,7 @@ if(process.argv[1]===self&&process.argv[2]==='--cloud-stdio'){
 export async function tunnel({port,signal,onExit}){
   signal.throwIfAborted();
   return new Promise((resolve,reject)=>{
-    const child=spawn(process.execPath,[self,'--cloud-stdio',String(port)],
-      {cwd:dir,env:environment(),windowsHide:true,stdio:['pipe','pipe','ignore']});
+    const child=spawn(process.execPath,[self,'--cloud-stdio',String(port)],supervisorOptions());
     const timer=setTimeout(stop,32000);
     let ready=false,stopped=false,line='';
     function stop(){

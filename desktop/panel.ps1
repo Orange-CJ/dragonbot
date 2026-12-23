@@ -25,6 +25,19 @@ $root=$env:ASTRA_QQ_DIR
 if(!$root){$root=$PSScriptRoot}
 $repo=Split-Path -Parent $root
 $localRoot=Join-Path $repo 'local'
+$launchRoot=$repo
+$releaseId='source'
+# A managed release has a dedicated directory and a stable sibling launcher.
+# Ignore inherited release variables when running directly from a checkout.
+$store=[IO.Path]::GetFullPath((Join-Path $repo '..\..'))
+if((Split-Path -Leaf $repo) -cmatch '^r[0-9]{14}-[a-f0-9]{12}$' -and
+   (Split-Path -Leaf $store) -eq 'AstraQQ.versions' -and
+   (Split-Path -Leaf (Split-Path -Parent $repo)) -eq 'releases' -and
+   [IO.File]::Exists((Join-Path $repo '.astra-release.json'))){
+    $releaseId=Split-Path -Leaf $repo
+    $launchRoot=Split-Path -Parent $store
+    $localRoot=Join-Path $store 'shared'
+}
 $localAssets=Join-Path $localRoot 'assets'
 $dir=Join-Path $env:LOCALAPPDATA 'AstraQQ'
 [void][IO.Directory]::CreateDirectory($dir)
@@ -32,11 +45,13 @@ $vault=Join-Path $dir 'qq.dpapi'
 $info=Join-Path $dir 'status.json'
 $utf8=[Text.UTF8Encoding]::new($false)
 $showRequest=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::AutoReset,'Local\AstraQQ_Open_v1')
+$releaseStop=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::AutoReset,"Local\AstraQQ_Stop_$PID")
 $mutex=New-Object Threading.Mutex($false,'Local\AstraQQ_Private_v1')
 try {$locked=$mutex.WaitOne(0)} catch [Threading.AbandonedMutexException] {$locked=$true}
 if(!$locked){
     [void]$showRequest.Set()
     $showRequest.Dispose()
+    $releaseStop.Dispose()
     $mutex.Dispose()
     return
 }
@@ -132,7 +147,8 @@ $window.Add_Closed({Exit-AstraPanel})
 function Write-State([string]$phase) {
     $script:state=$phase
     try {
-        $record=@{phase=$phase;pid=$PID;updated=[DateTime]::UtcNow.ToString('o');counts=$script:stats;callPhase=$script:callPhase;callDesktop=$script:callDesktop;callDelivery=$script:callDelivery;biliPhase=$script:biliPhase;biliSigned=$script:biliSigned;panel=$window.IsVisible;tray=$tray.Visible}
+        $childPid=if($script:worker -and !$script:worker.HasExited){$script:worker.Id}else{0}
+        $record=@{phase=$phase;pid=$PID;bridgePid=$childPid;release=$releaseId;busy=[bool]$script:pendingUpdate;updated=[DateTime]::UtcNow.ToString('o');counts=$script:stats;callPhase=$script:callPhase;callDesktop=$script:callDesktop;callDelivery=$script:callDelivery;biliPhase=$script:biliPhase;biliSigned=$script:biliSigned;panel=$window.IsVisible;tray=$tray.Visible}
         [IO.File]::WriteAllText($info,($record | ConvertTo-Json -Compress),$utf8)
     } catch {}
 }
@@ -337,7 +353,7 @@ function Reject-Update([string]$why){
 function Read-AutoStart {
     $uiStartup.IsEnabled=$false
     try{
-        $launch=Join-Path $repo '启动 Astra QQ.cmd'
+        $launch=Join-Path $launchRoot '启动 Astra QQ.cmd'
         $folder=[Environment]::GetFolderPath('Startup')
         $path=Join-Path $folder 'Astra QQ.lnk'
         if(![IO.File]::Exists($launch) -or ![IO.Directory]::Exists($folder)){throw 'Missing launcher'}
@@ -372,7 +388,7 @@ function Change-AutoStart {
     $wanted=$uiStartup.IsChecked
     Read-AutoStart
     if(!$uiStartup.IsEnabled -or $wanted -eq $uiStartup.IsChecked){return}
-    $launch=Join-Path $repo '启动 Astra QQ.cmd'
+    $launch=Join-Path $launchRoot '启动 Astra QQ.cmd'
     $path=Join-Path ([Environment]::GetFolderPath('Startup')) 'Astra QQ.lnk'
     try{
         $shell=New-Object -ComObject WScript.Shell
@@ -380,7 +396,7 @@ function Change-AutoStart {
             if(Test-Path -LiteralPath $path){throw 'Already exists'}
             $shortcut=$shell.CreateShortcut($path)
             $shortcut.TargetPath=$launch
-            $shortcut.WorkingDirectory=$repo
+            $shortcut.WorkingDirectory=$launchRoot
             $shortcut.IconLocation=$iconPath+',0'
             $shortcut.Description='登录 Windows 后在系统托盘运行 Astra QQ 私聊助手'
             $shortcut.WindowStyle=7
@@ -903,9 +919,9 @@ function Stop-Bridge {
 function Find-Runtime {
    $installed = Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -First 1
    $candidates=@()
-   if($installed){$candidates+=$installed.Source}
    $location=Join-Path $localRoot 'node-path.txt'
    if(Test-Path -LiteralPath $location){$candidates+=[IO.File]::ReadAllText($location).Trim()}
+   if($installed){$candidates+=$installed.Source}
    foreach($candidate in $candidates){if([IO.File]::Exists($candidate) -and [Diagnostics.FileVersionInfo]::GetVersionInfo($candidate).FileMajorPart -ge 22){return $candidate}}
 }
 function Start-Bridge([bool]$fresh) {
@@ -942,6 +958,7 @@ function Start-Bridge([bool]$fresh) {
   $config.StandardOutputEncoding=$utf8
   $config.CreateNoWindow=$true
   $config.EnvironmentVariables['OPENAI_API_KEY']=$token
+  $config.EnvironmentVariables['ASTRA_QQ_LOCAL']=$localRoot
   $config.EnvironmentVariables.Remove('ASTRA_FFMPEG')
   $ffmpeg=Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
   if($ffmpeg){$config.EnvironmentVariables['ASTRA_FFMPEG']=$ffmpeg.Source}
@@ -965,6 +982,15 @@ $timer.Add_Tick({
     try{
        if($script:sample -and [datetime]::UtcNow -ge $script:sampleUntil){Stop-VoiceSample}
        if($showRequest.WaitOne(0)){Show-AstraPanel}
+       if($releaseStop.WaitOne(0)){
+           # Recheck inside the UI thread in case a call began since the CLI checked.
+           if($script:state -notin $script:working -and !$script:pendingUpdate -and
+              $script:callPhase -notin @('opening','ready','connecting','active') -and
+              $script:biliPhase -notin @('qr','checking','scanned','opening')){
+               Exit-AstraPanel
+               return
+           }
+       }
        if($script:pendingUpdate -and [datetime]::UtcNow -gt $script:pendingUpdate){Reject-Update 'timeout'}
        if($script:feedbackUntil -ne [datetime]::MinValue -and [datetime]::UtcNow -gt $script:feedbackUntil){Clear-Feedback}
        for($i=0;$i -lt 12 -and $script:readNext -and $script:readNext.IsCompleted;$i++){
@@ -1081,6 +1107,7 @@ try {
   $menu.Dispose()
   $icon.Dispose()
   $showRequest.Dispose()
+  $releaseStop.Dispose()
   $mutex.ReleaseMutex()
   $mutex.Dispose()
 }

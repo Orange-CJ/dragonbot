@@ -1,13 +1,13 @@
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
-import {join, resolve} from 'node:path';
+import {basename, isAbsolute, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {projectRoot} from '../src/paths.mjs';
 
 const allowedRoots = new Set([
   '.gitattributes', '.gitignore', 'README.md', 'LICENSE', 'config.example.json',
-  'package.json', 'package-lock.json', '启动 Astra QQ.cmd'
+  'package.json', 'package-lock.json', '启动 Astra QQ.cmd', '版本管理.cmd'
 ]);
 const allowedFolders = new Set([
   'assets', 'desktop', 'docs', 'prompts', 'scripts', 'skills', 'src', 'tests', 'voice', 'web'
@@ -72,6 +72,16 @@ function readSource(root, path) {
   return bytes;
 }
 
+// Explorer may have a different PATH from the development terminal.
+export function gitExecutable(root = projectRoot) {
+  const pin = join(root, 'local', 'git-path.txt');
+  if (process.platform === 'win32' && existsSync(pin)) {
+    const exe = readFileSync(pin, 'utf8').replace(/^\uFEFF/, '').trim();
+    if (isAbsolute(exe) && basename(exe).toLowerCase() === 'git.exe' && existsSync(exe)) return exe;
+  }
+  return 'git';
+}
+
 export function collect(root = projectRoot) {
   const manifest = 'scripts/source-files.json';
   const paths = JSON.parse(readSource(root, manifest).toString('utf8'));
@@ -80,7 +90,7 @@ export function collect(root = projectRoot) {
   const files = new Map();
   for (const path of paths) files.set(path, readSource(root, path));
   if (existsSync(join(root, '.git'))) {
-    const listing = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+    const listing = execFileSync(gitExecutable(root), ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
       {cwd: root, encoding: 'utf8', windowsHide: true});
     const visible = new Set(listing.split('\0').filter(Boolean));
     for (const name of visible) if (!files.has(name)) throw Error('Git 可见但不在发布清单中，先检查 ' + name);
