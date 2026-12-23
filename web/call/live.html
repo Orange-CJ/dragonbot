@@ -81,6 +81,11 @@
           <input id="autoRecord" type="checkbox" role="switch" autocomplete="off" aria-description="只对本次通话生效。录制文件保留在当前设备，结束后请手动保存。">
           <span class="toggle"></span>
         </label>
+        <label class="option preference" id="demoPreference" hidden>
+          <span class="setting"><svg aria-hidden="true"><use href="#displayGlyph"/></svg><span>演示模式<small id="demoHint">后台保留镜头或共享画面，允许主动搭话。录像会继续并录入当前画面。</small></span></span>
+          <input id="demoMode" type="checkbox" role="switch" autocomplete="off" aria-label="本次通话开启演示模式" aria-describedby="demoHint">
+          <span class="toggle"></span>
+        </label>
         <div id="callActions">
           <button id="start" class="primary"><svg aria-hidden="true"><use id="startIcon" href="#phone"/></svg><span id="startLabel">语音接听</span></button>
         </div>

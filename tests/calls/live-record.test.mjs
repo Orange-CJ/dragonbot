@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
+import {setImmediate as flush} from 'node:timers/promises';
 import {createCalls} from '../../src/calls/live.mjs';
 const file=name=>readFileSync(new URL('../../web/call/'+name,import.meta.url),'utf8');
 const worklet=file('live-pcm.js');
@@ -63,6 +64,206 @@ test('a missing or muted source preserves time and never duplicates voice buffer
   for(let i=0;i<67;i++)assert.equal(a[i*128],i===35?0:Math.round(Math.fround((i+1)/100)*32767));
 });
 
+// Drive the same buttons and download URLs as a browser, without opening a
+// device. The clock, MediaRecorder events and PCM input are independent.
+function recorderPage(source={},device='desktop'){
+  const noop=()=>{},ui={},files=[],timers=new Set();
+  let now=0,video,port,tail=0,frame;
+  const schedule=(fn,ms,repeat=false)=>{
+    const timer={fn,at:now+ms,repeat:repeat?ms:0};
+    timers.add(timer);return timer;
+  };
+  const element=()=>({children:[],dataset:{},classList:{toggle:noop},focus:noop,
+    setAttribute:noop,removeAttribute:noop,querySelectorAll:()=>[],
+    append(...children){this.children.push(...children);},replaceChildren(){this.children=[];}});
+  const el=id=>ui[id]??=element();
+  el('recordModal').hidden=true;
+  const document={visibilityState:'visible',body:{dataset:{mode:'active',device}},
+    createElement:element,getElementById:el,querySelector:el};
+  const node=()=>({connect:noop,disconnect:noop,gain:{}});
+  const stream={getAudioTracks:()=>[{readyState:'live',stop:noop}],getTracks:()=>[]};
+  const ctx={state:'running',sampleRate:48000,audioWorklet:{addModule:async()=>{}},
+    createGain:node,createMediaStreamSource:node,createAnalyser:()=>({...node(),getFloatTimeDomainData:noop}),
+    createDynamicsCompressor:()=>({...node(),threshold:{},knee:{},ratio:{},attack:{},release:{}}),
+    createMediaStreamDestination:()=>({...node(),stream})};
+  class AudioWorkletNode{
+    constructor(){
+      Object.assign(this,node());
+      this.port=port={close:noop,postMessage(){
+        if(tail)this.onmessage({data:new Int16Array(tail)});
+        this.onmessage({data:null});
+      }};
+    }
+  }
+  class MediaRecorder{
+    constructor(){video=this;}
+    start(){this.state='recording';}
+    stop(){this.state='inactive';queueMicrotask(()=>this.onstop?.());}
+  }
+  const window={AudioWorkletNode,MediaRecorder,HTMLCanvasElement:{prototype:{captureStream:noop}},
+    AstraCallFilm:({state})=>{
+      const draw=()=>{frame=state();};
+      return {track:{},start:draw,redraw:draw,close:noop};
+    }};
+  runInNewContext(file('live-record.js'),{window,document,AudioWorkletNode,MediaRecorder,MediaStream:class{},
+    performance:{now:()=>now},Blob,File,navigator:{},queueMicrotask,
+    URL:{createObjectURL:blob=>'blob:test/'+files.push(blob)},
+    setInterval:(fn,ms)=>schedule(fn,ms,true),clearInterval:id=>timers.delete(id),
+    setTimeout:schedule,clearTimeout:id=>timers.delete(id)});
+  const recorder=window.AstraRecorder(()=>({ctx,localStream:stream,hybrid:true,sharing:true,...source}));
+  return {ui,files,ctx,recorder,window,get video(){return video;},get frame(){return frame;},
+    hide(){document.visibilityState='hidden';recorder.hidden();},
+    async start(mode){
+      ui.record.onclick();
+      assert.ok(!ui.filmStart.disabled&&!ui.soundStart.disabled,'previous takes must not disable recording');
+      el(mode+'Start').onclick();await flush();
+      assert.equal(ui.record.title,'停止录制');
+    },
+    tick(ms){
+      now+=ms;
+      for(const timer of timers){
+        if(timer.at>now)continue;
+        if(timer.repeat)timer.at=now+timer.repeat;else timers.delete(timer);
+        timer.fn();
+      }
+    },
+    silence(seconds){
+      const block=new Int16Array(4096);
+      let samples=seconds*ctx.sampleRate;
+      while(samples>=block.length){port.onmessage({data:block});samples-=block.length;}
+      tail=samples; // Delivered only when the worklet receives its end message.
+    }};
+}
+
+test('a full hour of video stays active past 160 MiB and old takes do not block another recording',async()=>{
+  const page=recorderPage();
+  await page.start('film');
+  // Immutable Blob references reuse the same ~1 second of encoded-size data.
+  // One small silent PCM fixture is enough to check the separate WAV here.
+  const chunk=new Blob([new Uint8Array(304000)],{type:'video/mp4'});
+  page.silence(1);
+  for(let i=0;i<3600;i++){
+    page.video.ondataavailable({data:chunk});page.tick(1000);
+    assert.equal(page.video.state,'recording');
+  }
+  assert.match(page.ui.recordLabel.textContent,/^(60:00|0?1:00:00)$/);
+  assert.equal(page.files.length,0);
+  page.ui.record.onclick();await flush();
+  assert.equal(page.files.find(f=>f.type==='video/mp4').size,3600*chunk.size);
+  assert.equal(page.files.find(f=>f.type==='audio/wav').size,44+48000*2);
+  page.ui.recordClose.onclick();
+  await page.start('sound');
+  page.silence(1);page.tick(1000);
+  assert.equal(page.ui.record.title,'停止录制');
+  await page.recorder.end();
+  assert.equal(page.files.filter(f=>f.type==='audio/wav').length,2);
+});
+
+test('the WAV sample count includes every silent block and the last partial worklet buffer',async()=>{
+  const page=recorderPage();
+  await page.start('sound');
+  page.silence(45);page.tick(45000); // 527 blocks of 4096 and a 1408-sample tail.
+  await page.recorder.end();
+  const wav=page.files.find(f=>f.type==='audio/wav');
+  const header=Buffer.from(await wav.slice(0,44).arrayBuffer());
+  assert.equal(header.toString('ascii',0,4),'RIFF');
+  assert.equal(header.readUInt32LE(4),wav.size-8);
+  assert.equal(header.readUInt32LE(24),48000);
+  assert.equal(header.readUInt32LE(40),45*48000*2);
+  assert.equal(wav.size,44+45*48000*2);
+});
+
+test('an encoder error keeps the partial video and the independent WAV keeps recording',async()=>{
+  const page=recorderPage();
+  await page.start('film');
+  const part=new Blob([new Uint8Array(1024)],{type:'video/mp4'});
+  page.video.ondataavailable({data:part});
+  page.video.state='inactive';page.video.onerror();
+  // A final dataavailable event may arrive between error and stop.
+  const tail=new Blob([new Uint8Array(23)],{type:'video/mp4'});
+  page.video.ondataavailable({data:tail});page.video.onstop();
+  page.silence(2);page.tick(2000);
+  assert.equal(page.ui.record.title,'停止录制');
+  await page.recorder.end();
+  assert.equal(page.files.find(f=>f.type==='video/mp4')?.size,part.size+tail.size);
+  assert.equal(page.files.find(f=>f.type==='audio/wav')?.size,44+2*48000*2);
+  const notes=page.ui.recordList.children[0].children.filter(n=>n.className==='takeNote');
+  assert.match(notes.map(n=>n.textContent).join(''),/视频.*(不完整|中断)/);
+});
+
+test('a hidden page stops by default and cannot start a new take even with background recording allowed',async()=>{
+  const page=recorderPage();
+  await page.start('sound');
+  page.silence(1);page.hide();await flush();
+  assert.equal(page.files.length,1);
+  assert.equal(page.files[0].size,44+48000*2);
+  page.recorder.setStopOnHide(false);
+  page.hide();page.recorder.startOnAnswer('video');await flush();
+  assert.equal(page.video,undefined);
+  assert.equal(page.files.length,1);
+});
+
+test('only a desktop demo retains the chosen source on hide and releases stale frames on a change',async()=>{
+  let stops=0,closed=0;
+  const source={sharing:true,demo:true,track:{clone:()=>({stop(){stops++;}})}};
+  const page=recorderPage(source);
+  const queue=[];
+  page.window.MediaStreamTrackProcessor=class {
+    constructor(){
+      this.readable={getReader:()=>({
+        read:()=>new Promise(resolve=>queue.push(resolve)),cancel:async()=>{}
+      })};
+    }
+  };
+  await page.start('film');page.hide();
+  assert.equal(page.video.state,'recording');
+  assert.equal(page.frame.sharing,true);
+  const value={close(){closed++;}};
+  queue.shift()({value});await flush();
+  assert.equal(page.frame.frame,value);
+  source.sharing=false;
+  page.recorder.sourceChanged();
+  assert.equal(page.frame.sharing,false);assert.equal(page.frame.frame,null);
+  assert.equal(stops,1);assert.equal(closed,1);
+  queue.shift()({value:{close(){closed++;}}});await flush();
+  assert.equal(closed,2);assert.equal(page.frame.frame,null);
+  await page.recorder.end();
+  for(const [device,demo] of [['phone',true],['desktop','true']]){
+    const other=recorderPage({demo},device);
+    await other.start('film');other.hide();await flush();
+    assert.equal(other.video.state,'inactive');
+  }
+});
+
+test('allowing background recording preserves the take but hides footage and still finalizes on hangup',async()=>{
+  const page=recorderPage();
+  await page.start('film');
+  assert.equal(page.frame.sharing,true);
+  page.video.ondataavailable({data:new Blob(['fixture'],{type:'video/mp4'})});
+  page.recorder.setStopOnHide(false);
+  page.ui.preview.dataset.facing='screen';
+  page.hide();
+  assert.equal(page.frame.sharing,false,'redraw immediately before background timers can be throttled');
+  page.tick(10000);
+  assert.equal(page.video.state,'recording');
+  assert.equal(page.files.length,0);
+  page.silence(1);
+  await page.recorder.end();
+  assert.equal(page.video.state,'inactive');
+  assert.equal(page.files.length,2);
+});
+
+test('an interrupted audio device still finalizes a background take',async()=>{
+  const page=recorderPage();
+  page.recorder.setStopOnHide(false);
+  await page.start('sound');
+  page.hide();page.tick(1000);
+  assert.equal(page.ui.record.title,'停止录制');
+  page.silence(1);page.ctx.state='interrupted';page.tick(1000);await flush();
+  assert.equal(page.files.length,1);
+  assert.equal(page.files[0].size,44+48000*2);
+});
+
 test('film chooses the visible call state, respects CC, mirror and camera off, stops only its own track',()=>{
   let frame,closeCount=0,draws=[],text=[],mirrors=0;
   const noop=()=>{};
@@ -87,4 +288,84 @@ test('film chooses the visible call state, respects CC, mirror and camera off, s
   assert.ok(draws.includes(avatar));assert.ok(!draws.includes(preview));
   live.sharing=false;live.muted=true;draws=[];frame();
   assert.ok(!draws.includes(preview));assert.ok(text.includes('麦克风已静音'));film.close();assert.equal(closeCount,1);
+});
+
+function demoFilm(t,demo=true){
+  const canvases=[],draws=[],text=[],noop=()=>{};
+  let mirrors=0;
+  const ctx=new Proxy({
+    createLinearGradient:()=>({addColorStop:noop}),createRadialGradient:()=>({addColorStop:noop}),
+    drawImage:(img,...args)=>{if(img.closed)throw Error('expired frame');draws.push([img,...args]);},
+    fillText:(value,x,y)=>text.push({value,x,y}),measureText:value=>({width:value.length*32}),
+    scale:(x,y)=>{if(x===-1&&y===1)mirrors++;}
+  },{get:(obj,key)=>obj[key]??noop});
+  const document={createElement(){
+    const canvas={getContext:()=>ctx,captureStream:()=>({getVideoTracks:()=>[{stop:noop}]})};
+    canvases.push(canvas);return canvas;
+  }};
+  const window={};
+  runInNewContext(file('live-film.js'),{window,document,clearInterval:noop});
+  const avatar={complete:true,naturalWidth:1180,naturalHeight:490};
+  const preview={readyState:2,videoWidth:1920,videoHeight:1080,dataset:{facing:'screen'}};
+  const live={sharing:true,elapsed:10,clock:'00:10',muted:false,level:.1,caption:''};
+  const film=window.AstraCallFilm({avatar,preview,demo,state:()=>live});
+  t.after(()=>film.close());
+  return {preview,live,canvas:canvases[0],draw(){
+    draws.length=text.length=mirrors=0;film.redraw();
+    assert.deepEqual(draws[0],[canvases[1],0,0],'erase the previous source before drawing a new frame');
+    return {sources:draws.slice(1).filter(([img])=>img!==avatar),text,mirrors,
+      portrait:draws.some(([img,,,width])=>img===avatar&&width>720)};
+  }};
+}
+
+test('only an explicit demo draws the full selected screen, with captions outside it and no mirroring',t=>{
+  for(const value of [false,'true']){
+    const normal=demoFilm(t,value);
+    normal.live.frame={displayWidth:1920,displayHeight:1080};
+    assert.deepEqual([normal.canvas.width,normal.canvas.height],[720,1280]);
+    assert.deepEqual(normal.draw().sources,[]);
+  }
+  const {preview,canvas,live,draw}=demoFilm(t);
+  assert.deepEqual([canvas.width,canvas.height],[1920,1080]);
+  live.caption='你　看这里\nAstra　最后一行';
+  const screen=draw();
+  assert.deepEqual(screen.sources,[[preview,96,0,1728,972]]);
+  assert.equal(screen.mirrors,0);
+  for(const value of ['看这里','最后一行']){
+    const row=screen.text.find(line=>line.value===value);
+    assert.ok(row&&row.y>972&&row.y<1080);
+  }
+  live.caption='你　看这里\nAstra　'+'长'.repeat(44)+'尾';
+  assert.ok(draw().text.some(row=>row.value==='…'+'长'.repeat(42)+'尾'));
+  live.caption='';
+  preview.readyState=0; // A backgrounded preview can pause while an authorized frame is available.
+  live.frame={displayWidth:1000,displayHeight:1000};
+  const square=draw();
+  assert.deepEqual(square.sources,[[live.frame,474,0,972,972]]);
+  assert.equal(square.mirrors,0);
+  assert.ok(!square.text.some(line=>line.value==='最后一行'));
+  live.frame={width:2560,height:960};
+  assert.deepEqual(draw().sources,[[live.frame,0,126,1920,720]]);
+});
+
+test('demo switches between one active source and Astra, never reusing a revoked or unavailable frame',t=>{
+  const {preview,live,draw}=demoFilm(t);
+  live.frame={width:1280,height:720};
+  assert.equal(draw().sources[0][0],live.frame);
+  function expectPortrait(){
+    const view=draw();
+    assert.deepEqual(view.sources,[]);
+    assert.ok(view.portrait);
+  }
+  live.sharing=false;expectPortrait();
+  live.sharing=true;live.frame.closed=true;expectPortrait();
+  live.frame=null;preview.readyState=1;expectPortrait();
+  preview.readyState=2;preview.dataset.facing='user';
+  const face=draw();
+  assert.equal(face.mirrors,1);
+  assert.deepEqual(face.sources,[[preview,96,0,1728,972]]);
+  preview.dataset.facing='environment';assert.equal(draw().mirrors,0);
+  delete preview.dataset.facing;expectPortrait();
+  preview.dataset.facing='screen';assert.equal(draw().mirrors,0);
+  live.sharing=false;expectPortrait();
 });

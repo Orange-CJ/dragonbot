@@ -153,7 +153,7 @@ function Write-State([string]$phase) {
     } catch {}
 }
 $script:statNames='handled','bubbles','multiReply','webMode','searches','searchEngine','exaCalls','webCalls','calls','tokens','notes','turns','contextTurns','contextChars','contextWindow','contextTrigger','estimatedHistory','summaryTurns','compressions','lastInput','lastCached','lastWritten','lastTurns','lastMode','allInput','allCached','allWritten','temporary','summaryFailed','retrieval','hits','proactive','waiting','pushed','pushLimit','browsed','browseLimit','browseEnabled','result','code','browsePreference','voiceChoice','callMode','cameraMode','autoRecord','hasSilver','hasFrost','hasSugar','biliEnabled','biliSharing','biliReplies','biliComments','biliCount'
-$script:statNames+=@('callMinutes','topicsEnabled','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')
+$script:statNames+=@('callMinutes','topicsEnabled','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa','stopOnHide')
 $script:statNames+=@('qqVoice','qqVoiceReady','qqVoiceCaption','qqVoiceIssue','qqVoicePhase')
 # Keep the usual Windows caption behavior while drawing the header into the title bar.
 $chrome=[Windows.Shell.WindowChrome]::new()
@@ -250,6 +250,7 @@ function Set-Available {
     $canEdit=$script:connected -and $script:hasReport -and (!$script:pendingUpdate -or $savingTime) -and $script:state -notin $script:working
     foreach($control in $script:preferences){$control.IsEnabled=$canEdit}
     $uiTopicsEnabled.IsEnabled=$canEdit
+    $uiStopOnHide.IsEnabled=$canEdit
     foreach($picker in $script:callPickers){
         $picker.IsEnabled=$canEdit -and $picker.Items.Count -gt 0
     }
@@ -292,11 +293,12 @@ function Sync-Statistics {
     $uiBiliPost.IsChecked=[bool]$s.biliComments
     $uiProactive.IsChecked=[bool]$s.proactive
     $uiMulti.IsChecked=[bool]$s.multiReply
-    $script:syncVoiceSwitches=$true
+    $script:syncPreferenceSwitches=$true
     try{
         $uiQQVoice.IsChecked=[bool]$s.qqVoice
         $uiQQVoiceCaption.IsChecked=$s.qqVoiceCaption -ne $false
-    }finally{$script:syncVoiceSwitches=$false}
+        $uiStopOnHide.IsChecked=![object]::Equals($s.stopOnHide,$false)
+    }finally{$script:syncPreferenceSwitches=$false}
     $uiBrowse.IsChecked=if($null -eq $s.browsePreference){[bool]$s.browseEnabled}else{[bool]$s.browsePreference}
     $uiWebAuto.IsChecked=$s.webMode -eq 'auto'
     $uiWebManual.IsChecked=$s.webMode -eq 'manual'
@@ -827,7 +829,7 @@ function Update-LiveButtons {
     $busy=$script:callPhase -in @('opening','ready','connecting','active')
     $uiLiveOverviewTitle.Text=if($busy){'下次通话偏好'}else{'通话偏好'}
     if(!$busy -and $script:stats.callMinutes){$uiLiveLimit.Text="最长 $($script:stats.callMinutes) 分钟"}
-    $uiCallSettingsHint.Text=if($busy){'时长、搭话和中日语声线下次拨打时生效'}else{'自动保存，下次拨打时生效'}
+    $uiCallSettingsHint.Text=if($busy){'时长、搭话、后台录制和中日语声线下次拨打时生效'}else{'自动保存，下次拨打时生效'}
     foreach($button in @($uiDesktopVoice,$uiDesktopVideo,$uiLiveStart)){
         $button.Visibility=if($busy){'Collapsed'}else{'Visible'}
         $button.IsEnabled=$script:connected -and !$busy -and $script:hasReport -and !$script:pendingDesktop -and !$script:pendingUpdate
@@ -1041,6 +1043,7 @@ function Receive-State($item) {
         elseif($script:pendingName -eq 'callMode'){Show-Feedback '回复方式已保存，下次接通时生效'}
         elseif($script:pendingName -eq 'cameraMode'){Show-Feedback '镜头设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -eq 'autoRecord'){Show-Feedback '录制设置已保存，下次打开通话邀请时生效'}
+        elseif($script:pendingName -eq 'stopOnHide'){Show-Feedback '后台录制设置已保存，下次新建通话时生效'}
         elseif($script:pendingName -in @('callMinutes','topicsEnabled','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')){Show-Feedback '通话设置已保存，下次拨打时生效'}
         else{Show-Feedback '设置已保存，下一条消息生效'}
         $script:pendingName=''
@@ -1146,6 +1149,7 @@ function Start-Bridge([bool]$fresh) {
   foreach($choice in $script:preferences){$choice.IsChecked=$false}
   $uiQQVoice.IsChecked=$false
   $uiQQVoiceCaption.IsChecked=$true
+  $uiStopOnHide.IsChecked=$true
   $uiQQVoiceName.Text='日语声线'
   $uiQQVoiceHint.Text='连接后可设置日语语音回复'
   $uiQQVoiceHint.Foreground=$window.FindResource('Muted')
@@ -1323,14 +1327,19 @@ $uiBrowse.Add_Click({Send-Preference 'browsePreference' ([bool]$uiBrowse.IsCheck
 $uiMulti.Add_Click({Send-Preference 'multiReply' ([bool]$uiMulti.IsChecked)})
 # The WPF accessibility toggle changes IsChecked without raising Click.
 # Handle both input paths once, excluding refreshes and failed-write rollback.
-function Set-QQVoiceSwitch($sender){
-    if($script:syncVoiceSwitches -or !$script:hasReport -or !$sender.IsEnabled){return}
-    $name=if($sender -eq $uiQQVoice){'qqVoice'}else{'qqVoiceCaption'}
+function Set-PreferenceSwitch($sender){
+    if($script:syncPreferenceSwitches -or !$script:hasReport -or !$sender.IsEnabled){return}
+    $name=switch($sender.Name){
+        'QQVoice' {'qqVoice'}
+        'QQVoiceCaption' {'qqVoiceCaption'}
+        'StopOnHide' {'stopOnHide'}
+        default {return}
+    }
     Send-Preference $name ([bool]$sender.IsChecked)
 }
-foreach($field in @($uiQQVoice,$uiQQVoiceCaption)){
-    $field.Add_Checked({param($sender,$e) Set-QQVoiceSwitch $sender})
-    $field.Add_Unchecked({param($sender,$e) Set-QQVoiceSwitch $sender})
+foreach($field in @($uiQQVoice,$uiQQVoiceCaption,$uiStopOnHide)){
+    $field.Add_Checked({param($sender,$e) Set-PreferenceSwitch $sender})
+    $field.Add_Unchecked({param($sender,$e) Set-PreferenceSwitch $sender})
 }
 $uiQQVoiceSettings.Add_Click({Show-View 'LiveOptions';$uiViewport.ScrollToEnd()})
 $uiWebAuto.Add_Click({Send-Preference 'webMode' 'auto'})

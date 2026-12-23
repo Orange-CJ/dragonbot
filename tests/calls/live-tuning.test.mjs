@@ -12,7 +12,7 @@ import {tunnelLifetime} from '../../src/calls/live-tunnel.mjs';
 import {createCalls} from '../../src/calls/live.mjs';
 
 const voices=[{id:'iro'},{id:'alto'},{id:'luna'}];
-const prefs={callMinutes:37,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,ttsZh:'alto',ttsJa:'luna'};
+const prefs={callMinutes:37,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,ttsZh:'alto',ttsJa:'luna',stopOnHide:false};
 function sandbox(t){
   const folder=mkdtempSync(join(tmpdir(),'astra-calls-'));
   t.after(()=>rmSync(folder,{recursive:true,force:true}));
@@ -32,6 +32,11 @@ test('Call times accept all whole values in their range, with no implicit text o
   }
   for(const name of ['__proto__','toString','constructor','voicePath','referenceSha256'])assert(!acceptsCallOption(name,'iro',voices));
   assert(!acceptsCallOption('topicsEnabled',1));
+  assert.equal(defaults.stopOnHide,true);
+  for(const wrong of [0,1,null,'false','off',{},[]]){
+    assert(!acceptsCallOption('stopOnHide',wrong));
+    assert.equal(callOptions({stopOnHide:wrong}).stopOnHide,true);
+  }
   assert.deepEqual(topicPolicy(),{enabled:true,quietMs:6000,intervalMs:30000,cooldownMs:30000,limit:30});
   assert.equal(topicPolicy({topicInterval:15},3600000).limit,240);
   assert.deepEqual(topicPolicy(prefs,37*60000),{enabled:false,quietMs:7000,intervalMs:23000,cooldownMs:83000,limit:97});
@@ -126,7 +131,8 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
     };
     const post=await next('ja');
     saved={...defaults,callMinutes:5};
-    const data=await post('check',{callMinutes:60,topicCooldown:0});
+    const data=await post('check',{callMinutes:60,topicCooldown:0,stopOnHide:true});
+    assert.equal(data.stopOnHide,false);
     assert.equal(data.duration,37*60000);
     assert.equal(data.remaining,5*60000);
     assert.deepEqual(data.topics,topicPolicy(prefs,data.duration));
@@ -151,7 +157,9 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
     }
     time++;
     const second=await next('zh');
-    assert.equal((await second('check')).duration,300000);
+    const fresh=await second('check',{stopOnHide:false});
+    assert.equal(fresh.duration,300000);
+    assert.equal(fresh.stopOnHide,true);
     assert.deepEqual(spawned.at(-1),['zh','iro',true]);
   });
 }

@@ -108,7 +108,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     let prefs;
     try{prefs=callTuning()??defaults;}catch{prefs=defaults;}
     const duration=maxDuration??(acceptsCallOption('callMinutes',prefs.callMinutes)?prefs.callMinutes*minutes:callMs);
-    return {duration,topics:topicPolicy(prefs,duration),checked:new Map(),
+    return {duration,topics:topicPolicy(prefs,duration),stopOnHide:prefs.stopOnHide!==false,checked:new Map(),
       voices:{zh:prefs.ttsZh??'iro',ja:prefs.ttsJa??'iro'}};
   }
   function supports(c,language){
@@ -248,7 +248,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       return setTimeout(()=>{if(active(c))stop();},120).unref();
     }
     if(path==='/api/check')return end(res,200,{remaining:c.deadline-now(),duration:c.duration,topics:c.topics,video:c.video,...(c.desktop?{desktop:true}:{}),
-      autoRecord:suggestedRecording(),autoCamera:settings(c).autoCamera,
+      autoRecord:suggestedRecording(),stopOnHide:c.stopOnHide,autoCamera:settings(c).autoCamera,
       hybrid:supports(c,'ja'),chinese:supports(c,'zh'),...(converterAvailable()?{conversion:true}:{}),
       preferred:c.preferred,revision:c.warmRevision});
     if(path==='/api/warm'){

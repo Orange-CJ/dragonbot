@@ -744,7 +744,7 @@
           </Border>
         </StackPanel>
         <StackPanel Name="LiveOptionsView" Visibility="Collapsed">
-          <Grid Margin="0,0,0,8" Height="32">
+          <Grid Margin="0,0,0,6" Height="32">
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
               <Button Name="BackToCall" Style="{StaticResource Plain}" Foreground="#6756BC" Padding="5,3" Height="30" AutomationProperties.Name="返回通话中心">
                 <StackPanel Orientation="Horizontal">
@@ -758,10 +758,10 @@
             </StackPanel>
                   <Button Name="VoicePersona" Style="{StaticResource Plain}" HorizontalAlignment="Right" Padding="8,3" Height="27" Foreground="#6453AF" Content="编辑语音人格" ToolTip="只改变通话时的语气和接话方式。用 UTF-8 保存，下一通生效。"/>
           </Grid>
-          <Border Style="{StaticResource Card}" Padding="19,12">
+          <Border Style="{StaticResource Card}" Padding="19,10,19,6">
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="10"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="8"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <TextBlock Text="最长通话" Style="{StaticResource Label}" VerticalAlignment="Center"/>
@@ -801,9 +801,28 @@
                   </Grid>
                 </Border>
               </Grid>
+              <Grid Grid.Row="3" Grid.ColumnSpan="3" Margin="0,5,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock Text="切到后台停止录制" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Name="StopOnHideHint" VerticalAlignment="Center" Margin="16,0,10,0">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock" BasedOn="{StaticResource Small}">
+                      <Setter Property="Text" Value="切换标签页或最小化时停录。电脑演示模式下继续录制。"/>
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsChecked, ElementName=StopOnHide}" Value="False">
+                          <Setter Property="Text" Value="后台继续录音。普通视频显示头像，演示模式保留分享画面。"/>
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
+                <CheckBox Grid.Column="2" Name="StopOnHide" Style="{StaticResource Switch}" IsChecked="True"
+                          AutomationProperties.Name="切到后台停止录制" AutomationProperties.HelpText="{Binding Text, ElementName=StopOnHideHint}"
+                          ToolTipService.ShowOnDisabled="True" ToolTip="下次通话生效，手动和自动录制都适用。电脑通话页开启演示模式后，当前分享的画面也会录入视频。系统仍可能暂停后台网页。"/>
+              </Grid>
             </Grid>
           </Border>
-          <Border Style="{StaticResource Card}" Padding="19,9,19,14" Margin="0,10,0,0">
+          <Border Style="{StaticResource Card}" Padding="19,7,19,10" Margin="0,8,0,0">
             <StackPanel>
               <Grid>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -829,7 +848,7 @@
               </Grid>
             </StackPanel>
           </Border>
-          <Border Style="{StaticResource Card}" Padding="19,13" Margin="0,10,0,0">
+          <Border Style="{StaticResource Card}" Padding="19,10" Margin="0,8,0,0">
             <StackPanel>
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>
@@ -856,7 +875,7 @@
                   </Button>
                 </Grid>
               </Grid>
-              <Border Style="{StaticResource Rule}" Margin="0,11"/>
+              <Border Style="{StaticResource Rule}" Margin="0,8"/>
                 <StackPanel Orientation="Horizontal" Margin="0,0,0,0">
                   <TextBlock VerticalAlignment="Center" FontSize="14" FontWeight="SemiBold" Text="原生声线" Width="76"/>
                   <Border CornerRadius="9" Padding="3" Background="#F1F0F7" VerticalAlignment="Center">

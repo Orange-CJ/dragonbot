@@ -1,8 +1,9 @@
 'use strict';
-// The recorder receives only the current, already-visible call. Never read
-// the address bar, invitation, other apps, or a camera that is not shared.
-window.AstraCallFilm=function({avatar,preview,state}){
-  const W=720,H=1280,fps=20;
+// Only the caller's current shared source can enter a take. A desktop demo
+// opts in to screen frames for this take; regular videos remain camera-only.
+window.AstraCallFilm=function({avatar,preview,state,demo=false}){
+  const wide=demo===true,W=wide?1920:720,H=wide?1080:1280,fps=20;
+  const stageH=H-108; // Leave a fixed caption rail so the shared view never jumps.
   const make=()=>Object.assign(document.createElement('canvas'),{width:W,height:H});
   const canvas=make(),sky=make(),g=canvas.getContext('2d',{alpha:false}),b=sky.getContext('2d',{alpha:false});
   if(!g||!b||!canvas.captureStream)throw Error('canvas');
@@ -25,7 +26,7 @@ window.AstraCallFilm=function({avatar,preview,state}){
     const gradient=b.createLinearGradient(0,0,120,H);
     gradient.addColorStop(0,'#10142a');gradient.addColorStop(.5,'#272548');gradient.addColorStop(1,'#0c1228');
     b.fillStyle=gradient;b.fillRect(0,0,W,H);
-    const glow=b.createRadialGradient(359,394,20,362,412,560);
+    const glow=b.createRadialGradient(W/2-1,394,20,W/2+2,412,wide?1020:560);
     glow.addColorStop(0,'#9795d870');glow.addColorStop(1,'#4c4e9000');
     b.fillStyle=glow;b.fillRect(0,0,W,H);
     for(let i=0;i<143;i++){
@@ -33,10 +34,10 @@ window.AstraCallFilm=function({avatar,preview,state}){
       disc(b,x,y,.55+(i%7)/5);b.fillStyle=i%3?'#d1ceff53':'#f9f8ff94';b.fill();
     }
     for(const [x,y,r] of [[611,171,9],[99,749,8],[62,304,5],[593,1094,7],[242,1207,4]]){
-      star(b,x,y,r,'#dedfffbd');
+      star(b,x*W/720,y*H/1280,r,'#dedfffbd');
     }
     for(let n=0;n<4;n++){
-      b.beginPath();b.ellipse(350,465,875+n*17,509+n*20,-.72,0,Math.PI*2);
+      b.beginPath();b.ellipse(W/2-10,465,(wide?1240:875)+n*17,509+n*20,-.72,0,Math.PI*2);
       b.lineWidth=1;b.strokeStyle='#ccceff19';b.stroke();
     }
   }
@@ -76,8 +77,38 @@ window.AstraCallFilm=function({avatar,preview,state}){
       g.strokeStyle='#f6f3ff77';g.lineWidth=3;g.stroke();
     }finally{g.restore();}
   }
-  // Only the caption text visible in this take is eligible. Split by glyph
-  // width so Chinese, Japanese and Latin names fit the same portrait frame.
+  // Draw one authorized source without cropping any screen pixels. The
+  // recorder owns background frames; never cache one across source changes.
+  function sharedView({sharing,frame}){
+    const facing=preview.dataset.facing;
+    if(!sharing||!['screen','user','environment'].includes(facing))return false;
+    if(!frame&&preview.readyState<2)return false;
+    const width=frame?(frame.displayWidth??frame.width):preview.videoWidth;
+    const height=frame?(frame.displayHeight??frame.height):preview.videoHeight;
+    if(!(width>0&&height>0))return false;
+    const scale=Math.min(W/width,stageH/height);
+    const w=Math.max(1,Math.round(width*scale)),h=Math.max(1,Math.round(height*scale));
+    g.save();
+    try{
+      if(facing==='user'){g.translate(W,0);g.scale(-1,1);}
+      g.imageSmoothingQuality='high';
+      g.drawImage(frame??preview,Math.round((W-w)/2),Math.round((stageH-h)/2),w,h);
+      return true;
+    }catch{return false;}
+    finally{g.restore();}
+  }
+  // On a long live transcript, keep a full trailing line instead of showing
+  // just the last few characters when the next line starts.
+  function tailLine(text,width){
+    let line='';
+    for(const ch of Array.from(text).reverse()){
+      if(g.measureText('…'+ch+line).width>width)break;
+      line=ch+line;
+    }
+    return '…'+line;
+  }
+  // Only user-visible captions are eligible. Split by glyph width so Chinese,
+  // Japanese and Latin names fit the same frame.
   let lastWords='',layout=[];
   function captions(text){
     if(text!==lastWords){
@@ -87,19 +118,34 @@ window.AstraCallFilm=function({avatar,preview,state}){
         const who=block.startsWith('你　')?'你':'Astra';
         const value=block.replace(/^(?:你|Astra)　/u,'');
         const font=(who==='你'?'400 31px ':'500 35px ')+fonts;
-        const lines=[];let line='';g.font=font;
+        const lines=[],width=wide?1420:535;let line='';g.font=font;
         for(const ch of value){
-          if(line&&g.measureText(line+ch).width>535){lines.push(line);line='';}
+          if(line&&g.measureText(line+ch).width>width){lines.push(line);line='';}
           line+=ch;
         }
         if(line)lines.push(line);
-        const max=chunks.length>1?3:6;
+        const max=(wide?2:6)/chunks.length;
         if(lines.length>max){
-          lines.splice(0,lines.length-max);
-          lines[0]='…'+Array.from(lines[0]).slice(1).join('');
+          if(wide){
+            const head=lines.splice(0,lines.length-max+1).join('');
+            lines.unshift(tailLine(head,width));
+          }else{
+            lines.splice(0,lines.length-max);
+            lines[0]='…'+Array.from(lines[0]).slice(1).join('');
+          }
         }
         if(lines.length)layout.push({who,lines,font});
       }
+    }
+    if(wide){
+      const rows=layout.reduce((n,block)=>n+block.lines.length,0);
+      let y=stageH+54-(rows-1)*23;
+      for(const {who,lines,font} of layout){
+        const mine=who==='你';
+        write(who,258,y,'500 24px '+fonts,mine?'#9cdcde':'#c8c2ff');
+        for(const line of lines){write(line,348,y,font,mine?'#d9dbea':light);y+=46;}
+      }
+      return;
     }
     const h=layout.reduce((n,{lines})=>n+lines.length*47+22,0);
     if(!h)return;
@@ -112,11 +158,36 @@ window.AstraCallFilm=function({avatar,preview,state}){
       y+=22;
     }
   }
+  function waveform(x,y,elapsed,level,count,step){
+    g.lineCap='round';g.strokeStyle='#d8d8ff';g.lineWidth=5;
+    for(let i=-count;i<=count;i++){
+      const a=Math.abs(i)/(count+1),amp=Math.sin(elapsed*7.1+i*1.2);
+      const h=1.5+(1-a*a)*(2+level*22)*(.62+.38*amp);
+      g.beginPath();g.moveTo(x+i*step,y-h);g.lineTo(x+i*step,y+h);g.stroke();
+    }
+  }
+  function landscape(s){
+    const y=stageH+54;
+    if(!sharedView(s)){
+      g.save();g.translate(W/2-360,stageH/2-450);
+      portrait(s.elapsed,s.level);g.restore();
+    }
+    g.fillStyle='#0c1028ed';g.fillRect(0,stageH,W,H-stageH);
+    g.fillStyle='#c9ceff3d';g.fillRect(0,stageH,W,1);g.fillRect(229,y-30,1,60);
+    face(60,y,36);
+    write('Astra',117,y-15,'normal 36px Georgia,serif');
+    write(s.clock,119,y+22,'500 21px '+fonts,accent);
+    if(s.muted)write('已静音',1840,y,'500 23px '+fonts,accent,'center');
+    else waveform(1840,y,s.elapsed,s.level,6,8);
+    captions(s.caption);
+  }
   function render(){
-    const {sharing,elapsed,clock,muted,caption,level}=state();
-    // The screen track is for Live only. Never composite it into the saved film.
-    const picture=sharing&&preview.dataset.facing!=='screen'&&preview.videoWidth>0&&preview.videoHeight>0&&preview.readyState>=2;
+    const s=state();
+    // Start every frame with a clean canvas, even while switching sources.
     g.drawImage(sky,0,0);
+    if(wide)return landscape(s);
+    const {sharing,elapsed,clock,muted,caption,level}=s;
+    const picture=sharing&&preview.dataset.facing!=='screen'&&preview.videoWidth>0&&preview.videoHeight>0&&preview.readyState>=2;
     if(picture){
       face(69,70,33);
       write('Astra',119,70,'normal 45px Georgia,serif');
@@ -129,14 +200,7 @@ window.AstraCallFilm=function({avatar,preview,state}){
     write(clock,674,70,'500 27px '+fonts,accent,'right');
     const y=caption?820:925;
     if(muted)write('麦克风已静音',360,y,'500 24px '+fonts,accent,'center');
-    else{
-      g.lineCap='round';g.strokeStyle='#d8d8ff';g.lineWidth=5;
-      for(let i=-17;i<=17;i++){
-        const a=Math.abs(i)/18,amp=Math.sin(elapsed*7.1+i*1.2);
-        const h=1.5+(1-a*a)*(2+level*22)*(.62+.38*amp);
-        g.beginPath();g.moveTo(360+i*10,y-h);g.lineTo(360+i*10,y+h);g.stroke();
-      }
-    }
+    else waveform(360,y,elapsed,level,17,10);
     captions(caption);
   }
   render();
@@ -144,7 +208,7 @@ window.AstraCallFilm=function({avatar,preview,state}){
   const [track]=stream.getVideoTracks();
   if(!track)throw Error('no video');
   let timer;
-  return {track,start(failed){
+  return {track,redraw(){render();track.requestFrame?.();},start(failed){
     render();
     timer=setInterval(()=>{
       try{if(track.readyState==='ended')throw Error('ended');render();}

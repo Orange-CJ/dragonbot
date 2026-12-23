@@ -225,6 +225,12 @@ body[data-mode=ready] h1{font-size:28px;margin-top:28px}
 }
 #recordPreference{min-height:47px;margin:-4px 0 3px}
 #recordPreference .setting svg{color:#ffb3c1}
+#demoPreference{gap:12px;padding-block:8px;text-align:left}
+#demoPreference .setting{align-items:flex-start}
+#demoPreference svg{margin-top:2px}
+#demoPreference .toggle{flex:none}
+#demoHint{display:block;color:var(--muted);font-size:12px;letter-spacing:0;line-height:1.5;margin-top:3px}
+#demoPreference:has(input:checked) svg{color:#bcf5e8}
 body[data-mode=ready][data-autorecord=on] #styles+.option{min-height:53px}
 @media(max-height:700px){
   #recordPreference{min-height:42px;margin:-2px 0 0}
@@ -278,6 +284,8 @@ body[data-device=desktop] #status:empty{min-height:0}
   body[data-device=desktop] #styles:not([hidden])+.option{margin-top:5px}
   body[data-device=desktop] .primary{margin-top:12px;min-height:46px}
   body[data-device=desktop] #viewfinder{height:clamp(145px,45vh,230px)}
+  body[data-device=desktop][data-mode=ready] .preference{min-height:38px}
+  body[data-device=desktop][data-mode=ready] #demoPreference{padding-block:3px}
 }
 
 /* Preserve the three default choices when the optional converter is absent. */

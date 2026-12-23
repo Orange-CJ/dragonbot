@@ -7,13 +7,13 @@ window.AstraRecorder=function(read){
   const label=el('recordLabel'),hint=el('recordHint'),videoButton=el('filmStart'),audioButton=el('soundStart');
   const takes=[],modules=new WeakMap(),readyModules=new WeakSet();
   const videoPossible=!!(window.MediaRecorder&&window.AstraCallFilm&&window.HTMLCanvasElement?.prototype.captureStream);
-  const limit=160*1024*1024;
+  let stopOnHide=true;
   let active,starting,stopping,seq=0,noticeTimer,markTimer,view='list',focusBefore;
   const pad=n=>String(n).padStart(2,'0');
   const stamp=ms=>pad(Math.floor(ms/60000))+':'+pad(Math.floor(ms/1000)%60);
-  const memory=()=>takes.reduce((n,t)=>n+(t.audio?.size||0)+(t.video?.size||0),0);
   const onCall=()=>document.body.dataset.mode==='active';
   const completed=()=>document.body.dataset.mode==='ended';
+  const demoMode=()=>document.body.dataset.device==='desktop'&&read().demo===true;
   function notify(message){
     clearTimeout(noticeTimer);
     const toast=el('recordNotice');toast.textContent=message;toast.hidden=false;
@@ -35,7 +35,6 @@ window.AstraRecorder=function(read){
     if(!modal.hidden){
       el('recordModes').hidden=busy||!onCall()||view==='take';
       videoButton.hidden=!videoPossible||!read().ctx?.createMediaStreamDestination;
-      audioButton.disabled=videoButton.disabled=memory()>=limit-4*1024*1024;
       el('recordHeading').textContent=busy?'正在整理':view==='take'?'保存录制':onCall()?'录制通话':'通话录制';
     }
   }
@@ -113,9 +112,11 @@ window.AstraRecorder=function(read){
     modal.hidden=false;view=detail?'take':'list';
     document.querySelector('main').setAttribute('inert','');
     update();
-    hint.textContent=message||(onCall()?
-      (audioButton.disabled?'请先下载并移除之前的片段。':videoButton.hidden?'当前浏览器可以单独录音。':(document.body.dataset.device==='desktop'?'只录摄像头画面。共享屏幕时显示 Astra 头像。':'视频里会显示你分享的镜头，关闭镜头后显示 Astra 头像。')):
-      '通话已结束，记得保存喜欢的片段。');
+    const detailHint=videoButton.hidden?'当前浏览器可以单独录音。':document.body.dataset.device==='desktop'?
+      '只录摄像头画面。共享屏幕时显示 Astra 头像。':'关闭镜头后，视频里会显示 Astra 头像。';
+    hint.textContent=message||(!onCall()?'通话已结束，记得保存喜欢的片段。':
+      demoMode()?'演示模式下，视频会录入当前镜头或共享画面。切到后台不会停录。':
+      detailHint+(stopOnHide?'切到后台会停录。':'切到后台会继续录音。'));
     renderList();sheet.scrollTop=0;sheet.focus({preventScroll:true});
   }
   el('recordClose').onclick=dismiss;
@@ -148,14 +149,21 @@ window.AstraRecorder=function(read){
   }
   function pcm(job,worklet){
     const {ctx,output}=job;
-    const queue=[],silent=ctx.createGain();
+    // Seal small batches into browser-managed blobs throughout the call. A
+    // long recording no longer keeps every PCM array on the JS heap or
+    // needs a second full-size buffer when the WAV is assembled.
+    const parts=[],queue=[],silent=ctx.createGain();
     silent.gain.value=0;silent.connect(ctx.destination);
-    let samples=0,loud=false,node,done;
+    let samples=0,bytes=0,loud=false,node,done;
     const collect=chunk=>{
       if(!chunk?.length)return;
-      samples+=chunk.length;job.bytes+=chunk.byteLength;
+      samples+=chunk.length;bytes+=chunk.byteLength;
       if(!loud)loud=chunk.some(x=>Math.abs(x)>28);
       queue.push(chunk);
+      if(bytes>=1024*1024){
+        parts.push(new Blob(queue));
+        queue.length=0;bytes=0;
+      }
     };
     if(worklet){
       try{
@@ -185,8 +193,9 @@ window.AstraRecorder=function(read){
         node.port.onmessage=null;node.port.close();node.onprocessorerror=null;
       }else node.onaudioprocess=null;
       node.disconnect();silent.disconnect();
-      const audio=samples?toWav(queue,samples,ctx.sampleRate):null;
-      queue.length=0;
+      if(queue.length)parts.push(new Blob(queue));
+      const audio=samples?toWav(parts,samples,ctx.sampleRate):null;
+      parts.length=queue.length=0;
       return {audio,loud,duration:Math.round(samples*1000/ctx.sampleRate)};
     };
   }
@@ -222,21 +231,59 @@ window.AstraRecorder=function(read){
     for(const n of [job.input,job.mic,job.bot,job.output,job.meter])try{n?.disconnect();}catch{}
     job.node=null;
   }
+  // A hidden tab may pause its <video> or throttle the drawing timer. Read
+  // only the track already selected for this call. Retain at most one frame
+  // and close it on any change of source, visibility or recording state.
+  function followTrack(job){
+    job.unfollow?.();
+    if(!job.demo||document.visibilityState!=='hidden')return;
+    const {track,sharing}=read();
+    if(!sharing||!track||!window.MediaStreamTrackProcessor)return;
+    let reader,clone;
+    try{
+      clone=track.clone();
+      const source=new window.MediaStreamTrackProcessor({track:clone,maxBufferSize:1});
+      reader=source.readable.getReader();
+    }catch{clone?.stop();return;} // Regular canvas rendering is still available.
+    const release=job.unfollow=()=>{
+      if(job.unfollow!==release)return;
+      job.unfollow=null;
+      job.frame?.close();job.frame=null;
+      reader.cancel().catch(()=>{});clone.stop();
+    };
+    void (async()=>{
+      try{
+        while(job.unfollow===release){
+          const {value,done}=await reader.read();
+          if(done)break;
+          const now=read();
+          if(job.unfollow!==release||document.visibilityState!=='hidden'||!now.sharing||now.track!==track){
+            value.close();break;
+          }
+          job.frame?.close();job.frame=value;
+          job.redraw?.();
+        }
+      }catch{}finally{release();}
+    })();
+  }
   function video(job){
     const {ctx,output}=job;
-    const film=window.AstraCallFilm({avatar:el('avatar'),preview:el('preview'),
+    const film=window.AstraCallFilm({avatar:el('avatar'),preview:el('preview'),demo:job.demo,
       state:()=>{
         const s=read();
-        return {sharing:s.sharing&&document.visibilityState==='visible'&&!el('viewfinder').hidden,
+        const showing=s.sharing&&(job.demo||document.visibilityState==='visible')&&!el('viewfinder').hidden;
+        return {sharing:showing,frame:showing?job.frame:null,
           elapsed:(performance.now()-job.at)/1000,clock:el('clockText').textContent,muted:s.muted,level:job.level(),
           caption:s.captions&&!el('captions').hidden?el('captionText').textContent:''};
       }});
-    let sink,recorder,closed=false,stopped=false,failed=false,complete;
+    let sink,recorder,closed=false,stopped=false,complete;
     const chunks=[];
     const end=new Promise(r=>complete=r);
     function cleanup(){
       if(closed)return;
       closed=true;
+      job.unfollow?.();
+      job.redraw=null;
       film.close();
       if(sink){
         try{output.disconnect(sink);}catch{}
@@ -244,25 +291,25 @@ window.AstraRecorder=function(read){
       }
     }
     function fail(){
-      if(failed)return;
-      if(stopped){failed=true;complete();return;}
-      failed=true;job.lostVideo=true;
+      if(closed)return;
+      job.lostVideo=true;
       try{if(recorder?.state==='recording')recorder.stop();}catch{}
-      cleanup();complete();
+      // A final dataavailable can follow an error. Keep the chunks we
+      // received and keep recording the independent audio track.
+      cleanup();
       if(active===job)notify('视频中断，仍在录制双方声音');
     }
     try{
       sink=ctx.createMediaStreamDestination();output.connect(sink);
       const stream=new MediaStream([film.track,...sink.stream.getAudioTracks()]);
-      for(const type of ['video/mp4;codecs=avc1.42E01F,mp4a.40.2','video/mp4','video/webm;codecs=vp8,opus','video/webm','']){
+      const avc=job.demo?'avc1.42E028':'avc1.42E01F';
+      for(const type of ['video/mp4;codecs='+avc+',mp4a.40.2','video/mp4','video/webm;codecs=vp8,opus','video/webm','']){
         if(type&&MediaRecorder.isTypeSupported&&!MediaRecorder.isTypeSupported(type))continue;
         try{
-          const options=type?{mimeType:type,videoBitsPerSecond:2300000,audioBitsPerSecond:128000}:{};
+          const options=type?{mimeType:type,videoBitsPerSecond:job.demo?3400000:2300000,audioBitsPerSecond:128000}:{};
           const candidate=new MediaRecorder(stream,options);
-          candidate.ondataavailable=e=>{
-            if(e.data?.size&&!closed){chunks.push(e.data);job.bytes+=e.data.size;}
-          };
-          candidate.onstop=()=>{if(!stopped)fail();else complete();};
+          candidate.ondataavailable=e=>{if(e.data?.size)chunks.push(e.data);};
+          candidate.onstop=()=>{if(!stopped)fail();complete();};
           candidate.onerror=fail;
           candidate.start(1000);
           recorder=candidate;break;
@@ -270,16 +317,22 @@ window.AstraRecorder=function(read){
       }
       if(!recorder)throw Error('video');
       film.start(fail);
+      job.redraw=()=>{try{film.redraw?.();}catch{fail();}};
     }catch(e){fail();throw e;}
     return async()=>{
       stopped=true;
+      job.unfollow?.();
       let timeout;
       try{
         if(recorder.state!=='inactive')recorder.stop();
-        await Promise.race([end,new Promise(r=>timeout=setTimeout(r,4300))]);
-      }catch{failed=true;}
-      finally{clearTimeout(timeout);cleanup();}
-      if(!chunks.length||failed)return null;
+        await Promise.race([end,new Promise(r=>timeout=setTimeout(()=>{job.lostVideo=true;r();},4300))]);
+      }catch{job.lostVideo=true;}
+      finally{
+        clearTimeout(timeout);
+        recorder.ondataavailable=recorder.onstop=recorder.onerror=null;
+        cleanup();
+      }
+      if(!chunks.length)return null;
       const type=(chunks[0].type||recorder.mimeType||'video/mp4').split(';')[0].toLowerCase();
       return new Blob(chunks,{type});
     };
@@ -294,6 +347,7 @@ window.AstraRecorder=function(read){
     if(film?.size>0){
       const ext=film.type.includes('webm')?'webm':'mp4';
       take.video=new File([film],base+'.'+ext,{type:film.type});
+      if(job.lostVideo)notes.push('视频中断，文件可能不完整。请同时保存独立音频。');
     }else if(job.wantsVideo)notes.push('视频未能录成，请保存独立音频。');
     if(audio?.audio?.size>44){
       take.audio=new File([audio.audio],base+'.wav',{type:'audio/wav'});
@@ -337,7 +391,7 @@ window.AstraRecorder=function(read){
       const s=read();
       if(ticket.cancelled||starting!==ticket||!onCall()||ctx!==s.ctx||document.visibilityState!=='visible')return;
       if(ctx.state!=='running'||!s.localStream?.getAudioTracks().some(t=>t.readyState==='live'))throw Error('input');
-      const job={ctx,bytes:0,wantsVideo,at:performance.now()};
+      const job={ctx,wantsVideo,at:performance.now(),demo:demoMode()};
       try{
         mix(job,s);job.stopAudio=pcm(job,worklet);
       }catch(e){unmix(job);throw e;}
@@ -350,7 +404,6 @@ window.AstraRecorder=function(read){
       mark(!wantsVideo||job.lostVideo);
       job.timer=setInterval(()=>{
         if(active!==job)return;
-        if(memory()+job.bytes>=limit)return void stop('片段较大，已提前结束录制。请下载并移除已有片段。');
         if(job.ctx.state==='interrupted'||job.ctx.state==='closed')return void stop('设备音频中断，已自动停止录制。');
         update();
       },300);
@@ -376,7 +429,17 @@ window.AstraRecorder=function(read){
     tap(node){if(active)try{attach(active,node);}catch{void stop('没能接入 Astra 的声音。');}},
     remote(stream){if(active)try{attach(active,active.ctx.createMediaStreamSource(stream));}catch{void stop('没能接入 Astra 的声音。');}},
     mute(muted){if(active)active.mic.gain.value=muted?0:1.12;},
-    hidden(){if(active||starting)void stop('切到后台时已停止录制。');},
+    setStopOnHide(value){stopOnHide=value!==false;},
+    sourceChanged(){
+      if(active?.redraw){followTrack(active);active.redraw();}
+    },
+    visible(){active?.unfollow?.();active?.redraw?.();},
+    hidden(){
+      // A background page can only continue an already-running recording.
+      // Never start a new one while hidden, even with this option off.
+      if(starting||active&&stopOnHide&&!active.demo)void stop('切到后台时已停止录制。');
+      else if(active?.redraw){followTrack(active);active.redraw();}
+    },
     end(){
       if(!active&&!stopping&&!modal.hidden)queueMicrotask(()=>{
         if(takes.length)openSheet('通话已结束，记得保存喜欢的片段。',true);else dismiss();
