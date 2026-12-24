@@ -80,36 +80,56 @@ const canChat=()=>mode()==='active'&&!muted&&!camBusy&&(demo||document.visibilit
   (!sharing||camTrack?.readyState==='live'&&!camTrack.muted&&($('preview').readyState>=2||demo&&document.visibilityState==='hidden'))&&
   events?.readyState==='open'&&pc?.connectionState!=='disconnected'&&Date.now()-beat<15000&&deadline-Date.now()>12000;
 function liveDirection(content){
-  if(events?.readyState!=='open')return false;
+  if(events?.readyState!=='open')return null;
   try{
-    events.send(JSON.stringify({type:'session.instructions.append',event_id:'chat_'+newControl(),delegation_id:null,content}));
-    return true;
-  }catch{return false;}
+    const event_id='chat_'+newControl();
+    events.send(JSON.stringify({type:'session.instructions.append',event_id,delegation_id:null,content}));
+    return event_id;
+  }catch{return null;}
+}
+// Appended instructions stay in Live history. Attach the shared rules to the
+// first real opportunity only. One data channel spans camera and RVC switches.
+const livePrompts=new WeakMap();
+const topicRules='以下只管主动搭话，不影响正常对话。每次应用提示只在当下有效，最多一句，不念提示。'+
+  '优先接这通电话没聊完的细节或梗，也可想起最近私聊、上次通话或共同回忆。换题时聊另一件事，不追问、不催回应。'+
+  '纯语音没有画面，不猜环境。新画面只聊看清的有趣变化，忽略滚动和抖动。不读屏、不翻隐私、不委托任务。'+
+  '没新意、他在忙、话没说完、要求安静或开始说话时就沉默，过后不补说。';
+function offerLive(id,scene,unanswered){
+  const prior=livePrompts.get(events);
+  const source=!sharing?'纯语音':videoSource==='screen'?'屏幕':'镜头';
+  const cue=scene?source+'新画面，'+(unanswered?'只说新感想，不提问。':'有趣才聊一句。'):
+    source+(unanswered?'，换题，只说感想。':'，有话接一句。');
+  const language=liveLocal&&!converted?(selection==='ja'?'用日语。':'用普通话。'):'';
+  const request=liveDirection(prior?cue:topicRules+language+'\n'+cue);
+  if(!request)return false;
+  livePrompts.set(events,{first:prior?.first??request,request,id});
+  if(liveLocal&&!converted)liveCue={id,until:performance.now()+14000};
+  return true;
+}
+function rejectLivePrompt(channel,event){
+  const current=livePrompts.get(channel);
+  const failed=event.error?.client_event_id??event.client_event_id;
+  // Retry a rejected introduction only at a future scheduled opportunity.
+  // Missing or late acknowledgments never cause a second append.
+  if(!current||!failed)return;
+  if(current.first===failed)livePrompts.delete(channel);
+  else if(current.request===failed)current.id=null;
 }
 const sceneDetector=window.AstraScene?.();
 const topics=window.AstraTopics({
   ready:canChat,makeId:()=>newControl(),
   async offer(id,{scene,unanswered}){
     if(scene&&!sharing)return false;
-    if(!hybrid||liveLocal){
-      // The native route follows the conversation, including language changes.
-      const direction=!hybrid||converted?'':selection==='ja'?'，用日语':'，用普通话';
-      if(liveLocal&&!converted)liveCue={id,until:performance.now()+14000};
-      const view=!sharing?'现在只有语音，没有画面。旧画面已过时，不猜他在做什么，不说自己看见了什么。':
-        videoSource==='screen'?'他正在分享屏幕，别念屏幕里的文字。':'现在镜头开着。';
-      const reason=scene?'画面可能刚变了。只在你看清了值得吐槽的新细节时随口说句感想。滚动、切页、镜头晃动本身不值得评论。':
-        '先想想这通电话里他讲得起劲的细节、没聊完的事或你俩的梗，顺着说点新的。也可以自然接上最近的私聊、上次通话或共同回忆。'+
-        (sharing?'有意思的画面也能聊，画面没变化也能接着聊。':'')+'不要复盘、翻隐私、重提已解决的问题或硬找话题。';
-      return liveDirection('仅这一次主动搭话。'+view+reason+
-        (unanswered?'他没接上句话。只有新想法才说感想，不要提问、重复、催回应或提到他的沉默。':'不必每次都提问。')+'最多一句'+direction+
-        '。没新意、他在忙、话没说完、要求安静或开始说话时保持沉默。这次机会随即失效。不要解说画面、读屏或委托任务。');
-    }
+    if(!hybrid||liveLocal)return offerLive(id,scene,unanswered);
     const result=await action({action:'topic',version:camEpoch,after:rx,id,scene,audioOnly:!sharing});
     return result?.accepted===true;
   },
   withdraw(id){
     if(!hybrid||liveLocal){
-      liveDirection('刚才那次主动搭话的机会已取消，不要补说。照常听他讲话，正常回应他的问题。');
+      const current=livePrompts.get(events);
+      if(current?.id!==id)return;
+      current.id=null;
+      liveDirection('取消本次搭话。');
     }else void action({action:'skipTopic',id,version:camEpoch});
   }
 });
@@ -849,6 +869,7 @@ async function startConversion(){
 function onEvent({data}){
   let e;
   try{e=JSON.parse(data);}catch{return;}
+  if(e.type==='error')rejectLivePrompt(events,e);
   // Subtitles are optional. Topic timing must keep working with them hidden.
   if(typeof e.delta==='string'&&e.delta.trim()){
     if(e.type==='session.input_transcript.delta'&&mode()==='active'&&!muted&&topics.hear(e))syncTopics();

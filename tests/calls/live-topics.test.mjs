@@ -448,46 +448,128 @@ test('Optional glimpse uses only the call, one low-resolution image and no priva
   assert.equal(payload.store,false);assert.equal(payload.tools,undefined);assert.equal(external,0);
   assert.doesNotMatch(JSON.stringify(payload),/不该传递的偏好|某段旧私聊|一段旧回答/);
 });
-test('native and converted calls send identical sharing and spontaneous topic cues with no voice or language directions',async()=>{
+function liveCues(){
   const code=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
+  assert.doesNotMatch(code,/nativeJapanese/);
   const start=code.indexOf('function reportSharing(');
   const report=code.slice(start,code.indexOf('\n}',start)+2);
   const topics=code.slice(code.indexOf('function liveDirection('),code.indexOf('function stopWatching('));
   const sent=[];
-  const context={camEpoch:0,sharing:true,videoSource:'camera',hybrid:false,liveLocal:false,selection:'native',converted:false,
-    window:{AstraTopics:opts=>opts},canChat:()=>true,newControl:()=>1,
-    events:{readyState:'open',send:text=>sent.push(JSON.parse(text).content)}};
+  let seq=0;
+  const channel=()=>({readyState:'open',send:text=>sent.push(JSON.parse(text))});
+  const context={camEpoch:0,sharing:false,videoSource:'',hybrid:false,liveLocal:false,selection:'native',converted:false,
+    window:{AstraTopics:opts=>opts},canChat:()=>true,newControl:()=>++seq,
+    events:channel(),performance:{now:()=>100},liveCue:null};
   const cues=runInNewContext(topics+report+'\ntopics',context);
+  return {sent,context,cues,channel};
+}
+test('native and converted send identical rules only on the first offer, with no voice or language directions',async()=>{
   const calls=[];
   for(const converted of [false,true]){
+    const {sent,context,cues}=liveCues();
     Object.assign(context,{hybrid:converted,liveLocal:converted,converted,sharing:true});
     for(const source of ['camera','screen']){
       context.videoSource=source;context.reportSharing(true);
-      assert.match(sent.at(-1),/untrusted/i);
-      for(const hint of [{},{unanswered:true},{scene:true}]){
-        assert.ok(await cues.offer('test',hint));
-        assert.match(sent.at(-1),/仅这一次主动搭话/);
+      assert.match(sent.at(-1).content,/untrusted/i);
+      for(const hint of [{},{unanswered:true},{scene:true},{unanswered:true,scene:true}]){
+        assert.ok(await cues.offer('test'+sent.length,hint));
+        const last=sent.at(-1).content.split('\n').at(-1);
+        assert.match(last,source==='screen'?/^屏幕/:/^镜头/);
+        if(hint.scene)assert.match(last,/新画面/);
+        if(hint.unanswered)assert.match(last,hint.scene?/不提问/:/换题.*只说感想/);
       }
     }
     context.reportSharing(false);
-    assert.match(sent.at(-1),/stopped sharing/);
+    assert.match(sent.at(-1).content,/stopped sharing/);
     context.sharing=false;context.videoSource='';
     assert.ok(await cues.offer('audio',{}));
-    assert.match(sent.at(-1),/没有画面.*这通电话.*私聊.*上次通话.*共同回忆/);
-    assert.doesNotMatch(sent.at(-1),/现在镜头开着|正在分享屏幕/);
+    assert.equal(sent.at(-1).content,'纯语音，有话接一句。');
     assert.equal(await cues.offer('audio',{scene:true}),false);
     assert.ok(await cues.offer('audio',{unanswered:1}));
-    assert.match(sent.at(-1),/不要提问/);
-    for(const text of sent)assert.doesNotMatch(text,/Japanese|Mandarin|日语|普通话|回复语言|声线|音色|发音/);
-    calls.push(sent.splice(0));
+    assert.match(sent.at(-1).content,/换题.*只说感想/);
+    const prompts=sent.filter(e=>e.type==='session.instructions.append');
+    assert.equal(prompts.length,10);
+    assert.match(prompts[0].content,/这通电话.*私聊.*上次通话.*共同回忆/);
+    assert.match(prompts[0].content,/纯语音没有画面.*不读屏.*沉默/);
+    assert.ok(prompts.slice(1).every(e=>e.content.length<20));
+    for(const {content} of sent)assert.doesNotMatch(content,/Japanese|Mandarin|日语|普通话|回复语言|声线|音色|发音/);
+    calls.push(sent);
   }
   assert.deepEqual(calls[0],calls[1]);
+});
+test('local TTS keeps its language across short cues, and deep mode uses no Live prompt',async()=>{
   for(const selection of ['zh','ja']){
-    Object.assign(context,{hybrid:true,liveLocal:true,selection,converted:false,sharing:false,performance:{now:()=>100}});
+    const {sent,context,cues}=liveCues();
+    Object.assign(context,{hybrid:true,liveLocal:true,selection});
     assert.ok(await cues.offer('audio',{}));
-    assert.match(sent.at(-1),selection==='ja'?/没有画面.*用日语/:/没有画面.*用普通话/);
+    assert.match(sent.at(-1).content,selection==='ja'?/没有画面.*用日语/:/没有画面.*用普通话/);
+    assert.ok(await cues.offer('next',{unanswered:1}));
+    assert.equal(context.liveCue.id,'next');
+    assert.equal(sent.at(-1).content,'纯语音，换题，只说感想。');
+    const actions=[];
+    Object.assign(context,{liveLocal:false,rx:13,action:async v=>{actions.push(v);return {accepted:true};}});
+    assert.ok(await cues.offer('deep',{scene:false}));
+    cues.withdraw('deep');
+    assert.equal(sent.length,2);
+    assert.deepEqual(actions.map(a=>a.action),['topic','skipTopic']);
+    assert.equal(actions[0].audioOnly,true);
   }
-  assert.doesNotMatch(code,/nativeJapanese/);
+});
+test('one ruleset per data channel survives cancellation and the in-call voice switch; redial resets it',async()=>{
+  const {sent,context,cues,channel}=liveCues();
+  assert.equal(sent.length,0);
+  assert.equal(await cues.offer('invalid',{scene:true}),false);
+  assert.equal(sent.length,0);
+  assert.ok(await cues.offer('first',{}));
+  assert.equal(sent.length,1);
+  assert.match(sent[0].content,/主动搭话.*\n纯语音，有话接一句。$/);
+  cues.withdraw('old');assert.equal(sent.length,1);
+  cues.withdraw('first');cues.withdraw('first');
+  assert.equal(sent.length,2);
+  assert.equal(sent[1].content,'取消本次搭话。');
+  Object.assign(context,{hybrid:true,liveLocal:true,converted:true});
+  assert.ok(await cues.offer('vc',{}));
+  assert.equal(sent[2].content,'纯语音，有话接一句。');
+  Object.assign(context,{hybrid:false,liveLocal:false,converted:false});
+  assert.ok(await cues.offer('native',{unanswered:2}));
+  assert.match(sent[3].content,/^纯语音，换题/);
+  context.events=channel();
+  cues.withdraw('native');
+  assert.ok(await cues.offer('new',{}));
+  assert.equal(sent[4].content,sent[0].content);
+  assert.equal(new Set(sent.map(e=>e.event_id)).size,5);
+  assert.ok(sent.every(e=>e.delegation_id===null));
+});
+test('rejected or unsent instructions leave no phantom cancellation and recover at a later opportunity',async()=>{
+  const {sent,context,cues}=liveCues();
+  const channel=context.events,send=channel.send;
+  channel.readyState='connecting';
+  assert.equal(await cues.offer('offline',{}),false);
+  channel.readyState='open';channel.send=()=>{throw Error('broken');};
+  assert.equal(await cues.offer('bad',{}),false);
+  channel.send=send;cues.withdraw('bad');
+  assert.equal(sent.length,0);
+  assert.ok(await cues.offer('first',{}));
+  context.rejectLivePrompt(channel,{error:{client_event_id:sent[0].event_id}});
+  cues.withdraw('first');assert.equal(sent.length,1);
+  assert.ok(await cues.offer('retry',{}));
+  assert.equal(sent[0].content,sent[1].content);
+  context.rejectLivePrompt(channel,{error:{client_event_id:'unrelated'}});
+  assert.ok(await cues.offer('short',{}));
+  context.rejectLivePrompt(channel,{client_event_id:sent[2].event_id});
+  cues.withdraw('short');
+  assert.ok(await cues.offer('again',{}));
+  assert.equal(sent.length,4);
+  assert.equal(sent[3].content,sent[2].content);
+  assert.ok(sent[3].content.length<20);
+});
+test('an entire 15-minute sequence is below a tenth of the previous repeated text',async()=>{
+  const {sent,cues}=liveCues();
+  for(let i=0;i<60;i++)assert.ok(await cues.offer('slot'+i,{}));
+  assert.equal(sent.length,60);
+  assert.equal(sent.filter(e=>e.content.includes('共同回忆')).length,1);
+  const total=sent.reduce((v,e)=>v+[...e.content].length,0);
+  assert.ok(total<192*60*0.1);
 });
 test('local TTS distinguishes a requested watch from spontaneous small talk',()=>{
   for(const mode of ['live-zh','live-ja']){
