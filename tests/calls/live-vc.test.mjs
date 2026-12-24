@@ -14,14 +14,14 @@ const output=(start_ms,end_ms,value=11)=>({type:'session.output_audio.delta',sta
   delta:Buffer.alloc(Math.round((end_ms-start_ms)*48),value).toString('base64')});
 const voice=callVoice({voiceChoice:'harema'});
 const sentence=(delta,start_ms=70,end_ms=230)=>({delta,start_ms,end_ms});
-test('Native Harema and default voice conversion share a Japanese Live session. Dedicated local modes ignore the native preference',()=>{
+test('Native Harema leaves language open and remains independent of Japanese voice conversion',()=>{
   const h=liveSession(voice);
   assert.equal(h.audio.output.voice,'harema');assert.equal(h.model,'gpt-live-1.2');
-  assert.equal(h.store,false);assert.match(h.instructions,/中国語の質問にも日本語で答える/);
-  assert.deepEqual(h,liveSession({sugar:{id:'unrelated',prompt:'not this prompt'}},'vc'));
+  assert.equal(h.store,false);assert.deepEqual({...h,audio:liveSession().audio},liveSession());
+  assert.match(liveSession({sugar:{id:'unrelated',prompt:'not this prompt'}},'vc').instructions,/中国語の質問にも日本語で答える/);
   for(const mode of ['live-ja','live-zh',true])assert.deepEqual(liveSession(voice,mode),liveSession({},mode));
   assert.equal(liveSession({}).audio.output.voice,'marin');
-  assert.match(liveSession({}).input.at(-1).content[0].text,/普通话/);
+  assert.deepEqual(h.input,[]);
 });
 test('RVC uses the selected language for greetings, responses and visual cues, independent of the native voice',()=>{
   const context={...voice,sugar:{id:'unrelated',prompt:'private voice prompt'}};
@@ -29,14 +29,14 @@ test('RVC uses the selected language for greetings, responses and visual cues, i
     const session=liveSession(context,'vc',id);
     assert.equal(session.audio.output.voice,id==='ja'?'harema':'marin');
     assert.doesNotMatch(session.instructions,/private voice prompt/);
-    if(id==='ja'){assert.deepEqual(session,liveSession(voice));continue;}
+    if(id==='ja'){assert.match(session.instructions,/中国語の質問にも日本語で答える/);continue;}
     const speech=id==='zh'?'普通话':name;
     assert(session.input.at(-1).content[0].text.includes('用'+speech+'自然地招呼'));
     assert(session.instructions.includes('全程只说自然简短的'+speech));
     assert(session.instructions.includes('主动用'+speech+'简短提醒'));
     assert.doesNotMatch(session.instructions,/発話は日本語のみ/);
   }
-  assert.deepEqual(liveSession(context,'vc','injected sentence'),liveSession(voice));
+  assert.deepEqual(liveSession(context,'vc','injected sentence'),liveSession(voice,'vc','ja'));
   assert.deepEqual(liveSession(voice,false,'en'),liveSession(voice));
 });
 test('reflected output handles duplicate and partial replay, 10 ms alignment, gaps and final lookahead',()=>{

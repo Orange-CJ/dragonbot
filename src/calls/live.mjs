@@ -317,7 +317,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       // A changed setting may cancel an automatic start, never upgrade a voice answer.
       const camera=data.autoCamera===true&&autoCamera&&/^m=video /m.test(data.sdp)&&settings(c).autoCamera;
       end(res,201,{sdp:c.socket.sdp,remaining:c.duration,...(language?{pub:c.box.publicKey,realtime:converted||direct}:{}),
-        ...(converted?{conversion:true,conversionLanguage:c.conversionLanguage}:!language&&context.harema===true?{nativeJapanese:true}:{}),
+        ...(converted?{conversion:true,conversionLanguage:c.conversionLanguage}:{}),
         ...(camera?{autoCamera:true}:{}),
         ...(confirmed?{autoRecord:requested}:{})});
     }catch(e){

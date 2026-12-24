@@ -6,6 +6,7 @@ import {randomBytes} from 'node:crypto';
 import {createCalls,voiceCommand,fallback,hasCallLink,inviteText} from '../../src/calls/live.mjs';
 import {liveSession,transcriptLedger,connectLive} from '../../src/calls/live-model.mjs';
 import {createDialogue} from '../../src/chat/dialogue.mjs';
+import {persona} from '../../src/chat/persona.mjs';
 import {initial} from '../../src/memory/memory.mjs';
 import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url);
@@ -147,17 +148,29 @@ test('a cancelled setup cannot publish an old invitation or write back a turn',a
   assert.deepEqual(phases,['opening','ended']);
   assert.equal(disposed,1);
 });
-test('voice reuses silver dragon persona, short recent history and filtered hints only',()=>{
-  const config=liveSession({notes:[{text:'喜欢望远镜'},{text:'密码是12345678'}],
-    turns:[turn('发来一个 https://example.org','好'),turn('这个别记','私有'),turn('在吗','在')],web:'auto'});
-  assert.match(config.instructions,/银龙/);assert.match(config.instructions,/普通话/);
+test('native calls use the base persona, filtered history and context without stage direction',()=>{
+  const context={notes:[{text:'喜欢望远镜'},{text:'密码是12345678'}],
+    turns:[turn('发来一个 https://example.org','好'),turn('这个别记','私有'),turn('在吗','在')],web:'auto',
+    time:'18:41',previous:'观星',digest:'等流星雨'};
+  const config=liveSession(context);
+  assert.equal(config.instructions,persona().slice(0,6800));
+  assert.deepEqual(liveSession({...context,harema:true}),{...config,audio:{output:{voice:'harema'}}});
   assert.equal(config.store,false);
   assert.equal(config.delegation.type,'client');
   assert.equal(config.model,'gpt-live-1.2');
-  assert.match(JSON.stringify(config.input),/望远镜/);
+  const input=JSON.stringify(config.input);
+  assert.match(input,/望远镜/);assert.match(input,/观星/);assert.match(input,/流星雨/);
+  assert.match(input,/18:41/);
+  assert.doesNotMatch(input,/普通话|日本語|日语|招呼|开场白|声线|音调|音色|语速|policy:/);
   assert.doesNotMatch(JSON.stringify(config),/12345678|example.org|私有/);
   assert.equal(config.input.at(-1).role,'developer');
   assert.equal(config.input.at(-2).content[0].type,'output_text');
+});
+test('native call pages do not receive a language flag for Harema',async t=>{
+  const g=await server(t,{readContext:()=>({harema:true})});
+  const res=await g.start({mode:'native',nativeJapanese:true,rvcLanguage:'ja'});
+  assert.equal(res.status,201);
+  assert.deepEqual(await res.json(),{sdp:'answer',remaining:900000});
 });
 const fragment=(role,n,t,delta,id)=>({type:'session.'+role+'_transcript.delta',start_ms:n,end_ms:t,delta,event_id:id||role+n});
 test('overlapping speech, replay, unordered packets, opt-out and tail fragments',()=>{
@@ -322,7 +335,7 @@ test('server sideband preserves opaque ids, handles replays and gracefully drain
     frame(obj){this.emit('message',Buffer.from(JSON.stringify(obj)));}
   }
   const abort=new AbortController();
-  const call=await connectLive({key:'fake',sdp:offer,context:{},signal:abort.signal,remember:true,
+  const call=await connectLive({key:'fake',sdp:offer,context:{harema:true,time:'15:35'},signal:abort.signal,remember:true,
     delegate:async({question})=>{jobs++;assert.equal(question,'天气？');return '晴天';},
     Socket:FakeSocket,fetcher:async(url,options)=>{
       assert.ok(url.endsWith('/live/sessions'));
@@ -330,6 +343,9 @@ test('server sideband preserves opaque ids, handles replays and gracefully drain
       return {ok:true,json:async()=>({session:{id:'live_a/b'},transport:{sdp:'answer'}})};
     },onClosed:({graceful,turns})=>{finished++;assert.equal(graceful,true);assert.deepEqual(turns,[turn('天气？','晴天。')]);}});
   assert.equal(request.transport.sdp,offer);
+  assert.equal(request.session.instructions,persona().slice(0,6800));
+  assert.equal(request.session.audio.output.voice,'harema');
+  assert.deepEqual(request.session.input.map(m=>m.content[0].text),['本机时间 15:35。']);
   assert.equal(call.sdp,'answer');assert.equal(commands.length,0);
   socket.frame(fragment('input',0,100,'天气？'));
   const job={type:'session.delegation.created',delegation:{id:'task1',target:'client'},offset_ms:200};

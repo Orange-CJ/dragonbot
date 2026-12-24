@@ -841,7 +841,7 @@ function Sync-CallOptions([bool]$rvcOnly=$false){
     $uiQQVoiceName.Text=if($uiTtsJa.SelectedItem){"日语 · $ja"}else{'日语声线'}
     Update-QQVoiceHint
     $uiLiveVoices.Text="中文  $zh   ·   日语  $ja   ·   原生  $native"
-    $uiVoiceHelp.Text=if(!$script:voiceClips.Count){'本机还没有可用的参考音，可以先选原生声线。'}else{'试听播放参考原音，实际通话时语气会略有不同。'}
+    $uiVoiceHelp.Text=if(!$script:voiceClips.Count){'本机暂无参考音。原生声线只选音色，不限定回复语言。'}else{'原生声线只选音色，不限定回复语言。试听播放参考原音，通话时语气会略有不同。'}
     $uiTopicHint.Text=if($uiTopicsEnabled.IsChecked){'你没接话时她会慢下来，看到新鲜事也可以提前聊一句。'}else{'默认关闭。通话时可以在画面上临时打开。'}
     $uiLivePacing.Text=if(!$uiTopicsEnabled.IsChecked){'默认关闭，视频通话中可随时打开'}else{
         $gap=if($s.topicCooldown){"说完冷却 $(Format-CallSeconds $s.topicCooldown)"}else{'说完不额外等待'}
@@ -954,8 +954,8 @@ function Update-LiveView([string]$phase,$rows=$null,[bool]$desktop=$false,[bool]
         'opening' {if($desktop){'正在这台电脑上准备通话。'}else{'正在检查临时网址能否打开，通常需要一分钟。邀请会从准备好时开始计时。'}}
         'ready' {
             if(!$desktop){'用 Safari 或 Chrome 选好声音，再点接听。通话码仅用一次，请勿转发。'}
-            elseif($video){'选好语言，点「开始视频通话」。请允许浏览器使用麦克风和摄像头。'}
-            else{'选好语言，点「开始语音通话」。请允许浏览器使用麦克风，接通后也能打开镜头。'}
+            elseif($video){'选好通话模式，点「开始视频通话」。请允许浏览器使用麦克风和摄像头。'}
+            else{'选好通话模式，点「开始语音通话」。请允许浏览器使用麦克风，接通后也能打开镜头。'}
         }
         'connecting' {'正在建立实时语音连接。接通后就可以说话了。'}
         'active' {if($desktop){'在浏览器中开关镜头、静音、看字幕或挂断。'}else{"可在手机上开关镜头、静音、看字幕或挂断。`n切到后台会关镜头，也可能中断语音。"}}

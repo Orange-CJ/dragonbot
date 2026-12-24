@@ -404,7 +404,9 @@
           <TextBlock Name="CallSettingsHint" Text="自动保存，下次新建通话时生效" Style="{StaticResource Small}" Margin="14,0,0,0" VerticalAlignment="Center"/>
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-          <Button Name="VoicePersona" Style="{StaticResource Plain}" Padding="8,3" Height="28" Margin="0,0,9,0" Foreground="#6453AF" Content="编辑语音人格" ToolTip="只改变通话时的语气和接话方式。用 UTF-8 保存，下一通生效。"/>
+          <Button Name="VoicePersona" Style="{StaticResource Plain}" Padding="8,3" Height="28" Margin="0,0,9,0" Foreground="#6453AF" Content="编辑语音人格"
+                  ToolTip="语音人格仅用于「中文」「日语」和「变声」通话。原生通话使用「偏好设置」中的「人格设定」。"
+                  AutomationProperties.HelpText="{Binding ToolTip, RelativeSource={RelativeSource Self}}"/>
           <Button Name="JumpToRvc" Height="30" Padding="11,4" Style="{StaticResource Tool}" Foreground="#6250B1"
                   Background="#F1EFFC" BorderBrush="#E8E4F9" AutomationProperties.Name="滚动到变声设置" ToolTip="直接滚动到变声设置">
             <StackPanel Orientation="Horizontal">
@@ -668,7 +670,7 @@
               <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center"><Viewbox Width="20" Height="20" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M4 15 16 3 Q17 2 18 3 L21 6 Q22 7 21 8 L9 20 3 21 Z M14.5 4.5 19.5 9.5 M14 21 H21" Stroke="#777191" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox></StackPanel>
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,7,10,7">
                 <TextBlock Style="{StaticResource Label}" Text="人格设定"/>
-                <TextBlock Name="PersonaHint" Style="{StaticResource Small}" Text="编辑银龙的性格和说话方式，保存后下次聊天生效" Margin="0,4,0,0"/>
+                <TextBlock Name="PersonaHint" Style="{StaticResource Small}" Text="QQ 聊天和原生通话共用这份设定，下次聊天或通话时生效。" Margin="0,4,0,0"/>
               </StackPanel>
               <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal"><Button Name="Persona" Style="{StaticResource Tool}" AutomationProperties.Name="编辑设定" ><StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M4 15 16 3 Q17 2 18 3 L21 6 Q22 7 21 8 L9 20 3 21 Z M14.5 4.5 19.5 9.5 M14 21 H21" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="编辑设定"/></StackPanel></Button></StackPanel>
             </Grid>
@@ -899,8 +901,8 @@
                       <RadioButton Name="VoiceSugar" Visibility="Collapsed" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="星糖" MinWidth="62" ToolTip="原创 AI 声线，清甜灵动，笑着逗你的元气银龙。下次选「原生」时生效。"/>
                       <RadioButton Name="VoiceFrost" Visibility="Collapsed" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="霜羽" MinWidth="62" ToolTip="原创 AI 声线，清冷、轻透，带日系动画的语调。下次选「原生」时生效。"/>
                       <RadioButton Name="VoiceSilver" Visibility="Collapsed" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="银月" MinWidth="62" ToolTip="原创 AI 声线，清亮、松弛，略带笑意。下次选「原生」时生效。"/>
-                      <RadioButton Name="VoiceHarema" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Harema · 日语" MinWidth="113" ToolTip="日语原声。你说中文，她用日语回答。下次选「原生」时生效。"/>
-                      <RadioButton Name="VoiceMarin" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Marin · 中文" MinWidth="113" ToolTip="普通话原声。下次选「原生」时生效。"/>
+                      <RadioButton Name="VoiceHarema" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Harema" MinWidth="94" ToolTip="下次原生通话使用 Harema 音色，不限定回复语言。"/>
+                      <RadioButton Name="VoiceMarin" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Marin" MinWidth="94" ToolTip="下次原生通话使用 Marin 音色，不限定回复语言。"/>
                     </StackPanel>
                   </Border>
                   <Button Name="VoiceSample" Style="{StaticResource Plain}" Margin="9,0,0,0" Padding="4,6" Foreground="#6453AF" ToolTip="播放所选声线的 AI 合成示例，离线试听不产生 API 费用" AutomationProperties.Name="试听所选声线">
@@ -910,7 +912,7 @@
                     </StackPanel>
                   </Button>
                 </StackPanel>
-              <TextBlock Name="VoiceHelp" Style="{StaticResource Small}" Margin="0,10,0,0" Text="中文和日语可分别试听参考音。"/>
+              <TextBlock Name="VoiceHelp" Style="{StaticResource Small}" Margin="0,10,0,0" Text="原生声线只选音色，不限定回复语言。"/>
             </StackPanel>
           </Border>
           <Border Name="RvcSection" Style="{StaticResource Card}" Padding="20,18" Margin="0,14,0,0">

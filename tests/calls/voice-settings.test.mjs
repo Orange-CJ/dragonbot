@@ -45,16 +45,16 @@ test('only local prompt-generated voice metadata is accepted. Missing or malform
   assert.equal(canUseVoice('marin',null),true);
   assert.equal(canUseVoice('voice_other_test_id',silver),false);
 });
-test('changing timbre preserves the call persona. The live sheet never enters the QQ text model',async t=>{
+test('Changing the native voice changes only the audio selection. Neither native calls nor QQ text use the speech sheet',async t=>{
   const a=liveSession({silver}),b=liveSession();
   assert.deepEqual(a.audio.output.voice,{id:silver.id});
   assert.equal(b.audio.output.voice,'marin');
-  assert.ok(a.instructions.includes(silver.prompt));
+  assert.deepEqual({...a,audio:b.audio},b);
   assert.ok(!b.instructions.includes(silver.prompt));
   for(const s of [a,b]){
-    assert.ok(s.instructions.includes(persona()));
-    assert.ok(s.instructions.includes(voicePersona()));
-    assert.ok(s.instructions.includes('Interruption policy'));
+    assert.equal(s.instructions,persona().slice(0,6800));
+    assert.ok(!s.instructions.includes(voicePersona()));
+    assert.deepEqual(s.input,[]);
     assert.equal(s.store,false);
     assert.equal(s.delegation.type,'client');
     assert.equal(JSON.stringify(s.input).includes(voicePersona()),false);
@@ -161,7 +161,8 @@ test('only the owner can enable Frost. A new call uses one profile and preserves
   assert.equal(ctx.silver,null);
   assert.deepEqual(ctx.frost,frost);
   assert.deepEqual(session.audio.output.voice,{id:frost.id});
-  for(const text of [persona(),voicePersona(),frost.prompt,'日系奇幻动画'])assert.ok(session.instructions.includes(text));
+  assert.equal(session.instructions,persona().slice(0,6800));
+  assert.ok(!session.instructions.includes(frost.prompt));
   assert.ok(!session.instructions.includes(silver.prompt));
   assert.ok(!JSON.stringify(session.input).includes(frost.prompt));
   assert.equal(session.store,false);
@@ -202,7 +203,7 @@ test('Sugar only loads trusted prompt metadata, never overwrites an existing pre
   assert.equal(canUseVoice('sugar',null,null,sugar),true);
   assert.equal(canUseVoice(sugar.id,silver,frost,sugar),false);
 });
-test('Sugar is owner-only and survives restart. Other voices keep their own direction and current calls keep their snapshot',async()=>{
+test('Sugar is owner-only and survives restart. Other voices keep the same base persona and current calls keep their snapshot',async()=>{
   const a=fixture(silver,frost,sugar);
   assert.equal(a.change('frost'),'ok');
   const first=await a.context();
@@ -218,14 +219,15 @@ test('Sugar is owner-only and survives restart. Other voices keep their own dire
   assert.deepEqual(ctx.sugar,sugar);
   assert.equal(ctx.frost,null);assert.equal(ctx.silver,null);
   assert.deepEqual(session.audio.output.voice,{id:sugar.id});
-  for(const text of [persona(),voicePersona(),sugar.prompt,'清甜灵动'])assert.ok(session.instructions.includes(text));
+  assert.equal(session.instructions,persona().slice(0,6800));
+  assert.ok(!session.instructions.includes(sugar.prompt));
   for(const other of [silver,frost])assert.ok(!session.instructions.includes(other.prompt));
   assert.ok(!JSON.stringify(session.input).includes(sugar.prompt));assert.equal(session.store,false);
   assert.deepEqual(liveSession(first).audio.output.voice,{id:frost.id});
   for(const name of ['marin','silver','frost']){
     assert.equal(a.change(name),'ok');
     const next=liveSession(await a.context());
-    assert.ok(!next.instructions.includes(sugar.prompt)&&!next.instructions.includes('清甜灵动'));
+    assert.equal(next.instructions,session.instructions);
     assert.deepEqual(next.audio.output.voice,name==='marin'?'marin':{id:(name==='frost'?frost:silver).id});
   }
   await a.msg('/声线 SuGaR');assert.equal(a.profile().voiceChoice,'sugar');
@@ -247,6 +249,7 @@ test('Absent project voices stay out of help, status and old QQ commands, preser
     assert.doesNotMatch(a.sent.at(-1),/星糖|霜羽|银月/);
     assert.match(a.sent.at(-1),/Harema/);
     assert.match(a.sent.at(-1),/Marin/);
+    assert.doesNotMatch(a.sent.at(-1),/Harema.{0,6}日语|Marin.{0,6}普通话/);
     assert.equal(a.profile().voiceChoice,'harema');
   }
   for(const key of ['silver','sugar','frost']){
@@ -257,7 +260,7 @@ test('Absent project voices stay out of help, status and old QQ commands, preser
   assert.equal(liveSession(ctx).audio.output.voice,'harema');
 });
 
-test('Harema is an optional native Japanese choice through both panel and QQ, never an implicit default',async()=>{
+test('Harema is an optional native voice through both panel and QQ, never an implicit default',async()=>{
   const a=fixture(null);
   assert.equal(liveSession(await a.context()).audio.output.voice,'marin');
   await a.msg('/声线 Harema','other');await a.msg('/声线 Harema','me','group');
