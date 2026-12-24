@@ -216,7 +216,7 @@ $script:numberInputs=$script:timeInputs+$script:rvcInputs
 $script:updatingPickers=$false
 $script:voiceClips=@{}
 $script:sampleKind=''
-$script:preferences=@($uiProactive,$uiMulti,$uiWebAuto,$uiWebManual,$uiWebOff,$uiEngineExa,$uiEngineOpen,$uiBrowse,$uiVoiceSilver,$uiVoiceFrost,$uiVoiceSugar,$uiVoiceMarin,$uiVoiceHarema,$uiModeLive,$uiModeDeep,$uiCameraOn,$uiCameraInvite,$uiCameraOff,$uiRecordOff,$uiRecordAudio,$uiRecordVideo,$uiBiliEnable,$uiBiliShare,$uiBiliReply,$uiBiliPost)
+$script:preferences=@($uiProactive,$uiMulti,$uiWebAuto,$uiWebManual,$uiWebOff,$uiEngineExa,$uiEngineOpen,$uiBrowse,$uiVoiceSilver,$uiVoiceFrost,$uiVoiceSugar,$uiVoiceMarin,$uiVoiceHarema,$uiVoiceBailin,$uiModeLive,$uiModeDeep,$uiCameraOn,$uiCameraInvite,$uiCameraOff,$uiRecordOff,$uiRecordAudio,$uiRecordVideo,$uiBiliEnable,$uiBiliShare,$uiBiliReply,$uiBiliPost)
 $script:needsConnection=@('loading','qr','refresh','pair','noKey','badLogin','badScan','badVault','blocked','failed','noNode','noDeps','disconnected','memoryError','retry','connecting')
 $script:errorStates=@('pictureError','pushError','browseBlocked','webError','apiError','sendError','noSources')
 $script:working=@('thinking','searching','reading','compressing','viewing','typing','speaking','considering','biliReading')
@@ -337,7 +337,8 @@ function Sync-Statistics {
     $uiVoiceFrost.IsChecked=$s.voiceChoice -eq 'frost'
     $uiVoiceSilver.IsChecked=$s.voiceChoice -eq 'silver'
     $uiVoiceHarema.IsChecked=$s.voiceChoice -eq 'harema'
-    $uiVoiceMarin.IsChecked=$s.voiceChoice -notin @('silver','frost','sugar','harema')
+    $uiVoiceBailin.IsChecked=$s.voiceChoice -eq 'bailin'
+    $uiVoiceMarin.IsChecked=$s.voiceChoice -notin @('silver','frost','sugar','harema','bailin')
     $uiModeLive.IsChecked=$s.callMode -cne 'deep'
     $uiModeDeep.IsChecked=$s.callMode -ceq 'deep'
     $uiCameraOn.IsChecked=$null -eq $s.cameraMode -or $s.cameraMode -ceq 'on'
@@ -835,7 +836,7 @@ function Sync-CallOptions([bool]$rvcOnly=$false){
     $camera=if($uiCameraOn.IsChecked){'手机默认开前摄'}elseif($uiCameraInvite.IsChecked){'仅视频邀请开前摄'}else{'手机默认关镜头'}
     $record=if($uiRecordVideo.IsChecked){'自动录视频'}elseif($uiRecordAudio.IsChecked){'自动录音'}else{'不自动录制'}
     $uiLiveDefaults.Text="$mode   ·   $camera   ·   $record"
-    $native=switch($s.voiceChoice){'sugar'{'星糖'}'silver'{'银月'}'frost'{'霜羽'}'harema'{'Harema'}default{'Marin'}}
+    $native=switch($s.voiceChoice){'sugar'{'星糖'}'silver'{'银月'}'frost'{'霜羽'}'harema'{'Harema'}'bailin'{'Bailin'}default{'Marin'}}
     $zh=if($uiTtsZh.SelectedItem){$uiTtsZh.SelectedItem.Content}else{'未配置'}
     $ja=if($uiTtsJa.SelectedItem){$uiTtsJa.SelectedItem.Content}else{'未配置'}
     $uiQQVoiceName.Text=if($uiTtsJa.SelectedItem){"日语 · $ja"}else{'日语声线'}
@@ -861,6 +862,7 @@ function Get-VoiceSamplePath {
     $file=switch($script:stats.voiceChoice){
         'sugar'  {'voice-sugar.wav'}
         'harema' {'voice-harema.wav'}
+        'bailin' {'voice-bailin.wav'}
         'frost'  {'voice-frost.wav'}
         'silver' {'voice-silver.wav'}
         default  {'voice-marin.wav'}
@@ -1220,7 +1222,7 @@ function Receive-State($item) {
     if($phase -eq 'online' -and $script:voiceOnce){
         $requestedVoice=$script:voiceOnce
         $script:voiceOnce=$null
-        if($requestedVoice -cin @('sugar','frost','silver','marin','harema')){Send-Preference 'voiceChoice' $requestedVoice}
+        if($requestedVoice -cin @('sugar','frost','silver','marin','harema','bailin')){Send-Preference 'voiceChoice' $requestedVoice}
     }
 }
 function Stop-Bridge {
@@ -1413,6 +1415,7 @@ $uiVoiceSugar.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'sugar'}
 $uiVoiceFrost.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'frost'})
 $uiVoiceSilver.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'silver'})
 $uiVoiceHarema.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'harema'})
+$uiVoiceBailin.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'bailin'})
 $uiVoiceMarin.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'marin'})
 $uiModeLive.Add_Click({Send-Preference 'callMode' 'live'})
 $uiModeDeep.Add_Click({Send-Preference 'callMode' 'deep'})

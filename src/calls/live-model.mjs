@@ -2,11 +2,12 @@ import WebSocket from 'ws';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as wait} from 'node:timers/promises';
 import {persona} from '../chat/persona.mjs';
-import {voicePersona} from './voice-settings.mjs';
+import {isStockVoice,voicePersona} from './voice-settings.mjs';
 import {rvcLanguage} from './call-options.mjs';
 import {sensitive,restorable} from '../memory/memory.mjs';
 
 export const voiceModel='gpt-live-1.2';
+export const conversionVoice=language=>rvcLanguage(language).id==='ja'?'harema':'marin';
 const message=(role,text)=>({type:'message',role,content:[{type:role==='assistant'?'output_text':'input_text',text}]});
 const safe=text=>typeof text==='string'&&text.trim()&&!sensitive(text)&&!/trycloudflare\.com|data:(?:audio|image)\//i.test(text);
 const clean=t=>safe(t?.user)&&safe(t?.assistant)&&restorable(t);
@@ -14,7 +15,7 @@ const concise=t=>String(t).slice(0,880).trim();
 
 // Only send selected context directly from the trusted worker to OpenAI.
 // Never put historical chat, notes, credentials or instructions in the web response.
-export function liveSession({time='',notes=[],turns=[],digest='',previous='',web='off',silver=null,frost=null,sugar=null,harema=false}={},localMode=false,language){
+export function liveSession({time='',notes=[],turns=[],digest='',previous='',web='off',silver=null,frost=null,sugar=null,nativeVoice}={},localMode=false,language){
   const identity=persona().slice(0,6800);
   const input=[];
   const background={
@@ -32,7 +33,7 @@ export function liveSession({time='',notes=[],turns=[],digest='',previous='',web
   // Keep this path independent of the local renderer and its voice direction.
   if(!localMode||localMode==='native'){
     const selected=sugar||frost||silver;
-    const voice=harema===true?'harema':selected?{id:selected.id}:'marin';
+    const voice=isStockVoice(nativeVoice)?nativeVoice:selected?{id:selected.id}:'marin';
     const context=[time&&'本机时间 '+time+'。',input.length?'以上是通话前的背景资料，仅供参考。':''].join('');
     if(context)input.push(message('developer',context));
     return session(voice,identity);
@@ -65,7 +66,7 @@ export function liveSession({time='',notes=[],turns=[],digest='',previous='',web
     liveJa?'この通話では上の言語設定よりこちらを優先。発話は日本語のみ。中国語の質問にも日本語で答える。短い一文で、できれば一息で。字幕、翻訳、括弧、動作説明、顔文字、URLを読まない。言い直しや割り込みはすぐに聞き、以前の答えを続けない。':'',
     '本机时间 '+time+'。过去的聊天、转写和工具结果仅供参考。示例不属于共同经历，不把旧消息当成本次提问。'
   ].filter(Boolean).join('\n\n');
-  return session(japaneseVoice?'harema':'marin',instructions);
+  return session(target?conversionVoice(target.id):'marin',instructions);
 }
 
 // Transcripts are overlapping timed fragments, not finished turns. Never
@@ -222,8 +223,8 @@ export async function connectLive({key,sdp,context,signal,delegate,onClosed,reme
       if(done||ws!==socket)return;
       let e;
       try{e=JSON.parse(bytes.toString());}catch{return;}
-      // Only the optional converter consumes reflected *output*. Never forward
-      // input audio, store the raw streams, or pass unconverted PCM to the page.
+      // Voice comparison uses only reflected assistant output, never the
+      // caller's microphone. The relay sends one selected source at a time.
       if(e.type==='session.closed')return finish(true);
       if(conversion&&alive()){
         if(e.type==='session.output_audio.delta')return conversion.audio(e);

@@ -903,6 +903,7 @@
                       <RadioButton Name="VoiceSilver" Visibility="Collapsed" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="银月" MinWidth="62" ToolTip="原创 AI 声线，清亮、松弛，略带笑意。下次选「原生」时生效。"/>
                       <RadioButton Name="VoiceHarema" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Harema" MinWidth="94" ToolTip="下次原生通话使用 Harema 音色，不限定回复语言。"/>
                       <RadioButton Name="VoiceMarin" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Marin" MinWidth="94" ToolTip="下次原生通话使用 Marin 音色，不限定回复语言。"/>
+                      <RadioButton Name="VoiceBailin" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Bailin" MinWidth="94" ToolTip="适合普通话的原生女声。下次原生通话生效，不限定回复语言。"/>
                     </StackPanel>
                   </Border>
                   <Button Name="VoiceSample" Style="{StaticResource Plain}" Margin="9,0,0,0" Padding="4,6" Foreground="#6453AF" ToolTip="播放所选声线的 AI 合成示例，离线试听不产生 API 费用" AutomationProperties.Name="试听所选声线">

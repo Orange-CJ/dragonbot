@@ -71,6 +71,13 @@
             <button id="chooseNative" aria-pressed="false" aria-description="Astra 沿用她的人格和记忆，直接和你对话。">原生</button>
             <button id="chooseVc" hidden aria-pressed="false" title="变声" aria-description="回复语言和变声音色由电脑端设置，配中文字幕。">变声</button>
           </div>
+          <div id="vcOutput" hidden>
+            <span class="setting"><svg aria-hidden="true"><use href="#voice"/></svg>声音对比</span>
+            <div class="vcSelector" role="group" aria-label="Astra 的声音">
+              <button type="button" id="vcOriginal" aria-pressed="false" aria-label="听原声" title="听变声前的 Live 原声，语言和字幕不变">原声</button>
+              <button type="button" id="vcConverted" aria-pressed="true" aria-label="开启变声" title="听本机模型处理后的声音">变声</button>
+            </div>
+          </div>
         </div>
         <label class="option preference">
           <span class="setting"><svg aria-hidden="true"><use href="#bookmark"/></svg>保留通话文字</span>

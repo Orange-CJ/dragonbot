@@ -1,29 +1,42 @@
 // All audio values here are the assistant's reflected output from GPT-Live.
-// PCM input is 24 kHz mono, 16-bit. Output frames are 40 ms of 48 kHz mono.
+// 40 ms mono PCM frames. Live supplies 24 kHz, RVC returns 48 kHz.
 import {WebSocketServer} from 'ws';
 import {sessionBudget} from './call-options.mjs';
 import {sensitive} from '../memory/memory.mjs';
 
-const bytesPerMs=48,packet=bytesPerMs*10;
-export function reflectedAudio(feed,{tailMs=94}={}){
-  let high=-1,tail,closed=false,reset=true,remainder=Buffer.alloc(0),samples=0;
-  function write(raw,final=false){
+const bytesPerMs=48,frameBytes=bytesPerMs*40;
+export function reflectedAudio(feed,{tailMs=94,original=false}={}){
+  let high=-1,tail,closed=false,reset=true,remainder=Buffer.alloc(0);
+  function write(raw){
     const chunk=remainder.length?Buffer.concat([remainder,raw]):raw;
     let i=0;
-    while(i+packet<=chunk.length){
-      const len=Math.min(4*packet,chunk.length-i-(chunk.length-i)%packet);
-      if(!feed(chunk.subarray(i,i+len),reset,final&&i+len===chunk.length)){close();return}
-      reset=false;i+=len;samples+=len;
+    while(i+frameBytes<=chunk.length){
+      const end=i+frameBytes;
+      if(!feed(chunk.subarray(i,end),reset,false,original)){close();return}
+      reset=false;i=end;
     }
     remainder=chunk.subarray(i);
   }
+  function finishSource(){
+    if(!reset&&!original&&!closed){
+      // Only RVC needs a guard to release its last 80 ms of speech.
+      const silence=Buffer.alloc(frameBytes);
+      if(!feed(silence,false,false,false)||!feed(silence,false,true,false))close();
+    }
+    reset=true;
+  }
   function drain(){
     clearTimeout(tail);
-    if(closed||(!samples&&!remainder.length))return;
-    // Mark the final packet. The converter discards the 80 ms guard after alignment.
-    const current=samples+remainder.length;
-    write(Buffer.alloc(80*bytesPerMs+((4*packet-current%(4*packet))%(4*packet))),true);
-    samples=0;remainder=Buffer.alloc(0);reset=true;
+    if(closed)return;
+    if(remainder.length)write(Buffer.alloc(frameBytes-remainder.length));
+    finishSource();
+  }
+  function setOriginal(value){
+    if(closed||typeof value!=='boolean'||value===original)return;
+    // Finish at the last whole frame. Carry partial samples across the
+    // switch without a gap, and keep the Live replay watermark intact.
+    finishSource();
+    original=value;
   }
   function close(){closed=true;clearTimeout(tail);remainder=Buffer.alloc(0)}
   function audio(e){
@@ -38,7 +51,7 @@ export function reflectedAudio(feed,{tailMs=94}={}){
       if(high>=0){
         const gap=Math.round((start-high)*24);
         if(gap<0)raw=raw.subarray(Math.min(-2*gap,raw.length));
-        if(gap>0&&!reset){
+        if(gap>0&&(!reset||remainder.length)){
           if(gap<=2880)write(Buffer.alloc(gap*2));
           // Live may skip a timestamp while delivering adjacent full blocks.
           // A single skipped range should not reset the speaker mid-vowel.
@@ -59,7 +72,7 @@ export function reflectedAudio(feed,{tailMs=94}={}){
     tail=setTimeout(drain,Math.max(tailMs,ms>=100?Math.min(1200,ms*4.5):ms+48));tail.unref();
     return true;
   }
-  return {audio,drain,close};
+  return {audio,drain,setOriginal,close};
 }
 
 // Translation runs separately from conversion. A late subtitle cannot delay
@@ -121,7 +134,7 @@ export function liveSubtitles({send,translate,signal,settle=1450,duration,langua
 
 // One authenticated receiver per call. The relay uses the existing ephemeral
 // ECDH/AES-GCM box. Neither the capability nor PCM is placed in a URL.
-export function conversionSession({server,origin,authorize,voice,box,translate,signal,onFailure,duration,language='ja'}){
+export function conversionSession({server,origin,authorize,voice,box,translate,signal,onFailure,duration,language='ja',original=false}){
   const relay=new WebSocketServer({noServer:true,clientTracking:true,perMessageDeflate:false,maxPayload:160});
   const host=new URL(origin).host;
   let client,seq=0,ended=false,pending=0,serial=Promise.resolve(),firstMedia=false,watch;
@@ -141,7 +154,7 @@ export function conversionSession({server,origin,authorize,voice,box,translate,s
       if(!ended&&peer===client&&peer.readyState===1)peer.send(JSON.stringify({n,packet}));
     }).catch(fail).finally(()=>pending--);
   }
-  const audio=reflectedAudio((pcm,reset,final)=>voice.feed(pcm,reset,final));
+  const audio=reflectedAudio((pcm,reset,final,dry)=>voice.feed(pcm,reset,final,dry),{original});
   const cc=liveSubtitles({send,translate,signal,duration,language});
   function upgrade(req,socket,head){
     if(ended||signal.aborted||req.url!=='/vc'||req.headers.origin!==origin||req.headers.host!==host||
@@ -156,8 +169,16 @@ export function conversionSession({server,origin,authorize,voice,box,translate,s
           clearTimeout(timer);
           if(ended||binary||!authorize(bytes.toString('utf8')))return ws.terminate();
           client?.terminate();client=ws;
-          ws.on('message',()=>ws.terminate());
-          send({type:'ready',hz:48000});
+          // Only this call's authenticated receiver may change the route.
+          // No microphone data, model names or arbitrary commands are accepted.
+          ws.on('message',(data,isBinary)=>{
+            const command=!isBinary&&data.toString('utf8');
+            if(ended||client!==ws||(command!=='original'&&command!=='converted'))return ws.terminate();
+            original=command==='original';
+            audio.setOriginal(original);
+            send({type:'source',original});
+          });
+          send({type:'ready',hz:48000,...(original?{original:true}:{})});
         });
       });
     }catch{socket.destroy()}
@@ -172,7 +193,7 @@ export function conversionSession({server,origin,authorize,voice,box,translate,s
   }
   signal.addEventListener('abort',close,{once:true});
   server.on('upgrade',upgrade);
-  voice.listen(pcm=>{firstMedia=true;clearTimeout(watch);send({type:'pcm',pcm})},fail);
+  voice.listen((pcm,dry)=>{firstMedia=true;clearTimeout(watch);send({type:'pcm',pcm,...(dry?{original:true}:{})})},fail);
   return {language,audio:audio.audio,input:cc.input,
     output(e){
       cc.output(e);

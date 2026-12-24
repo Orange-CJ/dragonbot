@@ -154,7 +154,7 @@ test('native calls use the base persona, filtered history and context without st
     time:'18:41',previous:'观星',digest:'等流星雨'};
   const config=liveSession(context);
   assert.equal(config.instructions,persona().slice(0,6800));
-  assert.deepEqual(liveSession({...context,harema:true}),{...config,audio:{output:{voice:'harema'}}});
+  assert.deepEqual(liveSession({...context,nativeVoice:'harema'}),{...config,audio:{output:{voice:'harema'}}});
   assert.equal(config.store,false);
   assert.equal(config.delegation.type,'client');
   assert.equal(config.model,'gpt-live-1.2');
@@ -167,7 +167,7 @@ test('native calls use the base persona, filtered history and context without st
   assert.equal(config.input.at(-2).content[0].type,'output_text');
 });
 test('native call pages do not receive a language flag for Harema',async t=>{
-  const g=await server(t,{readContext:()=>({harema:true})});
+  const g=await server(t,{readContext:()=>({nativeVoice:'harema'})});
   const res=await g.start({mode:'native',nativeJapanese:true,rvcLanguage:'ja'});
   assert.equal(res.status,201);
   assert.deepEqual(await res.json(),{sdp:'answer',remaining:900000});
@@ -335,7 +335,7 @@ test('server sideband preserves opaque ids, handles replays and gracefully drain
     frame(obj){this.emit('message',Buffer.from(JSON.stringify(obj)));}
   }
   const abort=new AbortController();
-  const call=await connectLive({key:'fake',sdp:offer,context:{harema:true,time:'15:35'},signal:abort.signal,remember:true,
+  const call=await connectLive({key:'fake',sdp:offer,context:{nativeVoice:'harema',time:'15:35'},signal:abort.signal,remember:true,
     delegate:async({question})=>{jobs++;assert.equal(question,'天气？');return '晴天';},
     Socket:FakeSocket,fetcher:async(url,options)=>{
       assert.ok(url.endsWith('/live/sessions'));

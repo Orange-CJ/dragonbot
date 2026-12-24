@@ -38,12 +38,14 @@ let videoSource='',pendingVideo=null;
 let cameraDefault=false,joinWithVideo=false;
 let phaseHint='',camProblem='',userCaption='',replyCaption='',lastInput=0,playingId='';
 let topicClock,micLevel,remoteLevel,topicBusy=false,liveCue=null;
-let converted=false,vcStream=null,vcLanguage='',vcHint='';
-function conversionLanguage(value){
+let converted=false,vcStream=null,vcLanguage='',vcHint='',vcVoice='',vcOriginal=false;
+function conversionLanguage(value,voice){
   // Display metadata only. Language instructions come from the PC, never
   // from the button text, the invitation URL or an editable browser field.
   const valid=typeof value?.name==='string'&&/^[\p{L}\p{M}]{1,12}$/u.test(value.name);
   vcLanguage=valid?value.name:'';
+  vcVoice=typeof voice==='string'&&/^[A-Za-z]{1,20}$/.test(voice)?voice:'Live';
+  $('vcOriginal').title='听变声前的 '+vcVoice+' 原声，语言和字幕不变';
   const detail=vcLanguage?'用'+vcLanguage+'回答':'按电脑上选好的语言回答';
   const caption=value?.id==='zh'?'实时转写':'中文字幕';
   vcHint=detail+' · '+caption;
@@ -51,7 +53,29 @@ function conversionLanguage(value){
   $('chooseVc').setAttribute('aria-description','你说中文，Astra '+detail+'。'+
     (value?.id==='zh'?'中文语音直接转写成字幕。':'配中文字幕。')+'可在电脑的通话设置里更换回复语言。');
 }
-const talkingStatus=()=>converted&&vcLanguage?'变声 · '+vcLanguage:'通话中';
+const talkingStatus=()=>converted&&vcLanguage?(vcOriginal?vcVoice+' 原声':'变声')+' · '+vcLanguage:'通话中';
+function updateOutput(original=vcOriginal,busy=false){
+  vcOriginal=original;
+  const active=mode()==='active',ready=mode()==='ready';
+  const picker=$('vcOutput');
+  show('vcOutput',converted&&(ready||active));
+  if(!converted||(!ready&&!active))return;
+  if(active&&picker.parentNode!==$('during'))$('during').prepend(picker);
+  if(ready&&picker.parentNode!==$('styles'))$('styles').append(picker);
+  picker.setAttribute('aria-busy',String(busy));
+  $('vcOriginal').setAttribute('aria-pressed',String(original));
+  $('vcConverted').setAttribute('aria-pressed',String(!original));
+  $('vcOriginal').disabled=$('vcConverted').disabled=busy;
+  if(ready)statusLine(original?talkingStatus():vcHint);
+  else voiceStatus();
+}
+function chooseOutput(original){
+  if(!converted||vcOriginal===original)return;
+  if(mode()==='ready')updateOutput(original);
+  else if(mode()==='active')vcStream?.select(original);
+}
+$('vcOriginal').onclick=()=>chooseOutput(true);
+$('vcConverted').onclick=()=>chooseOutput(false);
 const canChat=()=>mode()==='active'&&sharing&&!muted&&!camBusy&&(demo||document.visibilityState==='visible')&&
   camTrack?.readyState==='live'&&!camTrack.muted&&($('preview').readyState>=2||demo&&document.visibilityState==='hidden')&&
   events?.readyState==='open'&&pc?.connectionState!=='disconnected'&&Date.now()-beat<15000&&deadline-Date.now()>12000;
@@ -143,7 +167,8 @@ function language(next){
   if(!button||$(button[0]).disabled||$(button[0]).hidden)return;
   selection=next;
   converted=next==='vc';
-  statusLine(converted?vcHint:'');
+  if(!converted){vcOriginal=false;statusLine('');}
+  updateOutput();
   hybrid=next!=='native';
   liveLocal=false; // The PC chooses the route when this call connects.
   for(const [id,value] of choices)$(id).setAttribute('aria-pressed',String(next===value));
@@ -560,6 +585,7 @@ function setMode(m,msg){
   $('camera').disabled=true;show('shareScreen',false);$('shareScreen').disabled=true;show('cameraNote',false);
   say('endText',m==='active'?'挂断':'取消');
   recorder?.update();
+  if(converted)updateOutput();
   statusLine(msg);
 }
 const newControl=()=>Array.from(crypto.getRandomValues(new Uint8Array(24)),n=>n.toString(16).padStart(2,'0')).join('');
@@ -835,6 +861,7 @@ async function dial(){
     statusLine('正在接通…');
     control=newControl();
     const request={sdp,token,control,mode:selection,pub,remember:$('remember').checked};
+    if(converted&&vcOriginal)request.vcOriginal=true;
     if(joinWithVideo)request.autoCamera=true;
     if(pendingRecording!=='off')request.autoRecord=pendingRecording;
     redeemed=true;removeHash();
@@ -848,9 +875,10 @@ async function dial(){
     if(own!==serial){relayKey=null;return;}
     if(converted){
       if(!result.conversion||!liveLocal)throw Error('conversion unavailable');
-      conversionLanguage(result.conversionLanguage);
+      conversionLanguage(result.conversionLanguage,result.conversionVoice);
       const current=()=>own===serial&&mode()!=='ended';
       vcStream=window.AstraVoiceStream({ctx,key:relayKey,control,desktop,
+        onSource:(original,busy)=>{if(current())updateOutput(original,busy);},
         subtitle:text=>{if(current()){replyCaption=text;localCaptions();}},
         activity:talking=>{
           if(!current())return;
@@ -987,7 +1015,7 @@ async function init(){
     warmRevision=result.revision||0;
     const vc=capable&&!!result.conversion&&!!window.AstraVoiceStream&&!!window.WebSocket;
     show('styles',ja||zh||vc);
-    if(vc)conversionLanguage(result.conversionLanguage);
+    if(vc)conversionLanguage(result.conversionLanguage,result.conversionVoice);
     show('chooseVc',vc);
     show('chooseJa',ja);show('chooseZh',zh);
     const preferred=choices.find(([id,value])=>value===result.preferred&&!$(id).hidden);

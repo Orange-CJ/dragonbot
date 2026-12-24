@@ -12,7 +12,7 @@ const model = 'models/bge-small-zh-v1.5';
 const modelFiles = ['LICENSE', 'model_quantized.onnx', 'tokenizer.json', 'tokenizer_config.json'];
 const overlay = [
   'prompts/人格设定.md', 'prompts/语音人格.md', 'assets/astra-ns.jpg',
-  ...['marin','silver','sugar','frost','harema'].map(name => 'assets/voice-' + name + '.wav'),
+  ...['marin','silver','sugar','frost','harema','bailin'].map(name => 'assets/voice-' + name + '.wav'),
   'bin/cloudflared.exe', 'bin/cloudflared-LICENSE.txt'
 ];
 

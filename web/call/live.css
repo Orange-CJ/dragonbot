@@ -274,7 +274,7 @@ body[data-device=desktop] #status:empty{min-height:0}
   body[data-device=desktop] #cameraNote{max-width:none;font-size:14px}
   body[data-device=desktop] .sky{min-width:0}
   body[data-device=desktop][data-video=on] .sky{padding:14px 0 10px}
-  body[data-device=desktop] #viewfinder{height:clamp(216px,calc(100dvh - 390px),660px);max-width:100%;width:auto;aspect-ratio:16/9}
+  body[data-device=desktop] #viewfinder{height:clamp(216px - var(--vc-space,0px),100dvh - 390px - var(--vc-space,0px),660px);max-width:100%;width:auto;aspect-ratio:16/9}
   body[data-device=desktop][data-video=on] #status{margin-top:12px}
 }
 @media(min-width:760px) and (max-height:580px){
@@ -293,12 +293,12 @@ body[data-device=desktop] #status:empty{min-height:0}
 
 /* Put screen controls in a separate row so they never cover the shared text. */
 body[data-device=desktop] #viewfinder[data-source=screen]{
-  --share-height:clamp(192px,100dvh - 346px,550px);
+  --share-height:clamp(192px - var(--vc-space,0px),100dvh - 346px - var(--vc-space,0px),550px);
   display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:44px auto;align-items:center;
   width:min(100%,calc(var(--share-height)*16/9));height:auto;aspect-ratio:auto;flex-shrink:0;
   border-radius:18px;background:linear-gradient(110deg,#161e37,#282843)
 }
-body[data-device=desktop] .sky:has(#captions:not([hidden])) #viewfinder[data-source=screen]{--share-height:clamp(177px,100dvh - 414px,550px)}
+body[data-device=desktop] .sky:has(#captions:not([hidden])) #viewfinder[data-source=screen]{--share-height:clamp(177px - var(--vc-space,0px),100dvh - 414px - var(--vc-space,0px),550px)}
 #viewfinder[data-source=screen] #preview{grid-area:2/1/3/3;min-width:0;min-height:0;aspect-ratio:16/9;width:100%;height:auto;transform:none;background:#080b16}
 #viewfinder[data-source=screen] #sharing,#viewfinder[data-source=screen] #topics{position:static;border:none;background:none;backdrop-filter:none;white-space:nowrap}
 #viewfinder[data-source=screen] #sharing{grid-area:1/1;justify-self:start;padding-left:15px;color:#d5fff5;font-size:13px}
@@ -308,4 +308,35 @@ body[data-device=desktop] .sky:has(#captions:not([hidden])) #viewfinder[data-sou
 @media(max-width:374px){
   #viewfinder[data-source=screen] #sharing,#viewfinder[data-source=screen] #topics{font-size:12px;padding-inline:10px}
   #viewfinder[data-source=screen] #topics svg{display:none}
+}
+
+/* One call, one output. The same selector moves above the in-call controls. */
+#styles{flex-direction:column;justify-content:center}
+#vcOutput{display:flex;align-items:center;justify-content:space-between;width:100%;gap:8px}
+#styles #vcOutput{padding:12px 5px 0}
+.vcSelector{display:flex;gap:3px;padding:3px;border-radius:100px;background:#0c0e2573;border:1px solid #e3e5ff29}
+.vcSelector button{min-width:68px;min-height:34px;border-radius:100px;color:#d2d4ee;font-size:14px;letter-spacing:.04em}
+.vcSelector button[aria-pressed=true]{color:#1f2240;background:#dedfff;font-weight:600}
+.vcSelector button:focus-visible{outline-offset:1px}
+.vcSelector button:not(:disabled):hover{box-shadow:inset 0 0 0 1px #e5e7ff70}
+#vcOutput[aria-busy=true] button[aria-pressed=true]{opacity:.84}
+#during #vcOutput{width:min(100%,310px);margin:0 auto 17px;justify-content:center;gap:17px}
+#during #vcOutput .setting{font-size:14px;color:#d3d6ef;gap:7px}
+#during .vcSelector button{min-width:76px;min-height:37px}
+body[data-device=desktop]:has(#during #vcOutput:not([hidden])){--vc-space:62px}
+@media(min-height:720px) and (max-height:840px){
+  body[data-mode=active]:has(#during #vcOutput:not([hidden])):not([data-video=on]) .decor{display:none}
+  body[data-mode=active]:has(#during #vcOutput:not([hidden])):not([data-video=on]) .sky{padding-top:32px}
+}
+body[data-device=desktop] #styles:has(#vcOutput:not([hidden]))+.option{margin-top:4px}
+@media(max-width:759px) and (max-height:800px) and (min-height:581px){
+  body[data-device=desktop][data-mode=ready]:has(#vcOutput:not([hidden])) .portrait{width:clamp(72px,100svh - 603px,154px)}
+  body[data-device=desktop][data-mode=ready]:has(#vcOutput:not([hidden])) .sky{padding:14px 0 0}
+  body[data-device=desktop][data-mode=ready]:has(#vcOutput:not([hidden])) h1{font-size:30px;margin-top:20px}
+  body[data-device=desktop][data-mode=ready]:has(#vcOutput:not([hidden])) #before{padding-bottom:0}
+}
+@media(max-height:680px){
+  #styles #vcOutput{padding-top:6px}
+  #during #vcOutput{margin-bottom:8px}
+  .vcSelector button,#during .vcSelector button{min-height:32px;min-width:66px}
 }

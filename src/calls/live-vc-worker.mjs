@@ -66,9 +66,17 @@ export function openConverter({signal,selection=fallback()}={}){
     playUntil=Math.max(now,playUntil);
     while(queue.length&&playUntil<now+200){
       playUntil+=40;
-      onData?.(queue.shift());
+      const {pcm,original}=queue.shift();
+      onData?.(pcm,original);
     }
     if(queue.length)release=setTimeout(pump,Math.max(1,playUntil-now-180));
+  }
+  function enqueue(pcm,original=false){
+    if(closed)return false;
+    if(queue.length>=100){failure();return false}
+    queue.push({pcm,original});
+    if(!release)pump();
+    return !closed;
   }
   const ready=new Promise((ok,fail)=>{resolve=ok;reject=fail});
   ready.catch(()=>{});
@@ -94,28 +102,35 @@ export function openConverter({signal,selection=fallback()}={}){
       warm=true;clearTimeout(timer);resolve({accelerated:true});return;
     }
     if(!pending.size||!warm)return failure();
-    if(m?.type==='frame'&&typeof m.pcm==='string'&&m.pcm.length===5120){
-      if(queue.length>=100)return failure();
-      queue.push(m.pcm);
-      if(!release)pump();
-      return;
-    }
+    if(m?.type==='frame'&&typeof m.pcm==='string'&&m.pcm.length===5120)return enqueue(m.pcm);
     if(m?.type!=='done'||!pending.has(m.i))return failure();
-    pendingBytes-=pending.get(m.i);pending.delete(m.i);
+    const task=pending.get(m.i);
+    pendingBytes-=task.bytes;pending.delete(m.i);
     if(!pending.size)clearTimeout(timer);else watchdog(3500);
+    for(const pcm of task.after??[])if(!enqueue(pcm,true))return;
   });
   return {ready,close,get closed(){return closed},
     listen(receive,lost){
       if(!warm||closed||onData)throw Error('converter unavailable');
       onData=receive;onFail=lost;
     },
-    feed(bytes,reset=false,final=false){
+    feed(bytes,reset=false,final=false,original=false){
       if(closed||!warm||!onData)return false;
       // Never build a long delayed queue if GPU work stalls.
       if(!bytes.length||bytes.length%480!==0||bytes.length>5760||pendingBytes+bytes.length>48000*3){failure();return false}
+      if(original){
+        // Pass the exact 24 kHz input through the same clock, without sending
+        // it to Python. A pending RVC tail must play before these samples.
+        if(bytes.length!==1920){failure();return false}
+        const pcm=bytes.toString('base64'),task=pending.get(index);
+        if(!task)return enqueue(pcm,true);
+        (task.after??=[]).push(pcm);
+        task.bytes+=bytes.length;pendingBytes+=bytes.length;
+        return true;
+      }
       const i=++index;
       if(!pending.size)watchdog(3500);
-      pending.set(i,bytes.length);pendingBytes+=bytes.length;
+      pending.set(i,{bytes:bytes.length});pendingBytes+=bytes.length;
       try{proc.stdin.write(JSON.stringify({i,reset,final,pcm:bytes.toString('base64')})+'\n');return true}
       catch{failure();return false}
     }};

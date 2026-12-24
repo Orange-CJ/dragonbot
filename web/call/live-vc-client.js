@@ -2,7 +2,7 @@
 
 // A persistent gain bus lets recording, the animation and the speaker all
 // receive exactly one identical signal. The dry WebRTC track stays disabled.
-window.AstraVoiceStream=function({ctx,key,control,desktop,subtitle,activity,blocked,fail}){
+window.AstraVoiceStream=function({ctx,key,control,desktop,subtitle,activity,blocked,fail,onSource}){
   const bus=ctx.createGain(),nodes=new Set();
   bus.connect(ctx.destination);
   const url=new URL('/vc',location.origin);url.protocol=location.protocol==='https:'?'wss:':'ws:';
@@ -10,7 +10,7 @@ window.AstraVoiceStream=function({ctx,key,control,desktop,subtitle,activity,bloc
   // the 80 ms difference and leave some room for network jitter.
   const initial=desktop ? .150 : .190;
   let closed=false,authorized=false,connected=false,attempt=0,socket,timer,retry,quiet,playing=false;
-  let resolve,reject,last=0,next=0,order=Promise.resolve(),queued=0;
+  let resolve,reject,last=0,next=0,order=Promise.resolve(),queued=0,sourceTimer,previous;
   const ready=new Promise((ok,no)=>{resolve=ok;reject=no});
   function decode(s){
     const b=atob(s);
@@ -21,13 +21,14 @@ window.AstraVoiceStream=function({ctx,key,control,desktop,subtitle,activity,bloc
       n.onended=null;
       try{n.stop();n.disconnect()}catch{}
     }
-    next=0;nodes.clear();clearTimeout(quiet);
+    next=0;previous=undefined;nodes.clear();clearTimeout(quiet);
+    bus.gain.cancelScheduledValues(ctx.currentTime);bus.gain.value=1;
     if(playing)activity(false);
     playing=false;
   }
   function close(){
     if(closed)return;
-    closed=true;clearTimeout(timer);clearTimeout(retry);
+    closed=true;clearTimeout(timer);clearTimeout(retry);clearTimeout(sourceTimer);
     reject(Error('conversion unavailable'));
     reset();bus.disconnect();
     if(socket){
@@ -41,15 +42,29 @@ window.AstraVoiceStream=function({ctx,key,control,desktop,subtitle,activity,bloc
     const notify=authorized;
     close();if(notify)fail();
   }
-  function schedule(pcm){
-    if(closed||typeof pcm!=='string'||pcm.length!==5120)return lost();
+  function select(original){
+    if(closed||!connected||sourceTimer||socket?.readyState!==1||typeof original!=='boolean')return;
+    const ws=socket;
+    try{ws.send(original?'original':'converted')}catch{return lost()}
+    // The encrypted reply confirms the source. On a lost acknowledgement,
+    // rejoin this call and recover the actual selection from the relay.
+    sourceTimer=setTimeout(()=>{if(ws===socket&&!closed)ws.close()},4500);
+    onSource?.(original,true);
+  }
+  function confirm(original){
+    clearTimeout(sourceTimer);sourceTimer=undefined;
+    onSource?.(original,false);
+  }
+  function schedule(pcm,original){
+    const samples=original?960:1920;
+    if(closed||typeof pcm!=='string'||pcm.length!==samples*8/3)return lost();
     if(ctx.state!=='running'){reset();blocked();return}
     const raw=decode(pcm);
-    if(raw.length!==3840)return lost();
-    const buf=ctx.createBuffer(1,1920,48000);
+    if(raw.length!==samples*2)return lost();
+    const buf=ctx.createBuffer(1,samples,original?24000:48000);
     const data=buf.getChannelData(0),src=new DataView(raw.buffer);
     let energy=0;
-    for(let i=0;i<1920;i++){
+    for(let i=0;i<samples;i++){
       const v=src.getInt16(2*i,true)/32768;
       data[i]=v;energy+=v*v;
     }
@@ -58,10 +73,18 @@ window.AstraVoiceStream=function({ctx,key,control,desktop,subtitle,activity,bloc
     if(next>t+3||nodes.size>85)reset();
     if(next<t+.004)next=t+(next&&t-next<.025 ? .008 : initial);
     const start=next;next+=buf.duration;
+    // Soften just the seam between sources. Both occupy the same 40 ms
+    // slot, without starting a second speaker or a second recording track.
+    if(previous!==undefined&&previous!==original){
+      bus.gain.setValueAtTime(1,start-.003);
+      bus.gain.linearRampToValueAtTime(0,start);
+      bus.gain.linearRampToValueAtTime(1,start+.003);
+    }
+    previous=original;
     const node=ctx.createBufferSource();node.buffer=buf;node.connect(bus);nodes.add(node);
     node.onended=()=>{nodes.delete(node);node.disconnect()};
     node.start(start);
-    if(energy/1920>.000006){
+    if(energy/samples>.000006){
       if(!playing){playing=true;activity(true)}
       clearTimeout(quiet);
       quiet=setTimeout(()=>{playing=false;if(!closed)activity(false)},Math.max(0,(next-t)*1000)+240);
@@ -79,9 +102,10 @@ window.AstraVoiceStream=function({ctx,key,control,desktop,subtitle,activity,bloc
     const msg=JSON.parse(new TextDecoder().decode(bytes));
     if(!connected){
       if(msg.type!=='ready'||msg.hz!==48000)throw Error('not ready');
-      connected=authorized=true;attempt=0;clearTimeout(timer);resolve();return;
+      connected=authorized=true;attempt=0;clearTimeout(timer);confirm(msg.original===true);resolve();return;
     }
-    if(msg.type==='pcm')schedule(msg.pcm);
+    if(msg.type==='pcm')schedule(msg.pcm,msg.original===true);
+    else if(msg.type==='source'&&typeof msg.original==='boolean')confirm(msg.original);
     else if(msg.type==='subtitle'&&typeof msg.text==='string')subtitle(msg.text);
   }
   function connect(){
@@ -98,11 +122,12 @@ window.AstraVoiceStream=function({ctx,key,control,desktop,subtitle,activity,bloc
     };
     ws.onclose=()=>{
       if(closed||ws!==socket)return;
-      clearTimeout(timer);reset();
+      connected=false;clearTimeout(timer);clearTimeout(sourceTimer);sourceTimer=undefined;reset();
+      if(authorized)onSource?.(undefined,true);
       if(!authorized||++attempt>3)return lost();
       retry=setTimeout(connect,attempt*300);
     };
   }
   connect();
-  return {ready,bus,close};
+  return {ready,bus,close,select};
 };

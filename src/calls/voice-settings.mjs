@@ -26,12 +26,14 @@ function readCustomVoice(folder,file){
 export const readSilver=folder=>readCustomVoice(folder,'silver-voice.json');
 export const readFrost=folder=>readCustomVoice(folder,'frost-voice.json');
 export const readSugar=folder=>readCustomVoice(folder,'sugar-voice.json');
-const labels=Object.freeze({sugar:'星糖',frost:'霜羽',silver:'银月',marin:'Marin',harema:'Harema'});
+const stock=Object.freeze({marin:'Marin',harema:'Harema',bailin:'Bailin'});
+const labels=Object.freeze({sugar:'星糖',frost:'霜羽',silver:'银月',...stock});
+export const isStockVoice=value=>typeof value==='string'&&Object.hasOwn(stock,value);
 export const voiceKeys=Object.freeze(Object.keys(labels));
 export const voiceName=value=>Object.hasOwn(labels,value)?labels[value]:labels.marin;
 export const voiceKey=arg=>voiceKeys.find(key=>key===arg||labels[key].toLowerCase()===arg);
 export function canUseVoice(value,silver,frost,sugar){
-  return value==='marin'||value==='harema'||(value==='silver'&&!!silver)||(value==='frost'&&!!frost)||(value==='sugar'&&!!sugar);
+  return isStockVoice(value)||(value==='silver'&&!!silver)||(value==='frost'&&!!frost)||(value==='sugar'&&!!sugar);
 }
 export function effectiveVoice(data,silver,frost,sugar){
   const choice=data?.voiceChoice;
@@ -42,5 +44,5 @@ export function effectiveVoice(data,silver,frost,sugar){
 export function callVoice(data,silver,frost,sugar){
   const choice=effectiveVoice(data,silver,frost,sugar);
   return {silver:choice==='silver'?silver:null,frost:choice==='frost'?frost:null,sugar:choice==='sugar'?sugar:null,
-    ...(choice==='harema'?{harema:true}:{})};
+    ...(isStockVoice(choice)?{nativeVoice:choice}:{})};
 }

@@ -4,7 +4,8 @@ import {join} from 'node:path';
 import {localRoot} from '../paths.mjs';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {once} from 'node:events';
-import {connectLive} from './live-model.mjs';
+import {connectLive,conversionVoice} from './live-model.mjs';
+import {voiceName} from './voice-settings.mjs';
 import {canSpeak,openSpeech} from './live-speech.mjs';
 import {conversation,exchange} from './live-hybrid.mjs';
 import {liveConversation} from './live-japanese.mjs';
@@ -124,6 +125,9 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     if(!c.checked.has(language))c.checked.set(language,
       language==='vc'?converterAvailable(c.rvc):available(language,c.voices[language]));
     return c.checked.get(language);
+  }
+  function conversionInfo(c){
+    return {conversion:true,conversionLanguage:c.conversionLanguage,conversionVoice:voiceName(conversionVoice(c.conversionLanguage.id))};
   }
   function settings(c){
     try{
@@ -258,7 +262,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     }
     if(path==='/api/check')return end(res,200,{remaining:c.deadline-now(),duration:c.duration,topics:c.topics,video:c.video,...(c.desktop?{desktop:true}:{}),
       autoRecord:suggestedRecording(),stopOnHide:c.stopOnHide,autoCamera:settings(c).autoCamera,
-      hybrid:supports(c,'ja'),chinese:supports(c,'zh'),...(supports(c,'vc')?{conversion:true,conversionLanguage:c.conversionLanguage}:{}),
+      hybrid:supports(c,'ja'),chinese:supports(c,'zh'),...(supports(c,'vc')?conversionInfo(c):{}),
       preferred:c.preferred,revision:c.warmRevision});
     if(path==='/api/warm'){
       const {language='ja',revision=0}=data;
@@ -295,6 +299,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
         if(!active(c)||res.destroyed)throw new Error('cancelled');
         if(converted){
           c.conversion=conversionSession({server:c.server,origin:c.origin,duration:c.duration,language:c.conversionLanguage.id,
+            original:data.vcOriginal===true,
             authorize:value=>active(c)&&equal(value,c.control),voice:c.voice,box:c.box,translate,signal:c.abort.signal,
             onFailure:()=>{if(active(c))stop('failed')}});
         }else c.hybrid=direct?liveConversation({language,voice:c.voice,signal:c.abort.signal,translate,remember,duration:c.duration}):
@@ -321,7 +326,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       // A changed setting may cancel an automatic start, never upgrade a voice answer.
       const camera=data.autoCamera===true&&autoCamera&&/^m=video /m.test(data.sdp)&&settings(c).autoCamera;
       end(res,201,{sdp:c.socket.sdp,remaining:c.duration,...(language?{pub:c.box.publicKey,realtime:converted||direct}:{}),
-        ...(converted?{conversion:true,conversionLanguage:c.conversionLanguage}:{}),
+        ...(converted?conversionInfo(c):{}),
         ...(camera?{autoCamera:true}:{}),
         ...(confirmed?{autoRecord:requested}:{})});
     }catch(e){
