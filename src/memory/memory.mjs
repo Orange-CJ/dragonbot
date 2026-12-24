@@ -1,9 +1,7 @@
 import {randomInt} from 'node:crypto';
-const hour=3600000;
-export const looksSecret=s=>/\bsk-[A-Za-z0-9_-]{20,}|(?:SESSDATA|DedeUserID(?:__ckMd5)?|bili_jct|qrcode_key|refresh[_-]?token|cookie)\s*(?::|：|=|是|%3[dD])\s*\S{3,}|(?:api[_ -]?key|access[_ -]?token|密码|验证码|私钥|口令|密钥)\s*[:：=是]?\s*\S{4,}/i.test(s);
-export const sensitive=s=>looksSecret(s)||/(?:\d[\s.-]?){7,}|[^\s@]+@[^\s@]+\.\S+|身份证|病历|病史|银行卡|住址|家庭地址|护照|确诊|性取向|政治立场|宗教信仰|https?:\/\//i.test(s);
-const compact=s=>String(s??'').replace(/\s+/g,' ').trim();
-const valid=s=>s.length>=2&&Array.from(s).length<=80&&!sensitive(s);
+import {looksSecret,sensitive,compact,valid} from './guards.mjs';
+import {clearFollowUps,dueFollowUp,followCommand,learnFollowUps,pruneFollowUps} from './follow-ups.mjs';
+export {looksSecret,sensitive};
 import {listNotes} from './recall.mjs';
 const day=ms=>new Date(ms).toDateString();
 export const outreach=Object.freeze({start:9,end:23,limit:6,checks:12,lookups:3,gapMinutes:90});
@@ -20,7 +18,7 @@ export function inWindow(ms){
 }
 export const localTime=ms=>new Date(ms).toLocaleString('zh-CN',{hour12:false});
 export function initial(ms){
-  return {version:2,notes:[],follow:null,enabled:true,waiting:false,previous:'',lastPush:0,
+  return {version:2,notes:[],followUps:[],followSeq:0,enabled:true,waiting:false,previous:'',lastPush:0,
     day:day(ms),pushed:0,checks:0,browsed:0,browseEnabled:true,checkAt:nextCheck(ms),lastResult:''};
 }
 export function daily(data,ms){
@@ -32,11 +30,13 @@ export function eligible(data,ms){
     ms>=data.checkAt&&(!data.lastPush||ms>=data.lastPush+outreach.gapMinutes*60000);
 }
 export function delay(data,ms){
+  pruneFollowUps(data,ms);
   data.checkAt=nextCheck(ms);
-  if(data.follow&&data.follow.at>ms)data.checkAt=Math.max(ms+45*60000,Math.min(data.follow.at,data.checkAt));
+  const next=data.followUps.find(f=>f.at>ms);
+  if(next)data.checkAt=Math.max(ms+45*60000,Math.min(next.at,data.checkAt));
 }
-export function context(data,ms,mode){
-  const topic=data.follow&&ms>=data.follow.at&&ms<data.follow.at+48*hour?data.follow.topic:'';
+export function context(data,ms,mode,choice=dueFollowUp(data,ms)){
+  const topic=mode==='test'?'':choice?.topic||'';
   const call=data.callSummary;
   return {notes:[],time:localTime(ms),mode,topic,previous:data.previous,
     ...(call?{callSummary:localTime(call.at)+' · '+call.text}:{})};
@@ -78,21 +78,23 @@ export function learn(data,input,result,ms,selected=[]){
   }
   data.notes=data.notes.filter(n=>!remove.has(n));
   data.notes.push(...added);
-  const topic=compact(result.followUp?.topic),hours=result.followUp?.hours;
-  if(data.enabled&&valid(topic)&&Number.isInteger(hours)&&hours>=2&&hours<=72)
-    data.follow={topic,at:ms+hours*hour};
+  learnFollowUps(data,source,result.followUps,ms);
   return added.length;
 }
 export function describe(data,ms){
   daily(data,ms);
+  pruneFollowUps(data,ms);
   const web=data.browseEnabled===false?'已关闭':!data.enabled?'随主动聊天暂停':!browsing(data)?'随联网模式暂停':'已开启';
   return '主动聊天'+(data.enabled?'已开启':'已关闭')+' · 本机 09:00–23:00\n今日已主动发 '+data.pushed+'/'+outreach.limit+' 次，至少间隔 '+outreach.gapMinutes+' 分钟。'+
     '\n主动联网'+web+'，今日已逛 '+(data.browsed??0)+'/'+outreach.lookups+' 次。发 /主动联网 关 可单独暂停。'+
+    (data.followUps.length?'\n待跟进 '+data.followUps.length+' 件，发 /跟进 查看。':'')+
     (data.enabled&&data.waiting?'\n等你回一句再继续。':'')+
     (data.lastResult==='linkRejected'&&data.browseEnabled===false?'\n上次网址被 QQ 拒收，已暂停主动联网。普通聊天照常。':'')+
     (data.lastResult==='failed'?'\n上次主动发送未获确认，已暂停。请检查 QQ 权限后发 /主动 开。':'');
 }
 export function command(data,text,ms,clear){
+  const follow=followCommand(data,text,ms);
+  if(follow!==null)return follow;
   if(text==='/主动')return describe(data,ms);
   const toggle=/^\/主动\s*联网\s*(开|关|状态)?$/.exec(text);
   if(toggle){
@@ -101,11 +103,7 @@ export function command(data,text,ms,clear){
   }
   if(/^\/主动\s*[开关]$/.test(text)){
     data.enabled=text.endsWith('开');
-    if(!data.enabled){
-      data.follow=null;
-      // Re-enabling outreach later must not revive an old pending follow-up.
-      for(const entry of data.pendingCalls||[])entry.allowFollow=false;
-    }
+    if(!data.enabled)clearFollowUps(data);
     if(data.lastResult==='failed'&&data.enabled)data.lastResult='';
     return describe(data,ms);
   }

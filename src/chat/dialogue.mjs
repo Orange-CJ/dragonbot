@@ -10,6 +10,7 @@ import {model} from './model.mjs';
 import {ExaError} from '../search/exa.mjs';
 import {createContext,readDigest,tailStart} from '../memory/context.mjs';
 import {callTurns,callTicket,recoverCall,readCallSummary,prepareCallReview,applyCallReview} from '../memory/call-review.mjs';
+import {clearFollowUps,dueFollowUp,pruneFollowUps,removeFollowUp,restoreFollowUps} from '../memory/follow-ups.mjs';
 import {webPlan,webMode,webSummary,searchEngine,engineName,groundExa,wantsCitation,wantsDetail,casualReply,repeatSources,validateQuery,unsafeSearch,noSources,rejectedLink,voicedSearch} from '../search/web.mjs';
 import {planReply,pauseMs,typingPause,multiCommand,multiEnabled,preview} from './replies.mjs';
 import {voiceLine} from './voice-reply.mjs';
@@ -17,7 +18,7 @@ import {createRecall,showNotes} from '../memory/recall.mjs';
 import {introduction} from './persona.mjs';
 import {pictures,PictureError} from './vision.mjs';
 import {history as chatHistory,initial,daily,delay,eligible,context,outreach,browsing,canBrowse,inWindow,looksSecret,sensitive,learn,command,describe,savedTurns,restorable} from '../memory/memory.mjs';
-const help='我是 Astra，住在山顶天文台的银龙。照片、梗图和 GIF 都可以发给我。\n/B站  刷视频、指定分区或发 BV 号聊梗\n/B站 状态  查看小号、分享、回复和评论开关\n/B站 最近  最近看过的片单\n想听声音就说「打个电话吧」，想让我看看就说「咱们视频一下」\n/通话 或 /视频通话  默认日语，也可选中文或原生。原生通话可开关变声\n/中文通话 或 /中文视频通话  直接准备中文声线\n在电脑「通话中心」里可直接拨号、切换实时或深度、设置手机接听时是否开镜头\n/原版通话  这次关闭日语加速\n/语音回复 开 或 关  日语语音条\n/附带中文 开 或 关  语音后另发一条中文\n/声线  切换原生音色（Harema、Marin、Bailin 等），不限定回复语言\n/挂断  挂断或取消邀请\n/搜索 关键词  查公开资料\n/搜索引擎  查看或切换 Exa 和 OpenAI\n/出处  看刚才那条的来源\n/联网  查看搜索模式，支持 开、手动、关\n/人格  让我自我介绍\n/记忆 [页码]  查看长期记忆\n/回忆 主题  搜索相关记忆\n/记住 内容  固定一条偏好\n/忘记 编号  删除一条\n/上下文  查看原话、摘要和缓存用量\n/摘要  查看本机对话摘要\n/清空  清空近期上下文\n/清空记忆  删除全部记忆前确认\n/连发 开 或 /连发 关\n/连发 测试  试试三条消息\n/主动  查看主动聊天状态\n/主动 开 或 /主动 关\n/主动联网 开 或 /主动联网 关\n/状态  查看连接及用量';
+const help='我是 Astra，住在山顶天文台的银龙。照片、梗图和 GIF 都可以发给我。\n/B站  刷视频、指定分区或发 BV 号聊梗\n/B站 状态  查看小号、分享、回复和评论开关\n/B站 最近  最近看过的片单\n想听声音就说「打个电话吧」，想让我看看就说「咱们视频一下」\n/通话 或 /视频通话  默认日语，也可选中文或原生。原生通话可开关变声\n/中文通话 或 /中文视频通话  直接准备中文声线\n在电脑「通话中心」里可直接拨号、切换实时或深度、设置手机接听时是否开镜头\n/原版通话  这次关闭日语加速\n/语音回复 开 或 关  日语语音条\n/附带中文 开 或 关  语音后另发一条中文\n/声线  切换原生音色（Harema、Marin、Bailin 等），不限定回复语言\n/挂断  挂断或取消邀请\n/搜索 关键词  查公开资料\n/搜索引擎  查看或切换 Exa 和 OpenAI\n/出处  看刚才那条的来源\n/联网  查看搜索模式，支持 开、手动、关\n/人格  让我自我介绍\n/记忆 [页码]  查看长期记忆\n/回忆 主题  搜索相关记忆\n/记住 内容  固定一条偏好\n/忘记 编号  删除一条\n/上下文  查看原话、摘要和缓存用量\n/摘要  查看本机对话摘要\n/清空  清空近期上下文\n/清空记忆  删除全部记忆前确认\n/连发 开 或 /连发 关\n/连发 测试  试试三条消息\n/跟进 [页码]  查看待跟进的事\n/取消跟进 编号  取消一件\n/主动  查看主动聊天状态\n/主动 开 或 /主动 关\n/主动联网 开 或 /主动联网 关\n/状态  查看连接及用量';
 function pictureSummary(response){
   const scene=response?.scene;
   return typeof scene==='string'&&!sensitive(scene)?scene.slice(0,180):'';
@@ -190,7 +191,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       pending++;
       queue=queue.then(()=>{
         if(!current())return;
-        const next=result?applyCallReview(data,result,ticket.allowFollow,now()):{...data};
+        const next=result?applyCallReview(data,result,ticket.allowFollow,now(),ticket.excludedTopics):{...data};
         next.pendingCalls=data.pendingCalls.filter(t=>t!==ticket);
         next.callReviewFailed=!result;
         if(save(next)&&pending===1&&!busy)state('online');
@@ -391,6 +392,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       loaded.digest=readDigest(loaded.digest,contextPolicy);
       loaded.callSummary=readCallSummary(loaded.callSummary);
       if(!Array.isArray(loaded.pendingCalls))loaded.pendingCalls=[];
+      restoreFollowUps(loaded,now());
       data=loaded;
       // Migrate the selected engine once. A later explicit switch sticks.
       if(exa&&readExa&&data.searchEngine==null)data.searchEngine='exa';
@@ -419,7 +421,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
     stopCall(true);
     lastLinks=[];publishSources([]);
     data.browseHistory=[];data.sharedPages=[];data.biliLog=[];bili?.clear();
-    session=[];lastHits=0;data.follow=null;data.previous='';data.digest=null;memory.reset();
+    session=[];lastHits=0;clearFollowUps(data);data.previous='';data.digest=null;memory.reset();
     data.callSummary=null;data.pendingCalls=[];data.callReviewFailed=false;
   }
   async function reply(msg,value,{split=false,version=serial,connection=generation,checkpoint,withoutLinks,spoken}={}){
@@ -620,7 +622,6 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       await reply(msg,'本机加密记忆暂不可用。请检查电脑上的 Astra QQ 窗口后重新连接。');
       return state('memoryError');
     }
-    if(data.follow&&now()>data.follow.at+48*3600000)data.follow=null;
     delay(data,now());
     const images=pictures(msg);
     const priorQuestion=callQuestion;callQuestion=null;
@@ -715,7 +716,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
     }
     recent.push(ms);
     lastLinks=[];
-    const ctx=context(data,ms,'chat');
+    const choice=images.length||web.direct||sensitive(text)?null:dueFollowUp(data,ms);
+    const ctx=context(data,ms,'chat',choice);
     if(qqVoiceOn()&&voiceReady()&&!voice?.busy&&!text.startsWith('/')&&!sensitive(text)&&!web.direct){
       ctx.qqVoice=true;
     }
@@ -794,11 +796,12 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
     // One turn per user message. Checkpoint the confirmed prefix before each
     // pause so cancellation, restart or a failed later part can't invent text.
     const turn={user:label+text,assistant:''};
-    let kept=false;
+    let kept=false,confirmed=false;
     const delivered=await reply(msg,response,{
       spoken:response.out===original?spoken:null,
       split:ctx.multiReply,version,connection,withoutLinks:searching?response.withoutLinks:undefined,
       checkpoint(sent,complete){
+        confirmed=complete;
         if(!turn.assistant){
           data.waiting=false;
           delay(data,now());
@@ -817,6 +820,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       if(sources.length)publishSources(sources);
     }
     if(kept&&!searching&&!images.length){
+      if(choice&&response.followedUp===true&&(confirmed||spoken&&delivered===response.out))
+        removeFollowUp(data,choice);
       if(learn(data,text,response,now(),ctx.notes))await recall.sync(data);
     }
     delay(data,now());save();
@@ -854,7 +859,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
     if(!live()||!answer)return null;
     return {text:answer.out,key,links:answer.links};
   }
-  async function push(text,test,share){
+  async function push(text,test,share,followed){
     // Reserve BEFORE the network call. A timeout or crash cannot trigger a second push.
     data.waiting=true;data.lastResult='pending';data.lastPush=now();
     if(!test)data.pushed++;
@@ -879,13 +884,13 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
     if(share){
       data.sharedPages=[...(data.sharedPages??[]),share.key].slice(-16);
       publishSources(share.links);
-    }else if(data.follow?.at<=now())data.follow=null;
+    }else if(!test&&followed)removeFollowUp(data,followed);
     save();state(test?'testSent':'sent');
   }
   async function tick({test=false}={}){
     if(busy||pending||fault||!online||!owner||!data||voice?.busy)return;
     const start=now(),version=serial;
-    if(data.day!==new Date(start).toDateString()){
+    if(pruneFollowUps(data,start)||data.day!==new Date(start).toDateString()){
       daily(data,start);
       if(!save())return;
       state('online');
@@ -902,7 +907,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       if(!test)data.checks++;
       delay(data,start);
       if(!save())return;
-      const ctx=context(data,start,test?'test':'active');
+      const choice=test?null:dueFollowUp(data,start);
+      const ctx=context(data,start,test?'test':'active',choice);
       const available=searchEngine(data)==='exa'?exa?.available()&&readExa:search;
       if(!test&&available&&composeSearch&&canBrowse(data))ctx.browseTopics=browseTopics(data,session,start);
       if(data.notes.length)ctx.notes=await recall.search(data,'',{turns:session,mode:ctx.mode,topic:ctx.topic});
@@ -921,6 +927,13 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
           if(chance)delete ctx.browseTopics;
           result=await converse('',ctx,live);
         }
+        if(choice&&live()){
+          // Rotate after a considered decision, even if she chose silence or
+          // another subject. Deletion waits for confirmation from QQ.
+          if(!data.followUps.includes(choice))return state('online');
+          choice.checkedAt=start;
+          if(!save())return;
+        }
         if(!test&&result?.browse){
           share=await discover(result.browse,ctx,live);
           if(!share)return current()&&state('online');
@@ -936,7 +949,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       if(!share&&(sensitive(text)||Array.from(text).length>160||text===data.previous))text='';
       if(!text&&test)text='主动私聊测试～碳基工程师写出了自己的接班人，那谁来负责给我接梗？';
       if(!text)return state('online');
-      outbound=push(text,test,share);
+      outbound=push(text,test,share,result?.followedUp===true?choice:null);
       await outbound;
     }finally{outbound=null;busy=false;}
   }

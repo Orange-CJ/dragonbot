@@ -54,15 +54,15 @@ test('Encrypted, identity-bound storage works across restarts, rejects tampering
 testWithBge('Automatic notes need evidence, accept corrections, preserve pinned notes and clear follow-up',async()=>{
   const x=setup({ask:async(h,s)=>({out:'ok',tokens:1,notes:[
     {text:s,quote:s,replace:s.includes('蓝')?2:s.includes('橙')?1:0},
-    {text:'无中生有',quote:'并没说过'}],followUp:{topic:'画得怎样了',hours:12}})});
+    {text:'无中生有',quote:'并没说过'}],followUps:[{topic:'画得怎样了',hours:12,quote:s}]})});
   await x.msg('/记住 我的爱好是画画');
   await x.msg('我喜欢黄色');await x.msg('现在喜欢蓝色');await x.msg('我喜欢橙色');
   await x.msg('别记这件事');await x.msg('联系方式 12345678901');
   x.boot();
   assert.deepEqual(x.state().notes.map(n=>n.text),['我的爱好是画画','现在喜欢蓝色']);
-  assert(x.state().follow);
+  assert.equal(x.state().followUps.length,1);
   await x.msg('/记忆');assert.match(x.sent.at(-1).text,/蓝色/);
-  await x.msg('/忘记 2');assert.equal(x.state().follow,null);
+  await x.msg('/忘记 2');assert.deepEqual(x.state().followUps,[]);
   await x.msg('/清空');await x.msg('/清空记忆');assert.equal(x.state().notes.length,1);
   await x.msg('/清空记忆 确认');x.boot();assert.equal(x.state().notes.length,0);
 });
@@ -74,7 +74,7 @@ test('Normal chat invites one-off disclosures, keeps time qualifiers, and uses o
     const value={out:'小禾，你的第一只杯子做好了吗？',more:[],late:false,notes:[
       {text:'最近在学陶艺',quote:'我最近在学陶艺',replace:0},
       {text:'希望叫我小禾',quote:'以后喊我小禾吧',replace:0}
-    ],followUp:{topic:'',hours:0}};
+    ],followUps:[]};
     return Response.json({status:'completed',output:[{type:'message',content:[{text:JSON.stringify(value)}]}]});
   });
   const x=setup({ask:(...args)=>answer('offline',...args)});
@@ -144,8 +144,8 @@ test('Opt-outs, sensitive text, explicit pins and two-note limit survive a more 
   const note={text:'喜欢喝拿铁',quote:'喜欢喝拿铁',replace:0};
   for(const s of ['喜欢喝拿铁，别记','喜欢喝拿铁，别把这件事记下来','喜欢喝拿铁，不准记录',
     '喜欢喝拿铁，我的邮箱是 me@example.com','喜欢喝拿铁，验证码是 123456']){
-    assert.equal(learn(d,s,{notes:[note],followUp:{topic:'拿铁',hours:3}},at(6)),0);
-    assert.equal(d.follow,null);
+    assert.equal(learn(d,s,{notes:[note],followUps:[{topic:'拿铁',hours:3,quote:s}]},at(6)),0);
+    assert.deepEqual(d.followUps,[]);
   }
   d.notes.push({text:'我喜欢喝拿铁。',pinned:true});
   assert.equal(learn(d,'我喜欢喝拿铁',{notes:[]},at(6)),0);

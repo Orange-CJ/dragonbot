@@ -27,7 +27,7 @@ const outcome=()=>({summary:'栗子号拍糊了月亮，两人叫它月球煎饼
   note(1,'望远镜叫栗子号','望远镜叫栗子号'),
   note(2,'最喜欢喝桂花乌龙','最喜欢喝桂花乌龙',1),
   note(3,'和 Astra 约好把拍糊的月亮叫作月球煎饼','月球煎饼',0,'moment')],
-  followUp:{turn:16,quote:'明天再问问我拍到月亮没有',topic:'后来拍到月亮了吗',hours:24},tokens:1800});
+  followUps:[{turn:16,quote:'明天再问问我拍到月亮没有',topic:'后来拍到月亮了吗',hours:24}],tokens:1800});
 function memoryStore(data=profile()){
   let value=structuredClone(data);
   return {load:()=>structuredClone(value),save:next=>{value=structuredClone(next);}};
@@ -70,9 +70,9 @@ test('all consented exchanges survive restart, latest recap is distinct from the
   assert.deepEqual(saved.pendingCalls,[]);
   assert.deepEqual(saved.callSummary,{text:outcome().summary,turns:16,at});
   assert.deepEqual(saved.notes.map(n=>n.text),['固定称呼小林',...outcome().notes.map(n=>n.text)]);
-  assert.deepEqual(saved.follow,{topic:outcome().followUp.topic,at:at+24*hour});
+  assert.deepEqual(saved.followUps,[{id:1,topic:outcome().followUps[0].topic,at:at+24*hour,createdAt:at}]);
   assert.equal(context(saved,at+23*hour,'active').topic,'');
-  assert.equal(context(saved,at+24*hour,'active').topic,saved.follow.topic);
+  assert.equal(context(saved,at+24*hour,'active').topic,saved.followUps[0].topic);
   x.bot.disconnect();
   const y=setup({storage});
   await y.send('/摘要');
@@ -137,12 +137,12 @@ test('no evidence from Astra, unselected references, pinned overwrites, duplicat
     note(1,'尝试覆盖手动条目','望远镜',2),note(1,'错误引用','望远镜',37),
     note(1,'地址 https://example.com','望远镜'),note(1,'望远镜叫栗子号','望远镜'),
     note(1,'猜一个隐藏编号','望远镜',3));
-  result.followUp.quote='再糊就翻面';
+  result.followUps[0].quote='再糊就翻面';
   const storage=memoryStore({...profile(),notes:[...profile().notes,{text:'隐藏条目',pinned:false}]});
   const x=setup({storage,reviewCall:async()=>result,recall:{...local,search:async d=>(await local.search(d)).slice(0,2)}});
   await x.finish();
   assert.deepEqual(x.read().notes.map(n=>n.text),['固定称呼小林','隐藏条目',...outcome().notes.map(n=>n.text)]);
-  assert.equal(x.read().follow,null);
+  assert.deepEqual(x.read().followUps,[]);
   assert.equal(x.read().notes[0].pinned,true);
 });
 
@@ -163,7 +163,7 @@ test('clearing or forgetting during review cancels in-flight and queued work, ev
     assert.deepEqual(d.pendingCalls,[]);
     assert.deepEqual(d.turns,[]);
     assert.equal(d.callSummary,null);
-    assert.equal(d.follow,null);
+    assert.deepEqual(d.followUps,[]);
     assert.equal(d.notes.length,cmd==='/清空'?2:cmd==='/忘记 1'?1:0);
     assert.doesNotMatch(JSON.stringify(d),/栗子号|桂花乌龙/);
   }
@@ -175,7 +175,7 @@ test('the original exchange survives errors and reconnect never retries a comple
     await x.finish();
     assert.deepEqual(x.read().turns,turns);
     assert.deepEqual(x.read().notes,profile().notes);
-    assert.equal(x.read().callSummary,null);assert.equal(x.read().follow,null);
+    assert.equal(x.read().callSummary,null);assert.deepEqual(x.read().followUps,[]);
     await x.send('/摘要');
     assert.match(x.messages[0],/未完成/);
     x.bot.disconnect();
@@ -216,7 +216,7 @@ test('late edits never overwrite pins, a newer QQ correction, or a disabled foll
     const work=Promise.withResolvers(),started=Promise.withResolvers();
     const x=setup({reviewCall:async()=>{started.resolve();return work.promise;},
       ask:async()=>({out:'好。',notes:[{text:'最喜欢喝水',quote:'最喜欢喝水',replace:1}],
-        followUp:{topic:'朋友聚会',hours:5}})});
+        followUps:[{topic:'朋友聚会',hours:5,quote:'最喜欢喝水'}]})});
     const done=x.finish();await started.promise;
     if(pin){
       await x.send('/记住 最喜欢喝冰美式');
@@ -227,10 +227,10 @@ test('late edits never overwrite pins, a newer QQ correction, or a disabled foll
     assert.equal(x.read().notes.some(n=>n.text==='最喜欢喝桂花乌龙'),false);
     if(pin){
       assert.ok(x.read().notes.find(n=>n.text==='最喜欢喝冰美式').pinned);
-      assert.equal(x.read().follow,null);
+      assert.deepEqual(x.read().followUps,[]);
     }else{
       assert.ok(x.read().notes.some(n=>n.text==='最喜欢喝水'));
-      assert.equal(x.read().follow.topic,'朋友聚会');
+      assert.deepEqual(x.read().followUps.map(f=>f.topic),['朋友聚会',outcome().followUps[0].topic]);
     }
   }
 });

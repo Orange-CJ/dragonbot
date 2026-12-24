@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {privateRequest} from '../calls/live-interruption.mjs';
 import {batches,limits,validSummary} from './context.mjs';
 import {learn,localTime,savedTurns,sensitive} from './memory.mjs';
+import {mergeFollowUps} from './follow-ups.mjs';
 
 const reviewPolicy={...limits,batchTokens:24_000,summaryChars:720};
 const safe=s=>typeof s==='string'&&!!s.trim()&&!sensitive(s)&&
@@ -84,7 +85,7 @@ export async function prepareCallReview({data,turns,at,recall,reviewCall,signal,
   // The foreground may pin, replace or delete a memory during model I/O.
   // Use a separate list and vector cache until the entire review succeeds.
   const index=data.vectorIndex;
-  const draft={notes:[...data.notes],enabled:true,follow:null,
+  const draft={notes:[...data.notes],enabled:true,followUps:[],
     vectorIndex:index&&{version:index.version,rows:{...index.rows}}};
   const changes=new Map();
   let summary=null;
@@ -110,22 +111,24 @@ export async function prepareCallReview({data,turns,at,recall,reviewCall,signal,
       }
       changes.set(inserted,edit);
     }
-    const follow=result.followUp,source=sourceOf(follow,batch);
-    if(source&&safe(follow.topic))learn(draft,source,{followUp:follow},at);
+    for(const follow of Array.isArray(result.followUps)?result.followUps:[]){
+      const source=sourceOf(follow,batch);
+      if(source&&safe(follow.topic))learn(draft,source,{followUps:[follow]},at);
+    }
   }
   if(!summary)throw new Error('empty call review');
   if(changes.size)await recall.sync(draft);
-  return {summary,edits:[...changes.values()],follow:draft.follow,index:draft.vectorIndex};
+  return {summary,edits:[...changes.values()],followUps:draft.followUps,index:draft.vectorIndex};
 }
 
 // Run synchronously on the QQ write queue. The caller saves this whole copy
 // once. No model quote, draft reference, or embedding of a deleted note is kept.
-export function applyCallReview(data,result,allowFollow,now){
+export function applyCallReview(data,result,allowFollow,now,excludedTopics){
   const next={...data,notes:[...data.notes],callSummary:result.summary};
   for(const edit of result.edits)insert(next,edit,result.summary.at);
   if(result.index&&(!next.vectorIndex||next.vectorIndex.version===result.index.version)){
     next.vectorIndex={version:result.index.version,rows:{...result.index.rows,...next.vectorIndex?.rows}};
   }
-  if(allowFollow&&next.enabled&&!next.follow&&result.follow?.at>now)next.follow=result.follow;
+  if(allowFollow)mergeFollowUps(next,result.followUps,now,excludedTopics);
   return next;
 }

@@ -398,7 +398,7 @@ test('Voice follows manual, explicit source and picture searches. Only confirmed
       composeSearch:async info=>{
         inputs.push(info);
         return {paragraphs:['看来是我输了，新版真来了。你先看公告。'],tokens:15,usage:{input:11,cached:0,written:0},
-          notes:[{text:'假记忆',quote:'我赌它更新了'}],followUp:{topic:'一个网页',hours:2},searchQuery:'再搜一次',more:['错误消息']};
+          notes:[{text:'假记忆',quote:'我赌它更新了'}],followUps:[{topic:'一个网页',hours:2,quote:'我赌它更新了'}],searchQuery:'再搜一次',more:['错误消息']};
       }
     });
     await x.bot.handle(inbound(intro,'before'));
@@ -418,7 +418,7 @@ test('Voice follows manual, explicit source and picture searches. Only confirmed
     assert.equal(data.turns.length,2);
     assert.equal(data.turns[1].assistant,x.replies[1][1]);
     assert.equal(data.notes.length,0);
-    assert.equal(data.follow,null);
+    assert.deepEqual(data.followUps,[]);
     assert.equal(counts.calls,message.startsWith('/搜 ')?3:4);
     assert.equal(counts.allInput,11);
     assert.equal(counts.tokens,message.startsWith('/搜 ')?84:94);
