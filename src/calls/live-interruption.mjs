@@ -15,8 +15,18 @@ function backchannel(s){
 }
 const politePrefix=/^(?:请|麻烦你|你|先|给我|喂|那个|我说|阿斯特拉|阿斯特莉亚|astra|[嗯啊诶哎哦呃欸])+/u;
 const cut=/^(?:停(?:$|下|一|止|说|吧|啊|了|啦|停|住)|暂停|等(?:等|一下|一等|会儿?|下|一会)|打住|打断|住口|闭嘴|别(?:说|讲|念|读|继续|出声)|不要(?:等|再?说|再?讲|再?念|再?读|继续)|不用(?:说|继续)|够了|安静一下|听我(?:说|讲)|我来(?:说|讲)|让我(?:来说|说|讲)|不对|说错了|换个话题|下一问|ちょっと待|まって|待って|やめて|止めて|すとっぷ|stop$|stopplease|stoptalking|please(?:stop|wait)|wait$|waitaminute|holdon|letmespeak)/u;
-const veto=/(?:别记|别存|别保存|别留记录|不[要用必](?:记|留存|留记录|存|保存)|不记(?:下|录)|不留记录|不存储|不保存|保密|忘掉|忘记|忘了这|不许记)/u;
+const veto=/(?:别记|别存|别保存|别留记录|不[要用必](?:记|留|存|保存)|不记(?:下|录)|不留记录|不存储|不保存|保密|忘掉|忘记|忘了这|不许记|(?:别|不要|不准|不许|不用|禁止).{0,12}(?:记下|记住|记录|存入|保存|留档|写入记忆)|覚えないで|記録しないで|保存しないで|忘れて(?:ね|ください)|(?:don['’]?t|donot)(?:save|remember|record)(?:this|that|ourcall|it))/iu;
 export const privateRequest=s=>veto.test(s.replace(/\s/gu,''));
+// Check the entire new input before trimming the overlap. A veto may span
+// packets, be part of a long utterance or never receive an answer.
+export function privacyCheck(){
+  let tail='';
+  return delta=>{
+    const next=tail+delta.replace(/\s/gu,'');
+    tail=next.slice(-64);
+    return privateRequest(next);
+  };
+}
 const word=/[\p{N}\p{L}]/u;
 const kana=/[ぁ-んァ-ヿ]/u;
 const speechMs=700;

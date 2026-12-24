@@ -77,7 +77,7 @@ test('hybrid media packets are bound to one call, sequence and capture request',
   await assert.rejects(exchange('invalid'));
 });
 
-test('input deltas merge in time order, only played Chinese pairs enter the last eight',async t=>{
+test('opted-in deep calls keep all played answers while delegation stays short',async t=>{
   const s=setup(t),{c,next,input,spoken,ac}=s;
   c.start();const hi=await next('speak');confirm(c,hi.id);
   assert.deepEqual(c.resume(),[]);
@@ -91,14 +91,15 @@ test('input deltas merge in time order, only played Chinese pairs enter the last
   confirm(c,m.id);
   assert.deepEqual(c.resume(),[{user:'你好？',assistant:text.out}]);
   c.listen(fragment(0,'旧消息'));assert.equal((await c.poll(-1)).value.type,'idle');
-  for(let i=3;i<=11;i++){
+  for(let i=3;i<=13;i++){
     c.listen(fragment(i,'问题'+i));confirm(c,(await next('speak')).id);
   }
-  assert.equal(c.resume().length,8);assert.equal(c.resume()[0].user,'问题4');
+  assert.equal(c.resume().length,12);assert.equal(c.resume()[0].user,'你好？');
+  assert.equal(c.resume().at(-1).user,'问题13');
   assert.equal(input.at(-1).history.length,6);
   const last=c.poll(c.version);ac.abort();
   assert.equal(await last,null);assert.equal(await c.poll(-1),null);
-  assert.equal(s.closed,1);assert.equal(c.resume().length,8);
+  assert.equal(s.closed,1);assert.equal(c.resume().length,12);
 });
 test('a later fragment aborts generation and cancellation discards late synthesizer output',async t=>{
   let resolve,signal,calls=0;
@@ -205,6 +206,21 @@ test('missing or failed frame falls back to audio, without reusing a prior image
   assert.equal(await read,null);
 });
 
+test('a final caller veto during shutdown cancels the local playback memory',async()=>{
+  let socket,closed;
+  class Socket extends EventEmitter{
+    constructor(){super();socket=this;this.readyState=1;queueMicrotask(()=>this.emit('open'));}
+    send(){}close(){this.emit('close');}
+    frame(o){this.emit('message',Buffer.from(JSON.stringify(o)));}
+  }
+  const ac=new AbortController();
+  const call=await connectLive({key:'fake',sdp:offer,Socket,signal:ac.signal,context:{},remember:true,
+    onClosed:c=>closed=c,hybrid:{listen(){},resume:()=>[{user:'之前的发言',assistant:'之前的回答'}]},
+    fetcher:async()=>({ok:true,json:async()=>({session:{id:'s'},transport:{sdp:'answer'}})})});
+  socket.frame(fragment(1,'这通电话别'));ac.abort();call.close();
+  socket.frame(fragment(2,'记了'));socket.frame({type:'session.closed'});
+  assert.deepEqual(closed,{graceful:true,turns:[]});
+});
 test('Live receives only the listener settings, its output and delegated tasks are muted',async()=>{
   let socket,settings,got=0,closed,delegated=0;
   class Socket extends EventEmitter{

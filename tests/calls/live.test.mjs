@@ -188,6 +188,26 @@ test('overlapping speech, replay, unordered packets, opt-out and tail fragments'
   assert.deepEqual(l.resume(),[]);
   l.clear();assert.equal(l.request(),null);
 });
+test('native memory survives the old rolling buffer, vetoes and replay boundaries',()=>{
+  const l=transcriptLedger(),off=transcriptLedger({remember:false});
+  const add=e=>{l.append(e);off.append(e);};
+  for(let i=0;i<40;i++){
+    const ms=i*3200;
+    for(let j=0;j<160;j++)add(fragment('input',ms+j,ms+j+1,'观星的话题呀'));
+    add(fragment('output',ms+1100,ms+1400,'晴天'+i));
+  }
+  assert.equal(l.resume().length,40);
+  assert.equal(l.resume()[0].assistant,'晴天0');
+  assert.equal(l.resume().at(-1).assistant,'晴天39');
+  assert.deepEqual(off.resume(),[]);
+  add(fragment('input',130000,130100,'现在呢'));
+  assert.equal(l.request().history.length,4);
+  assert.deepEqual(l.request(),off.request());
+  add(fragment('input',130200,130210,'别'));
+  for(let i=0;i<32;i++)add(fragment('output',130220+i,130221+i,'嗯'));
+  add(fragment('input',130300,130320,'记这次通话'+'好'.repeat(500)));
+  assert.deepEqual(l.resume(),[]);
+});
 function chat(extras={}){
   let hooks,phase='idle',ready=0,stops=0,saved=initial(Date.now());
   const messages=[],answers=[],events=[];

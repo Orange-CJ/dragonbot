@@ -2,12 +2,12 @@ import {randomUUID} from 'node:crypto';
 import {sessionBudget} from './call-options.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
 import {voiceFeed,mandarinLine} from './live-hybrid.mjs';
-import {speechGate,privateRequest} from './live-interruption.mjs';
+import {speechGate,privacyCheck} from './live-interruption.mjs';
 import {sensitive,restorable} from '../memory/memory.mjs';
 
 const textOK=(s,max)=>typeof s==='string'&&s.trim().length&&s.length<=max&&
   !/[\x00-\x1f<>\[\]\\]|https?:|trycloudflare\.com|data:(?:image|audio)/i.test(s)&&!sensitive(s);
-const paired=p=>textOK(p.user,720)&&textOK(p.assistant,1050)&&restorable(p);
+const paired=p=>textOK(p.user,1350)&&textOK(p.assistant,9200)&&restorable(p);
 const kana=/[ぁ-んァ-ヿ]/u;
 const spoken=/[\p{L}\p{N}]/u;
 const finalMark=/[。！？!?]|[.](?=\s|$)/u;
@@ -36,7 +36,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
   if(!['ja','zh'].includes(language))throw new Error('unsupported language');
   const chinese=language==='zh';
   const feed=voiceFeed(waitMs),seen=new Set(),history=[],queue=[],gate=speechGate(language);
-  let ended=false,started=false,privateCall=false,privacyTail='',latestInput=-1,lastOutput=-1;
+  let ended=false,started=false,privateCall=false,veto=privacyCheck(),latestInput=-1,lastOutput=-1;
   let request='',pending='',timer,playTimeout,rendering=null,shown=null,continuation=null;
   let epoch=new AbortController(),minute=Date.now(),count=0,total=0;
   function accept(e,side){
@@ -54,7 +54,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
   }
   function stop(){
     if(ended)return;
-    ended=true;stopPending();gate.clear();request=privacyTail='';seen.clear();
+    ended=true;stopPending();gate.clear();request='';veto=null;seen.clear();
     feed.close();voice.close();
     signal.removeEventListener('abort',stop);
   }
@@ -67,8 +67,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
   }
   function listen(e){
     if(!accept(e,'in')||e.end_ms<latestInput||!e.delta.trim())return;
-    privacyTail=(privacyTail+e.delta).replace(/\s/g,'').slice(-400);
-    if(privateRequest(privacyTail)){privateCall=true;history.length=0;}
+    if(veto(e.delta)){privateCall=true;history.length=0;continuation=null;}
     const busy=!!(pending||queue.length||rendering&&!rendering.signal.aborted);
     const next=gate.push(e,{busy,voiceText:queue[0]?.line||queue[0]?.raw||pending});
     if(next)return acceptSpeech(next);
@@ -220,7 +219,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
           const pair={user:first.user,assistant:answer};
           if(paired(pair)){
             first.turn.pair=pair;
-            history.push(pair);if(history.length>8)history.shift();
+            history.push(pair);
           }
         }else if(prior&&prior===history.at(-1)&&paired({...prior,assistant:prior.assistant+answer})){
           prior.assistant+=answer;
@@ -238,7 +237,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     pump();return true;
   }
   function resume(){
-    if(!remember||privateCall||!restorable({user:history.map(p=>p.user).join('').slice(-6300),assistant:'ok'}))return [];
+    if(!remember||privateCall)return [];
     return history.filter(paired).map(p=>({...p}));
   }
   return {kind:chinese?'live-zh':'live-ja',start,listen,output,control,poll:feed.poll,stop,resume,

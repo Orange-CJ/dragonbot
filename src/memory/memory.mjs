@@ -37,7 +37,9 @@ export function delay(data,ms){
 }
 export function context(data,ms,mode){
   const topic=data.follow&&ms>=data.follow.at&&ms<data.follow.at+48*hour?data.follow.topic:'';
-  return {notes:[],time:localTime(ms),mode,topic,previous:data.previous};
+  const call=data.callSummary;
+  return {notes:[],time:localTime(ms),mode,topic,previous:data.previous,
+    ...(call?{callSummary:localTime(call.at)+' · '+call.text}:{})};
 }
 const declineStorage=/别记|不要留存|不留记录|别留记录|不要记录|不记录|不[要用必]记|别保存|不要保存|不许记|别存|不要存|忘了这|忘掉|忘记|保密/;
 // Only self-contained hobby statements can fill an empty model result.
@@ -99,7 +101,11 @@ export function command(data,text,ms,clear){
   }
   if(/^\/主动\s*[开关]$/.test(text)){
     data.enabled=text.endsWith('开');
-    if(!data.enabled)data.follow=null;
+    if(!data.enabled){
+      data.follow=null;
+      // Re-enabling outreach later must not revive an old pending follow-up.
+      for(const entry of data.pendingCalls||[])entry.allowFollow=false;
+    }
     if(data.lastResult==='failed'&&data.enabled)data.lastResult='';
     return describe(data,ms);
   }

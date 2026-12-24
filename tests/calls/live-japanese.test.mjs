@@ -129,10 +129,10 @@ test('opt-in memory only includes heard pairs and a spoken veto spanning deltas 
       hear(c,i*2,'数字'+i);spoken(c,i*2+1,'分かったよ。');ack(c,await read());
     }
     const list=c.resume();
-    assert.equal(list.length,remember?8:0);
-    if(remember)assert.equal(list[0].user,'数字2');
+    assert.equal(list.length,remember?10:0);
+    if(remember)assert.equal(list[0].user,'数字0');
     hear(c,21,'这个不存');spoken(c,22,'見えるよ。');ack(c,await read(),'skipped');
-    assert.equal(c.resume().length,remember?8:0);
+    assert.equal(c.resume().length,remember?10:0);
     hear(c,23,'不');hear(c,24,'要保');hear(c,25,'存');spoken(c,26,'わかったよ。');ack(c,await read());
     assert.deepEqual(c.resume(),[]);
   }

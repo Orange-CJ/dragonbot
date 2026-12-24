@@ -57,7 +57,7 @@ export function tailStart(turns,budget,metric='tokens'){
   }
   return start;
 }
-function* batches(turns,policy){
+export function* batches(turns,policy=limits){
   // A rolling summary limits each summarization request, including in a
   // backlog after an outage. Also bound JSON bytes for unusual tokenizers.
   let batch=[],tokens=0,bytes=0;

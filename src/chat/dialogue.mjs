@@ -9,6 +9,7 @@ import {browseTopics,browseQuery,reserveLookup,shareKey} from '../search/discove
 import {model} from './model.mjs';
 import {ExaError} from '../search/exa.mjs';
 import {createContext,readDigest,tailStart} from '../memory/context.mjs';
+import {callTurns,callTicket,recoverCall,readCallSummary,prepareCallReview,applyCallReview} from '../memory/call-review.mjs';
 import {webPlan,webMode,webSummary,searchEngine,engineName,groundExa,wantsCitation,wantsDetail,casualReply,repeatSources,validateQuery,unsafeSearch,noSources,rejectedLink,voicedSearch} from '../search/web.mjs';
 import {planReply,pauseMs,typingPause,multiCommand,multiEnabled,preview} from './replies.mjs';
 import {voiceLine} from './voice-reply.mjs';
@@ -21,7 +22,7 @@ function pictureSummary(response){
   const scene=response?.scene;
   return typeof scene==='string'&&!sensitive(scene)?scene.slice(0,180):'';
 }
-export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceReplies,rvc,canConvert,ttsVoices=[],silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,contextPolicy,search,exa,readExa,composeSearch,publishSources=()=>{},report,openStorage,readImages,recall=createRecall(),now=Date.now,pause=typingPause}){
+export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceReplies,rvc,canConvert,ttsVoices=[],silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,reviewCall,contextPolicy,search,exa,readExa,composeSearch,publishSources=()=>{},report,openStorage,readImages,recall=createRecall(),now=Date.now,pause=typingPause}){
   const profiles=[silverVoice,frostVoice,sugarVoice];
   let session=[],lastLinks=[],calls=0,tokens=0,handled=0,pending=0,queue=Promise.resolve(),lastWarning=0;
   let lastHits=0,data,storage,fault=false,online=false,busy=false,serial=0,outbound;
@@ -32,6 +33,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
   // A call is tied to the bound owner. Voice requests have no send, command
   // or settings endpoint. Only a fresh, filtered QQ snapshot seeds a call.
   let privacyVersion=0,callQuestion=null;
+  let reviews=Promise.resolve(),reviewScope=new AbortController();
   const canCall=()=>online&&!!owner&&!!data&&!fault;
   let qqVoiceIssue='';
   const japaneseId=()=>callOptions(data,ttsVoices).ttsJa;
@@ -71,20 +73,31 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       const turns=session.slice(-16).filter(t=>restorable(t)&&!sensitive(t.user)&&!sensitive(t.assistant)).slice(-10);
       const notes=data.notes.length?await recall.search(data,turns.at(-1)?.user||'',{turns}):[];
       if(!canCall()||stamp!==privacyVersion||connection!==generation)return null;
-      return {stamp,connection,...callVoice(data,...profiles),time:context(data,now(),'chat').time,notes,turns,
+      const {time,callSummary}=context(data,now(),'chat');
+      return {stamp,connection,...callVoice(data,...profiles),time,callSummary,notes,turns,
         previous:data.previous,digest:data.digest?.text,web:allowVoiceWeb()?'auto':'off'};
     },
     onCommit(turns,from){
       if(!canCall()||!turns?.length)return;
+      const at=now();
       pending++;
       queue=queue.then(()=>{
         if(!canCall()||from.stamp!==privacyVersion||from.connection!==generation)return;
-        const useful=turns.slice(-8).filter(t=>restorable(t)&&!sensitive(t.user)&&!sensitive(t.assistant));
+        const useful=callTurns(turns);
         if(!useful.length)return;
-        data.waiting=false;
-        delay(data,now());
-        if(commit(data.digest,[...session,...useful]))state('online');
+        const ticket=reviewCall&&callTicket((data.digest?.turns||0)+session.length,useful,at,data.enabled);
+        const next={...data,waiting:false};
+        if(ticket)next.pendingCalls=[...(next.pendingCalls||[]),ticket];
+        delay(next,now());
+        const before=session;
+        session=[...before,...useful];
+        if(!save(next)){session=before;return;}
+        state('online');
+        if(ticket)scheduleReview(ticket,useful);
       }).catch(()=>{}).finally(()=>pending--);
+      // The call transport does not await this promise. In particular, never
+      // make the QQ queue wait for a network request that commits back to it.
+      return queue.then(()=>reviews);
     },
     async translate(text,{signal,needJapanese=false,vcSubtitle=false}){
       const stamp=privacyVersion,connection=generation;
@@ -158,9 +171,51 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
     connecting:'电话正在接通。',
     active:'我已经在听了。想挂断可以发 /挂断。'
   })[voice?.phase]||'还没在打电话。发「打个电话」就能找我。';
+  function scheduleReview(ticket,turns){
+    const {signal}=reviewScope;
+    const current=()=>!signal.aborted&&canCall()&&data.pendingCalls?.includes(ticket);
+    reviews=reviews.then(async()=>{
+      if(!current())return;
+      let result;
+      try{
+        result=await prepareCallReview({data,turns,at:ticket.at,signal,recall,
+          reviewCall:async input=>{
+            calls++;
+            const response=await reviewCall(input);
+            tokens+=response?.tokens||0;
+            return response;
+          }});
+      }catch{/* Keep the original exchanges even when extraction fails. */}
+      if(!current())return;
+      pending++;
+      queue=queue.then(()=>{
+        if(!current())return;
+        const next=result?applyCallReview(data,result,ticket.allowFollow,now()):{...data};
+        next.pendingCalls=data.pendingCalls.filter(t=>t!==ticket);
+        next.callReviewFailed=!result;
+        if(save(next)&&pending===1&&!busy)state('online');
+      }).finally(()=>pending--);
+      await queue;
+    }).catch(()=>{});
+  }
+  function resumeReviews(){
+    if(!reviewCall||!canCall()||!data.pendingCalls?.length)return;
+    const restore=[];
+    for(const entry of data.pendingCalls){
+      const turns=entry&&!entry.retried?recoverCall(entry,session,data.digest):[];
+      if(turns.length)restore.push({ticket:{...entry,retried:true},turns});
+    }
+    // Only retry an interrupted request once, never a completed failure.
+    const next={...data,pendingCalls:restore.map(r=>r.ticket)};
+    if(restore.length<data.pendingCalls.length)next.callReviewFailed=true;
+    if(save(next))for(const job of restore)scheduleReview(job.ticket,job.turns);
+  }
   function stopCall(discard=false){
     callQuestion=null;
-    if(discard)privacyVersion++;
+    if(discard){
+      privacyVersion++;
+      reviewScope.abort();reviewScope=new AbortController();reviews=Promise.resolve();
+    }
     return voice?.stop('ended',discard);
   }
   // Local launches never send a QQ invitation.
@@ -241,6 +296,16 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
     }
     if(connection===generation)state('online');
   }
+  function callProgress(){
+    return data.pendingCalls?.length?'通话文字已保存，正在整理回忆。':
+      data.callReviewFailed?'上次通话整理未完成，已保留符合条件的原话。':'';
+  }
+  function showSummaries(){
+    const call=data.callSummary;
+    return [callProgress(),call&&'通话摘要 · '+call.turns+' 轮 · '+new Date(call.at).toLocaleString('zh-CN',{hour12:false})+'\n'+call.text,
+      data.digest&&'早期对话摘要 · '+data.digest.turns+' 轮\n'+data.digest.text].filter(Boolean).join('\n\n')||
+      '还没有对话摘要。没有达到整理阈值时会保留原话。';
+  }
   function describeContext(){
     const m=memory.stats(session,data.digest);
     const recent=m.lastInput?'上次'+(m.lastMode==='chat'?'对话':'主动判断')+'输入 '+m.lastInput+
@@ -249,7 +314,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       '摘要覆盖 '+m.summaryTurns+' 轮，已整理 '+m.compressions+' 次。历史约 '+m.estimatedHistory+' tokens。\n'+
       '模型窗口 '+m.contextWindow+' tokens，输入约 '+m.contextTrigger+' tokens 时整理旧对话。\n'+recent+
       (m.temporary?'\n上次临时只带了近期对话，较早原话仍在本机。':'')+
-      (m.summaryFailed?'\n上次摘要未成功，稍后聊天时会重试。':'');
+      (m.summaryFailed?'\n上次摘要未成功，稍后聊天时会重试。':'')+
+      (callProgress()?'\n'+callProgress():data.callSummary?'\n最近一份通话摘要整理了 '+data.callSummary.turns+' 轮。':'');
   }
   function commit(next,tail){
     const before={digest:data.digest,turns:data.turns,session};
@@ -323,6 +389,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       storage=openStorage?.(owner);
       const loaded=storage?.load()??initial(now());
       loaded.digest=readDigest(loaded.digest,contextPolicy);
+      loaded.callSummary=readCallSummary(loaded.callSummary);
+      if(!Array.isArray(loaded.pendingCalls))loaded.pendingCalls=[];
       data=loaded;
       // Migrate the selected engine once. A later explicit switch sticks.
       if(exa&&readExa&&data.searchEngine==null)data.searchEngine='exa';
@@ -331,7 +399,13 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       save();
     }catch{fault=true;}
   }
-  function ready(){online=true;load();syncSpeaker();state(owner?'online':'pair',owner?{}:{pin});if(canCall())bili?.start(owner,()=>data,meterBili);}
+  function ready(){
+    const reconnect=!online||!data;
+    online=true;load();syncSpeaker();
+    if(reconnect)resumeReviews();
+    state(owner?'online':'pair',owner?{}:{pin});
+    if(canCall())bili?.start(owner,()=>data,meterBili);
+  }
   // Only a verified incoming owner message can interrupt a pending chat bubble.
   function disconnect(){
     bili?.stop();stopCall(true);
@@ -346,6 +420,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
     lastLinks=[];publishSources([]);
     data.browseHistory=[];data.sharedPages=[];data.biliLog=[];bili?.clear();
     session=[];lastHits=0;data.follow=null;data.previous='';data.digest=null;memory.reset();
+    data.callSummary=null;data.pendingCalls=[];data.callReviewFailed=false;
   }
   async function reply(msg,value,{split=false,version=serial,connection=generation,checkpoint,withoutLinks,spoken}={}){
     const {parts,natural,late}=planReply(value,split&&version===serial);
@@ -611,7 +686,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       !text&&!images.length?'这条没收到可读的文字或图片。如果是表情包，试试从相册发原图。':
       text==='/人格'?introduction():
       text==='/上下文'?describeContext()+'\n按输入用量整理，保留最新的完整问答。发 /摘要 查看整理结果，/清空 会清除原话和摘要，保留长期记忆。':
-      text==='/摘要'?(data.digest?'早期对话摘要 · '+data.digest.turns+' 轮\n'+data.digest.text:'还没有对话摘要。没有达到整理阈值时会保留原话。'):
+      text==='/摘要'?showSummaries():
       text==='/连发 测试'||text==='/连发测试'?preview:
       text==='/帮助'||text==='/help'?help:
       text==='/状态'||text==='/status'?'Astra 在线 · '+model+'\n本次连接已调用 '+calls+' 次，共 '+tokens+' tokens。\n自然连发'+(multiEnabled(data)?'已开':'已关')+' · 已回复 '+handled+' 轮，共 '+bubbles+' 条。\n'+webSummary(data,searches)+'本次用 Exa 搜了 '+exaCalls+' 次。\n'+describeContext()+'\n记忆检索 · '+recall.mode+'，上次选中 '+lastHits+' 条。\n'+describe(data,now()):

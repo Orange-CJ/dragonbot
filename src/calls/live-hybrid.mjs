@@ -1,6 +1,6 @@
 import {webcrypto,randomBytes} from 'node:crypto';
 import {sensitive,restorable} from '../memory/memory.mjs';
-import {speechGate,privateRequest} from './live-interruption.mjs';
+import {speechGate,privateRequest,privacyCheck} from './live-interruption.mjs';
 import {sessionBudget,topicPolicy} from './call-options.mjs';
 const {subtle}=webcrypto;
 const enc=new TextEncoder();
@@ -9,7 +9,7 @@ const algorithm={name:'AES-GCM',length:256};
 const id=()=>randomBytes(12).toString('hex');
 const validText=(s,max)=>typeof s==='string'&&s.trim().length>0&&s.length<=max&&
   !/[\x00-\x1f<>\[\]\\]|https?:|trycloudflare\.com|data:(?:audio|image)/i.test(s)&&!sensitive(s);
-const validTurn=t=>validText(t?.user,720)&&validText(t?.assistant,1050)&&restorable(t);
+const validTurn=t=>validText(t?.user,1300)&&validText(t?.assistant,1050)&&restorable(t);
 
 // Fresh WebCrypto keys per call. The tunnel relays encrypted captions, local
 // voice and the occasional requested still. Microphone/video tracks use WebRTC.
@@ -83,7 +83,7 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
   const chinese=language==='zh';
   const history=[],seen=new Set(),feed=voiceFeed(waitMs),gate=speechGate(language);
   const {publish,poll}=feed;
-  let begun=false,ended=false,privateCall=false,privacyTail='';
+  let begun=false,ended=false,privateCall=false,veto=privacyCheck();
   let timer,turn,revision=0,fragments=[],committedEnd=-1,latestEnd=-1;
   let camera=0,screen=false,highest=0,frameJob,capture,staged,received=0,windowAt=Date.now(),turns=0;
   // Only the phone can offer a quiet moment. Never pair an unsolicited line
@@ -108,15 +108,18 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
   }
   function stop(){
     if(ended)return;
-    ended=true;discard();gate.clear();privacyTail='';feed.close();fragments=[];seen.clear();
+    ended=true;discard();gate.clear();veto=null;feed.close();fragments=[];seen.clear();
     voice.close();
   }
   signal.addEventListener('abort',stop,{once:true});
   if(signal.aborted)stop();
   function resume(){
     if(!remember||privateCall)return [];
-    const pairs=history.filter(validTurn).slice(-8);
-    return restorable({user:pairs.map(p=>p.user).join('').slice(-6300),assistant:'ok'})?pairs.map(p=>({...p})):[];
+    return history.filter(validTurn).map(p=>({...p}));
+  }
+  function discardMemory(){
+    privateCall=true;
+    if(history.length>6)history.splice(0,history.length-6);
   }
   function start(){
     if(begun||ended)return;
@@ -136,8 +139,7 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
     const marker=e.event_id||[e.start_ms,e.end_ms,e.delta].join('/');
     if(seen.has(marker))return;
     seen.add(marker);if(seen.size>1400)seen.delete(seen.values().next().value);
-    privacyTail=(privacyTail+e.delta).replace(/\s/g,'').slice(-400);
-    if(privateRequest(privacyTail))privateCall=true;
+    if(veto(e.delta))discardMemory();
     const next=gate.push(e,{busy:!!(staged||turn),draft:!!turn&&(!staged||!!topic&&!staged.started),voiceText:staged?.line});
     if(next)acceptSpeech(next);
   }
@@ -154,7 +156,7 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
     latestEnd=Math.max(latestEnd,e.end_ms);
     fragments.push({at:e.start_ms,text:e.delta.slice(0,1500)});fragments=fragments.slice(-240);
     const recent=words();
-    if(privateRequest(recent))privateCall=true;
+    if(privateRequest(recent))discardMemory();
     if(capture&&(!validText(recent,1300)||recent.startsWith('/')))clearFrame();
     if(feed.type!=='listening'&&!frameJob)publish({type:'listening',heard:recent.slice(-110),end:latestEnd});
     if(begun)plan();
@@ -305,7 +307,8 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
         clearTimeout(topic.timer);topic=null;
       }else if(d.action==='played'&&staged.pair)unanswered='';
       if(d.action==='played'&&staged.pair&&validTurn(staged.pair)){
-        history.push(staged.pair);if(history.length>10)history.shift();
+        history.push(staged.pair);
+        if((!remember||privateCall)&&history.length>6)history.shift();
       }
       if(!staged.greeting)shift();
       if(d.action==='played')gate.rememberVoice(staged.line);

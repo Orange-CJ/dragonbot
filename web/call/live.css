@@ -229,7 +229,14 @@ body[data-mode=ready] h1{font-size:28px;margin-top:28px}
 #demoPreference .setting{align-items:flex-start}
 #demoPreference svg{margin-top:2px}
 #demoPreference .toggle{flex:none}
-#demoHint{display:block;color:var(--muted);font-size:12px;letter-spacing:0;line-height:1.5;margin-top:3px}
+#demoHint,#rememberHint{display:block;color:var(--muted);font-size:12px;letter-spacing:0;line-height:1.5;margin-top:3px}
+#rememberPreference{text-align:left;gap:8px}
+#rememberPreference .toggle,#rememberPreference svg{flex:none}
+#rememberPreference:not(:has(input:checked)) #rememberHint{display:none}
+#rememberPreference:has(input:checked){padding-block:6px}
+@media(min-width:760px) and (max-height:620px){
+  body[data-device=desktop] #rememberPreference:has(input:checked){padding-block:1px}
+}
 #demoPreference:has(input:checked) svg{color:#bcf5e8}
 body[data-mode=ready][data-autorecord=on] #styles+.option{min-height:53px}
 @media(max-height:700px){

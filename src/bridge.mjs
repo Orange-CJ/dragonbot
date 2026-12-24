@@ -12,7 +12,7 @@ import {canConvert} from './calls/live-vc-worker.mjs';
 import {callRanges} from './calls/call-options.mjs';
 import { createDialogue } from './chat/dialogue.mjs';
 import { createExa } from './search/exa.mjs';
-import { answer,searchWeb,readExa,composeSearch,countInput,summarize,biliModel } from './chat/model.mjs';
+import { answer,searchWeb,readExa,composeSearch,countInput,summarize,reviewCall,biliModel } from './chat/model.mjs';
 import { sendQQ } from './chat/replies.mjs';
 import {uploadQQVoice} from './chat/qq-voice.mjs';
 import {createVoiceReplies} from './chat/voice-reply.mjs';
@@ -87,6 +87,7 @@ function connect(login){
     ask:(hist,txt,context)=>answer(key,hist,txt,context),
     count:(hist,txt,context)=>countInput(key,hist,txt,context),
     summarize:(prior,turns)=>summarize(key,prior,turns),
+    reviewCall:input=>reviewCall(key,input),
     search:(query,time,style)=>searchWeb(key,query,time,style),
     exa,readExa:(query,time,style,pages)=>readExa(key,query,time,style,pages),
     composeSearch:input=>composeSearch(key,input),

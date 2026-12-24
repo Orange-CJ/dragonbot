@@ -76,9 +76,9 @@
             <span class="toggle"></span>
           </label>
         </div>
-        <label class="option preference">
-          <span class="setting"><svg aria-hidden="true"><use href="#bookmark"/></svg>保留通话文字</span>
-          <input id="remember" type="checkbox" role="switch" aria-description="打开后，最多 8 轮文字会加入近期记忆，在电脑上加密保存。此设置不影响录音和录像。">
+        <label class="option preference" id="rememberPreference">
+          <span class="setting"><svg aria-hidden="true"><use href="#bookmark"/></svg><span>保留通话文字<small id="rememberHint">挂断后整理摘要，记住重要的事</small></span></span>
+          <input id="remember" type="checkbox" role="switch" autocomplete="off" aria-label="保留通话文字" aria-description="仅限本次。符合条件的问答在电脑上加密保存，挂断后由 OpenAI 整理摘要、长期记忆和跟进话题。与录音录像无关。">
           <span class="toggle"></span>
         </label>
         <label class="option preference" id="recordPreference" hidden>

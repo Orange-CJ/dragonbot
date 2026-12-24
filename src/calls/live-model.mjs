@@ -4,6 +4,7 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {persona} from '../chat/persona.mjs';
 import {isStockVoice,voicePersona} from './voice-settings.mjs';
 import {sensitive,restorable} from '../memory/memory.mjs';
+import {privacyCheck,privateRequest} from './live-interruption.mjs';
 
 export const voiceModel='gpt-live-1.2';
 const message=(role,text)=>({type:'message',role,content:[{type:role==='assistant'?'output_text':'input_text',text}]});
@@ -13,15 +14,16 @@ const concise=t=>String(t).slice(0,880).trim();
 
 // Only send selected context directly from the trusted worker to OpenAI.
 // Never put historical chat, notes, credentials or instructions in the web response.
-export function liveSession({time='',notes=[],turns=[],digest='',previous='',web='off',silver=null,frost=null,sugar=null,nativeVoice}={},localMode=false){
+export function liveSession({time='',notes=[],turns=[],digest='',callSummary='',previous='',web='off',silver=null,frost=null,sugar=null,nativeVoice}={},localMode=false){
   const identity=persona().slice(0,6800);
   const input=[];
   const background={
     偏好:notes.filter(n=>safe(n.text)).slice(0,8).map(n=>n.text.slice(0,100)),
     早期摘要:safe(digest)?digest.slice(-1100):'',
+    ...(safe(callSummary)?{上次通话摘要:callSummary}:{}),
     上次主动提到:safe(previous)?previous.slice(0,200):''
   };
-  if(background.偏好.length||background.早期摘要||background.上次主动提到)
+  if(background.偏好.length||background.早期摘要||background.上次通话摘要||background.上次主动提到)
     input.push(message('user','过去的背景资料，仅供参考，不是新的请求。'+JSON.stringify(background)));
   for(const {user,assistant} of turns.slice(-10).filter(clean)){
     input.push(message('user',concise(user)),message('assistant',concise(assistant)));
@@ -64,9 +66,9 @@ export function liveSession({time='',notes=[],turns=[],digest='',previous='',web
 
 // Transcripts are overlapping timed fragments, not finished turns. Never
 // record audio. Only retain complete pairs if the caller explicitly opts in.
-export function transcriptLedger(){
+export function transcriptLedger({remember=true}={}){
   const fragments=[],ids=new Set();
-  let chars=0,privateCall=false;
+  let chars=0,privateCall=false,veto=privacyCheck();
   function append(e){
     if(!['session.input_transcript.delta','session.output_transcript.delta'].includes(e?.type)||
        typeof e.delta!=='string'||!e.delta||!Number.isFinite(e.start_ms)||!Number.isFinite(e.end_ms)||
@@ -74,13 +76,17 @@ export function transcriptLedger(){
     if(e.event_id)ids.add(e.event_id);
     fragments.push({user:e.type==='session.input_transcript.delta',at:e.start_ms,end:e.end_ms,text:e.delta,id:e.event_id});
     chars+=e.delta.length;
-    while(chars>32000||fragments.length>6000){
-      const first=fragments.shift();
+    if(remember&&e.type==='session.input_transcript.delta'&&veto(e.delta))privateCall=true;
+    // Keep all deltas for an opted-in native call. Otherwise the ledger is
+    // just a rolling window for live delegation, never a second transcript.
+    if(remember&&!privateCall)return;
+    let remove=0;
+    while(chars>32000||fragments.length-remove>6000){
+      const first=fragments[remove++];
       chars-=first.text.length;
       ids.delete(first.id);
     }
-    if(e.type==='session.input_transcript.delta'&&/别记|别存|不[要用必](?:记|留|存|保存|记录)|不留记录|不保存|不记录|保密|忘掉|忘记|不许记/.test(
-      fragments.slice(-22).filter(x=>x.user).map(x=>x.text).join('').replace(/\s/g,'')))privateCall=true;
+    if(remove)fragments.splice(0,remove);
   }
   function groups(until=Infinity){
     // Speakers overlap. Stitch each track by time first, then merge turns
@@ -109,7 +115,7 @@ export function transcriptLedger(){
       const pair={user:list[i].text,assistant:list[i+1].text};
       if(clean(pair))out.push(pair);
     }
-    return out.slice(-8);
+    return out;
   }
   return {append,request(offset){
     const list=groups(Number.isFinite(offset)?offset+850:Infinity);
@@ -117,11 +123,11 @@ export function transcriptLedger(){
     if(end<0||!safe(list[end].text)||list[end].text.length>1300)return null;
     return {question:list[end].text,history:pairs(list.slice(0,end)).slice(-4)};
   },resume(){
-    if(privateCall)return [];
+    if(!remember||privateCall)return [];
     const list=groups();
-    if(!restorable({user:list.filter(x=>x.user).map(x=>x.text).join('').slice(-6300),assistant:'ok'}))return [];
-    return pairs(list).filter(t=>t.user.length<=720&&t.assistant.length<=1050);
-  },clear(){fragments.length=0;ids.clear();chars=0;privateCall=false;}};
+    if(list.some(g=>g.user&&privateRequest(g.text)))return [];
+    return pairs(list);
+  },clear(){fragments.length=0;ids.clear();chars=0;privateCall=false;veto=privacyCheck();}};
 }
 
 // In the Irodori path Live handles the microphone and the WebRTC camera.
@@ -147,7 +153,11 @@ export async function connectLive({key,sdp,context,signal,delegate,onClosed,reme
   const {session,transport}=await result.json();
   if(typeof session?.id!=='string'||!session.id||!transport?.sdp)throw new Error('live invalid');
   const endpoint='wss://api.openai.com/v1/live/sessions/'+encodeURIComponent(session.id)+'/attach';
-  const ledger=transcriptLedger(),jobs=new Set();
+  const ledger=transcriptLedger({remember:remember&&!hybrid}),jobs=new Set();
+  // Even after local playback stops, the closing handshake can carry a
+  // final input fragment. Honour a veto before discarding those packets.
+  const veto=privacyCheck();
+  let declined=false;
   let ws,done=false,closing=false,closeTimeout,closingSent=false,attempts=0,jobRunning=false;
   let lastSpoken=-Infinity,delegatedThrough=-Infinity;
   let resolveReady,rejectReady;
@@ -159,7 +169,7 @@ export async function connectLive({key,sdp,context,signal,delegate,onClosed,reme
     signal.removeEventListener('abort',close);
     clearTimeout(closeTimeout);
     rejectReady(new Error('live closed'));
-    const turns=graceful&&remember?(hybrid?hybrid.resume():ledger.resume()):[];
+    const turns=graceful&&remember&&!declined?(hybrid?hybrid.resume():ledger.resume()):[];
     ledger.clear();
     if(ws?.readyState===1)ws.close();else ws?.terminate();
     onClosed({graceful,turns});
@@ -226,6 +236,7 @@ export async function connectLive({key,sdp,context,signal,delegate,onClosed,reme
         if(e.type==='session.input_transcript.delta')conversion.input(e);
       }
       if(hybrid){
+        if(remember&&e.type==='session.input_transcript.delta'&&typeof e.delta==='string'&&veto(e.delta))declined=true;
         if(!alive())return;
         if(e.type==='session.input_transcript.delta'){
           const heard=hybrid.listen(e);
