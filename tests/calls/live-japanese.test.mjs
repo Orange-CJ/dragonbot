@@ -195,11 +195,11 @@ test('captioning is translation only, with no tools, memory, old chat or frame p
   assert.equal(req.input.length,2);assert.equal(req.input[1].content,'金貨がない！');
   assert.doesNotMatch(JSON.stringify(req),/input_image|searchQuery|callIntent|长期记忆/);
   assert.equal(await hook.translate('https://example.trycloudflare.com/#private',opt),null);
-  await hook.translate('La neige tombe.',{...opt,vcLanguage:'fr'});
-  assert.match(sent[1].input[0].content,/法语通话/);
+  await hook.translate('La neige tombe.',{...opt,vcSubtitle:true});
+  assert.match(sent[1].input[0].content,/保留已有的中文/);
   assert.doesNotMatch(sent[1].input[0].content,/日语|君是指/);
-  await hook.translate('君だよ。',{...opt,vcLanguage:'ja'});
-  assert.match(sent[2].input[0].content,/日语通话.*君是指/);
+  await hook.translate('君だよ。',{...opt,vcSubtitle:true});
+  assert.match(sent[2].input[0].content,/日语的「君」/);
   ac.abort();assert.equal(await hook.translate('青いね。',opt),null);
   bot.disconnect();assert.equal(sent.length,3);
 });

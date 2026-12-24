@@ -298,8 +298,8 @@ test('Bailin changes only native audio, survives a restart and is selectable by 
   assert.equal(selected.nativeVoice,'bailin');
   assert.deepEqual(liveSession(selected),{...liveSession({...selected,nativeVoice:'marin'}),audio:{output:{voice:'bailin'}}});
   assert.equal(liveSession(before).audio.output.voice,'marin');
-  assert.equal(liveSession(selected,'vc','zh').audio.output.voice,'marin');
-  assert.equal(liveSession(selected,'vc','ja').audio.output.voice,'harema');
+  assert.deepEqual(liveSession(selected,'vc','zh'),liveSession(selected));
+  assert.deepEqual(liveSession(selected,'vc','ja'),liveSession(selected));
   assert.equal(liveSession(selected,'live-zh').audio.output.voice,'marin');
   assert.equal(liveSession({nativeVoice:'voice_untrusted'}).audio.output.voice,'marin');
   assert.equal(a.change('harema'),'ok');

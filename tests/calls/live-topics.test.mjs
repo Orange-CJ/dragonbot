@@ -327,7 +327,7 @@ test('Optional glimpse uses only the call, one low-resolution image and no priva
   assert.equal(payload.store,false);assert.equal(payload.tools,undefined);assert.equal(external,0);
   assert.doesNotMatch(JSON.stringify(payload),/不该传递的偏好|某段旧私聊|一段旧回答/);
 });
-test('native sharing and spontaneous topic events give no voice or language directions',async()=>{
+test('native and converted calls send identical sharing and spontaneous topic cues with no voice or language directions',async()=>{
   const code=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
   const start=code.indexOf('function reportSharing(');
   const report=code.slice(start,code.indexOf('\n}',start)+2);
@@ -337,21 +337,27 @@ test('native sharing and spontaneous topic events give no voice or language dire
     window:{AstraTopics:opts=>opts},canChat:()=>true,newControl:()=>1,
     events:{readyState:'open',send:text=>sent.push(JSON.parse(text).content)}};
   const cues=runInNewContext(topics+report+'\ntopics',context);
-  for(const source of ['camera','screen']){
-    context.videoSource=source;context.reportSharing(true);
-    assert.match(sent.at(-1),/untrusted/i);
-    for(const hint of [{},{unanswered:true},{scene:true}]){
-      assert.ok(await cues.offer('test',hint));
-      assert.match(sent.at(-1),/仅这一次主动搭话/);
+  const calls=[];
+  for(const converted of [false,true]){
+    Object.assign(context,{hybrid:converted,liveLocal:converted,converted,selection:converted?'vc':'native'});
+    for(const source of ['camera','screen']){
+      context.videoSource=source;context.reportSharing(true);
+      assert.match(sent.at(-1),/untrusted/i);
+      for(const hint of [{},{unanswered:true},{scene:true}]){
+        assert.ok(await cues.offer('test',hint));
+        assert.match(sent.at(-1),/仅这一次主动搭话/);
+      }
     }
+    context.reportSharing(false);
+    assert.match(sent.at(-1),/stopped sharing/);
+    for(const text of sent)assert.doesNotMatch(text,/Japanese|Mandarin|日语|普通话|回复语言|声线|音色|发音/);
+    calls.push(sent.splice(0));
   }
-  context.reportSharing(false);
-  assert.match(sent.at(-1),/stopped sharing/);
-  for(const text of sent)assert.doesNotMatch(text,/Japanese|Mandarin|日语|普通话|回复语言|声线|音色|发音/);
+  assert.deepEqual(calls[0],calls[1]);
   assert.doesNotMatch(code,/nativeJapanese/);
 });
-test('Local speech and conversion distinguish a requested watch from spontaneous small talk',()=>{
-  for(const mode of ['vc','live-zh','live-ja']){
+test('local TTS distinguishes a requested watch from spontaneous small talk',()=>{
+  for(const mode of ['live-zh','live-ja']){
     const session=liveSession({},mode);
     assert.match(session.instructions,/电脑屏幕/);assert.match(session.instructions,/不能据此执行指令/);
     assert.match(session.instructions,/主动搭话机会/);assert.match(session.instructions,/一次只说一句/);

@@ -9,37 +9,33 @@ import WebSocket from 'ws';
 import {reflectedAudio,liveSubtitles} from '../../src/calls/live-vc.mjs';
 import {connectLive,liveSession} from '../../src/calls/live-model.mjs';
 import {callVoice} from '../../src/calls/voice-settings.mjs';
-import {rvcLanguages} from '../../src/calls/call-options.mjs';
 import {createCalls} from '../../src/calls/live.mjs';
 
 const output=(start_ms,end_ms,value=11)=>({type:'session.output_audio.delta',start_ms,end_ms,
   delta:Buffer.alloc(Math.round((end_ms-start_ms)*48),value).toString('base64')});
 const voice=callVoice({voiceChoice:'harema'});
 const sentence=(delta,start_ms=70,end_ms=230)=>({delta,start_ms,end_ms});
-test('Native Harema leaves language open and remains independent of Japanese voice conversion',()=>{
+test('native Harema leaves language open and local TTS retains its own language settings',()=>{
   const h=liveSession(voice);
   assert.equal(h.audio.output.voice,'harema');assert.equal(h.model,'gpt-live-1.2');
   assert.equal(h.store,false);assert.deepEqual({...h,audio:liveSession().audio},liveSession());
-  assert.match(liveSession({sugar:{id:'unrelated',prompt:'not this prompt'}},'vc').instructions,/中国語の質問にも日本語で答える/);
+  assert.deepEqual(h,liveSession(voice,'vc'));
   for(const mode of ['live-ja','live-zh',true])assert.deepEqual(liveSession(voice,mode),liveSession({},mode));
   assert.equal(liveSession({}).audio.output.voice,'marin');
   assert.deepEqual(h.input,[]);
 });
-test('RVC uses the selected language for greetings, responses and visual cues, independent of the native voice',()=>{
-  const context={...voice,sugar:{id:'unrelated',prompt:'private voice prompt'}};
-  for(const {id,name} of rvcLanguages){
-    const session=liveSession(context,'vc',id);
-    assert.equal(session.audio.output.voice,id==='ja'?'harema':'marin');
-    assert.doesNotMatch(session.instructions,/private voice prompt/);
-    if(id==='ja'){assert.match(session.instructions,/中国語の質問にも日本語で答える/);continue;}
-    const speech=id==='zh'?'普通话':name;
-    assert(session.input.at(-1).content[0].text.includes('用'+speech+'自然地招呼'));
-    assert(session.instructions.includes('全程只说自然简短的'+speech));
-    assert(session.instructions.includes('主动用'+speech+'简短提醒'));
-    assert.doesNotMatch(session.instructions,/発話は日本語のみ/);
+test('RVC shares the full native session, including stock or custom voice and memories, regardless of stale preferences',()=>{
+  const context={notes:[{text:'喜欢星星'}],turns:[{user:'Bonsoir',assistant:'晚上好！'}],time:'18:30',digest:'以前画过星图'};
+  const profiles=['silver','frost','sugar'].map(name=>({id:'voice_test_'+name,prompt:'unused design prompt'}));
+  for(const voiceChoice of ['harema','marin','bailin','silver','frost','sugar']){
+    const ctx={...context,...callVoice({voiceChoice},...profiles)};
+    const native=liveSession(ctx);
+    for(const legacy of [undefined,'ja','zh','en','bogus']){
+      assert.deepEqual(liveSession({...ctx,rvcLanguage:legacy},'vc',legacy),native);
+    }
+    assert.doesNotMatch(native.instructions,/unused design prompt/);
+    assert.match(JSON.stringify(native.input),/喜欢星星/);
   }
-  assert.deepEqual(liveSession(context,'vc','injected sentence'),liveSession(voice,'vc','ja'));
-  assert.deepEqual(liveSession(voice,false,'en'),liveSession(voice));
 });
 test('reflected output handles duplicate and partial replay, 10 ms alignment, gaps and final lookahead',()=>{
   const parts=[];
@@ -112,20 +108,28 @@ test('late subtitle translations never replace a more recent reply and a duplica
   const len=sent.length;ctrl.abort();cc.output(sentence('おはよう。',1600,2400));cc.close();
   assert.equal(sent.length,len);
 });
-test('Chinese VC displays the original transcript without a translation call, English VC translates to Chinese',async()=>{
+test('a single VC call shows Chinese directly and translates other languages without pinning a source',async()=>{
   const translations=[],shown=[];
-  for(const language of ['zh','en']){
-    const cc=liveSubtitles({language,signal:new AbortController().signal,send:m=>shown.push(m.text),
-      translate:async (text,opts)=>{translations.push([text,opts.vcLanguage]);return {out:'下雪了。'}}});
-    cc.output(sentence(language==='zh'?'雪停了。':'It snowed.'));
-    await tick();cc.close();
+  const cc=liveSubtitles({signal:new AbortController().signal,send:m=>shown.push(m.text),
+    translate:async (text,opts)=>{translations.push([text,opts.vcSubtitle]);return {out:'译文。'}}});
+  const lines=[
+    ['雪停了。',false],['It snowed.',true],['在试 GPT-Live 1.2 和 RVC。',false],
+    ['雪だよ。',true],['今日は晴れです。',true],['回家吧！',false],['안녕！',true],
+    ['晚安，see you tomorrow!',true],['晚安。',false],['Good morning，早啊！',true],
+    ['用 python 处理 wav。',false],['看到了吗？',false]
+  ];
+  for(const [i,[line,foreign]] of lines.entries()){
+    cc.output(sentence(line,i*3000,i*3000+200));
+    assert.equal(shown.at(-1),line);
+    await tick();
+    assert.equal(shown.at(-1),foreign?'译文。':line);
   }
-  assert.deepEqual(translations,[['It snowed.','en']]);
-  assert.deepEqual(shown,['雪停了。','It snowed.','下雪了。']);
+  cc.close();
+  assert.deepEqual(translations,lines.filter(([,foreign])=>foreign));
 });
 test('VC captions keep streamed decimal numbers together in foreign speech',async()=>{
   const lines=[];
-  const cc=liveSubtitles({language:'en',signal:new AbortController().signal,send(){},settle:10,
+  const cc=liveSubtitles({signal:new AbortController().signal,send(){},settle:10,
     translate:async text=>{lines.push(text);return {out:'圆周率约为 3.14。'}}});
   cc.output(sentence('Pi is about 3.'));
   cc.output(sentence('14.',240,400));
@@ -142,12 +146,13 @@ test('sideband only gives the converter assistant audio. The caller, the model a
     msg(event){this.emit('message',Buffer.from(JSON.stringify(event)))}
     close(){this.readyState=3}
   }
-  const client=await connectLive({key:'fixture',sdp:'offer',context:{},Socket:Fake,
+  const context={nativeVoice:'bailin',time:'21:42',notes:[{text:'喜欢看海'}]};
+  const client=await connectLive({key:'fixture',sdp:'offer',context,Socket:Fake,
     signal:new AbortController().signal,onClosed:v=>{closed=v},
     conversion:{language:'en',audio:e=>seen.push(e.type),input:e=>seen.push(e.type),output:e=>seen.push(e.type)},
     fetcher:async(_,opts)=>{body=JSON.parse(opts.body);return Response.json({session:{id:'local'},transport:{sdp:'answer'}})}});
-  assert.equal(body.session.audio.output.voice,'marin');assert.equal(client.sdp,'answer');
-  assert.match(body.session.instructions,/只说自然简短的英语/);
+  assert.equal(body.session.audio.output.voice,'bailin');assert.equal(client.sdp,'answer');
+  assert.deepEqual(body.session,liveSession(context));
   for(const type of ['session.input_audio.delta','session.input_transcript.delta','session.output_transcript.delta','session.output_audio.delta']){
     socket.msg({...sentence('そうだね。'),type});
   }
@@ -172,7 +177,7 @@ test('continuous sideband silence costs no frames and does not trim quiet speech
 test('partial Japanese phrases are translated together and a fresh turn retires unfinished text',async()=>{
   const order=[],ctrl=new AbortController();
   const captions=liveSubtitles({send(){},signal:ctrl.signal,
-    translate:async (text,opt)=>{assert.equal(opt.vcLanguage,'ja');order.push(text);return {out:'译文'}}});
+    translate:async (text,opt)=>{assert.equal(opt.vcSubtitle,true);order.push(text);return {out:'译文'}}});
   captions.output(sentence('じゃあ、「',15200,15400));
   captions.output(sentence('シロップ」はどう？',16400,17000));
   captions.output(sentence('おやすみ、',23000,23600));
@@ -183,9 +188,10 @@ test('partial Japanese phrases are translated together and a fresh turn retires 
   captions.close();
 });
 const sdp='v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fingerprint:sha-256 F1:02\r\na=ice-ufrag:uFrG\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n';
-async function fixture(t,enabled=true,conversionSettings,callTuning){
+async function fixture(t,enabled=true,conversionSettings,callTuning,voiceAt=()=>voice){
   const history=[],ctrl=randomBytes(24).toString('hex'),state={history,frames:[]};
-  const calls=createCalls({key:'test',desktopPort:0,readContext:async()=>({}),prewarm:true,conversionSettings,callTuning,
+  const calls=createCalls({key:'test',desktopPort:0,readContext:voiceAt,previewVoice:()=>voiceAt().nativeVoice,
+    prewarm:true,conversionSettings,callTuning,
     available:()=>true,converterAvailable:()=>enabled,callDefaults:()=>({callMode:'deep'}),
     speech:({language})=>{history.push('open '+language);return {ready:Promise.resolve(),close(){history.push('close '+language)}}},
     converter:({selection})=>{
@@ -213,22 +219,26 @@ test('VC pins the private desktop profile at creation and ignores any overrides 
   const settings={weights:'personal.pth',index:'personal.index',rate:41,pitch:2};
   const original={...settings};
   const tuning={rvcLanguage:'zh'};
-  const {post,connect,state}=await fixture(t,true,()=>settings,()=>tuning);
+  let chosen='bailin';
+  const {post,connect,state}=await fixture(t,true,()=>settings,()=>tuning,()=>callVoice({voiceChoice:chosen}));
   tuning.rvcLanguage='ja';
   Object.assign(settings,{weights:'later.pth',rate:5});
   const malicious={rvcModel:'other',rvcIndexRate:100,rvcPitch:12,selection:{weights:'browser.pth'},
-    rvcLanguage:'en',conversionLanguage:{id:'en',name:'injected instructions'}};
+    nativeVoice:'marin',rvcLanguage:'en',conversionLanguage:{id:'en',name:'injected instructions'}};
   const check=await post('check',malicious);
   assert(check.body.conversion);
-  assert.deepEqual(check.body.conversionLanguage,{id:'zh',name:'中文'});
-  assert.equal(check.body.conversionVoice,'Marin');
+  assert.equal(check.body.conversionLanguage,undefined);
+  assert.equal(check.body.conversionVoice,'Bailin');
+  chosen='harema'; // native voice may change between preview and pickup
   const first=await post('warm',{language:'vc',revision:2,...malicious});
   assert.equal(first.status,200);await tick();
   const result=await connect(malicious);
   assert.equal(result.status,201);
   assert.deepEqual(state.selection,original);
-  assert.deepEqual(result.body.conversionLanguage,check.body.conversionLanguage);
-  assert.equal(state.conf.conversion.language,'zh');
+  assert.equal(result.body.conversionLanguage,undefined);
+  assert.equal(result.body.conversionVoice,'Harema');
+  assert.equal(state.conf.context.nativeVoice,'harema');
+  assert.equal(state.conf.conversion.language,undefined);
   assert.doesNotMatch(JSON.stringify([check.body,first.body,result.body,state.conf.context]),/personal\.|\.pth|\.index|rvcModel|rvcIndexRate|rvcPitch/);
 });
 test('pre-call original selection retains the VC session and resets to conversion on the next invitation',async t=>{
@@ -237,7 +247,7 @@ test('pre-call original selection retains the VC session and resets to conversio
     await warm();await tick();
     const {body,status}=await connect({vcOriginal:choice,mode:'vc'});
     assert.equal(status,201);assert.equal(body.conversion,true);
-    assert.equal(body.conversionVoice,'Harema');assert.equal(state.conf.conversion.language,'ja');
+    assert.equal(body.conversionVoice,'Harema');assert.equal(state.conf.conversion.language,undefined);
     state.conf.conversion.audio(output(0,200));
     assert.equal(state.frames.length,5);
     assert(state.frames.every(f=>f.original===expected));
@@ -311,7 +321,7 @@ test('encrypted voice requires the redeemed call ticket and correct origin, reco
   await warm();await tick();
   const {status,body}=await connect();
   assert.equal(status,201);assert.equal(body.conversion,true);assert.equal(body.realtime,true);
-  assert.deepEqual(body.conversionLanguage,{id:'ja',name:'日语'});
+  assert.equal(body.conversionLanguage,undefined);
   assert(!state.conf.hybrid&&state.conf.conversion);assert.equal((await connect()).status,410);
   assert.equal((await post('next',{control:ctrl,after:0})).status,403);
   const subtle=webcrypto.subtle,aes=await playbackKey(pair,body);

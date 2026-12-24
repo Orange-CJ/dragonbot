@@ -12,7 +12,7 @@ import {tunnelLifetime} from '../../src/calls/live-tunnel.mjs';
 import {createCalls} from '../../src/calls/live.mjs';
 
 const voices=[{id:'iro'},{id:'alto'},{id:'luna'}];
-const prefs={callMinutes:37,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,ttsZh:'alto',ttsJa:'luna',stopOnHide:false,rvcLanguage:'en'};
+const prefs={callMinutes:37,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,ttsZh:'alto',ttsJa:'luna',stopOnHide:false};
 function sandbox(t){
   const folder=mkdtempSync(join(tmpdir(),'astra-calls-'));
   t.after(()=>rmSync(folder,{recursive:true,force:true}));
@@ -32,10 +32,9 @@ test('Call times accept all whole values in their range, with no implicit text o
   }
   for(const name of ['__proto__','toString','constructor','voicePath','referenceSha256'])assert(!acceptsCallOption(name,'iro',voices));
   assert(!acceptsCallOption('topicsEnabled',1));
-  assert.equal(defaults.rvcLanguage,'ja');
-  for(const invalid of ['','JA','zh-CN','__proto__',null,42,[],['en'],{id:'zh'}]){
+  for(const invalid of ['ja','zh','en','__proto__',null,42,[],['en'],{id:'zh'}]){
     assert(!acceptsCallOption('rvcLanguage',invalid));
-    assert.equal(callOptions({rvcLanguage:invalid}).rvcLanguage,'ja');
+    assert.deepEqual(callOptions({rvcLanguage:invalid}),defaults);
   }
   assert.equal(defaults.stopOnHide,true);
   for(const wrong of [0,1,null,'false','off',{},[]]){

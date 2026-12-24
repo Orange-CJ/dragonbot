@@ -405,13 +405,13 @@
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
           <Button Name="VoicePersona" Style="{StaticResource Plain}" Padding="8,3" Height="28" Margin="0,0,9,0" Foreground="#6453AF" Content="编辑语音人格"
-                  ToolTip="语音人格仅用于「中文」「日语」和「变声」通话。原生通话使用「偏好设置」中的「人格设定」。"
+                  ToolTip="语音人格仅用于「中文」和「日语」通话。「原生」和「变声」使用「偏好设置」中的「人格设定」。"
                   AutomationProperties.HelpText="{Binding ToolTip, RelativeSource={RelativeSource Self}}"/>
           <Button Name="JumpToRvc" Height="30" Padding="11,4" Style="{StaticResource Tool}" Foreground="#6250B1"
                   Background="#F1EFFC" BorderBrush="#E8E4F9" AutomationProperties.Name="滚动到变声设置" ToolTip="直接滚动到变声设置">
             <StackPanel Orientation="Horizontal">
               <TextBlock Text="变声" FontWeight="SemiBold"/>
-              <TextBlock Name="RvcSummary" MaxWidth="90" TextTrimming="CharacterEllipsis" Foreground="#706698" Margin="8,0,0,0" Text="日语"/>
+              <TextBlock Name="RvcSummary" MaxWidth="90" TextTrimming="CharacterEllipsis" Foreground="#706698" Margin="8,0,0,0"/>
               <Path Data="M4 0 V10 M0 6 L4 10 8 6" Stroke="#7562C0" StrokeLineJoin="Round" StrokeThickness="1.6" VerticalAlignment="Center" Margin="9,0,0,0"/>
             </StackPanel>
           </Button>
@@ -898,12 +898,12 @@
                   <TextBlock VerticalAlignment="Center" FontSize="14" FontWeight="SemiBold" Text="原生声线" Width="76"/>
                   <Border CornerRadius="9" Padding="3" Background="#F1F0F7" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal">
-                      <RadioButton Name="VoiceSugar" Visibility="Collapsed" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="星糖" MinWidth="62" ToolTip="原创 AI 声线，清甜灵动，笑着逗你的元气银龙。下次选「原生」时生效。"/>
-                      <RadioButton Name="VoiceFrost" Visibility="Collapsed" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="霜羽" MinWidth="62" ToolTip="原创 AI 声线，清冷、轻透，带日系动画的语调。下次选「原生」时生效。"/>
-                      <RadioButton Name="VoiceSilver" Visibility="Collapsed" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="银月" MinWidth="62" ToolTip="原创 AI 声线，清亮、松弛，略带笑意。下次选「原生」时生效。"/>
-                      <RadioButton Name="VoiceHarema" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Harema" MinWidth="94" ToolTip="下次原生通话使用 Harema 音色，不限定回复语言。"/>
-                      <RadioButton Name="VoiceMarin" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Marin" MinWidth="94" ToolTip="下次原生通话使用 Marin 音色，不限定回复语言。"/>
-                      <RadioButton Name="VoiceBailin" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Bailin" MinWidth="94" ToolTip="适合普通话的原生女声。下次原生通话生效，不限定回复语言。"/>
+                      <RadioButton Name="VoiceSugar" Visibility="Collapsed" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="星糖" MinWidth="62" ToolTip="原创 AI 声线，清甜灵动，笑着逗你的元气银龙。下次原生或变声通话生效。"/>
+                      <RadioButton Name="VoiceFrost" Visibility="Collapsed" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="霜羽" MinWidth="62" ToolTip="原创 AI 声线，清冷、轻透，带日系动画的语调。下次原生或变声通话生效。"/>
+                      <RadioButton Name="VoiceSilver" Visibility="Collapsed" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="银月" MinWidth="62" ToolTip="原创 AI 声线，清亮、松弛，略带笑意。下次原生或变声通话生效。"/>
+                      <RadioButton Name="VoiceHarema" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Harema" MinWidth="94" ToolTip="下次原生或变声通话使用 Harema 音色，不限定回复语言。"/>
+                      <RadioButton Name="VoiceMarin" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Marin" MinWidth="94" ToolTip="下次原生或变声通话使用 Marin 音色，不限定回复语言。"/>
+                      <RadioButton Name="VoiceBailin" Style="{StaticResource Pill}" GroupName="VoiceChoice" Content="Bailin" MinWidth="94" ToolTip="适合普通话的原生女声。下次原生或变声通话生效，不限定回复语言。"/>
                     </StackPanel>
                   </Border>
                   <Button Name="VoiceSample" Style="{StaticResource Plain}" Margin="9,0,0,0" Padding="4,6" Foreground="#6453AF" ToolTip="播放所选声线的 AI 合成示例，离线试听不产生 API 费用" AutomationProperties.Name="试听所选声线">
@@ -944,20 +944,15 @@
                 <Grid.ColumnDefinitions><ColumnDefinition Width="89"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
                   <RowDefinition Height="Auto"/><RowDefinition Height="14"/><RowDefinition Height="Auto"/>
-                  <RowDefinition Height="14"/><RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <TextBlock Text="回复语言" Style="{StaticResource Label}" VerticalAlignment="Center"/>
-                <ComboBox Grid.Column="1" Name="RvcLanguage" Tag="rvcLanguage" Style="{StaticResource CallPicker}" Height="36"
-                          AutomationProperties.Name="变声回复语言" AutomationProperties.HelpText="所有变声模型共用，切换模型时保留。"
-                          ToolTip="仅影响「变声」模式，切换模型时保留这项选择。"/>
-                <TextBlock Grid.Row="2" Text="变声模型" Style="{StaticResource Label}" VerticalAlignment="Center"/>
-                <ComboBox Grid.Row="2" Grid.Column="1" Name="RvcModel" Tag="rvcModel" Style="{StaticResource CallPicker}" Height="36"
+                <TextBlock Text="变声模型" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <ComboBox Grid.Column="1" Name="RvcModel" Tag="rvcModel" Style="{StaticResource CallPicker}" Height="36"
                           AutomationProperties.Name="变声模型" AutomationProperties.HelpText="{Binding Text, ElementName=RvcHint}"
                           ToolTip="切换模型时会自动恢复这个模型上次的设置。"/>
-                <TextBlock Grid.Row="2" Grid.Column="1" Name="RvcModelPlaceholder" Text="尚无可用模型" IsHitTestVisible="False"
+                <TextBlock Grid.Column="1" Name="RvcModelPlaceholder" Text="尚无可用模型" IsHitTestVisible="False"
                            VerticalAlignment="Center" Foreground="#797587" Margin="12,0,28,0" FontSize="13"/>
-                <TextBlock Grid.Row="4" Text="特征索引" Style="{StaticResource Label}" VerticalAlignment="Center"/>
-                <ComboBox Grid.Row="4" Grid.Column="1" Name="RvcIndex" Tag="rvcIndex" Style="{StaticResource CallPicker}" Height="36"
+                <TextBlock Grid.Row="2" Text="特征索引" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <ComboBox Grid.Row="2" Grid.Column="1" Name="RvcIndex" Tag="rvcIndex" Style="{StaticResource CallPicker}" Height="36"
                           AutomationProperties.Name="特征索引" AutomationProperties.HelpText="选择与模型配套的索引，或选择关闭。"
                           ToolTip="建议使用与模型配套的索引。不确定时可以选「关闭」。"/>
               </Grid>
@@ -988,7 +983,7 @@
               </StackPanel>
             </Border>
           </Grid>
-          <TextBlock Style="{StaticResource Small}" Text="接听时选「变声」即可使用。这里的语言和调音只影响变声通话。" Margin="5,14,5,0"/>
+          <TextBlock Style="{StaticResource Small}" Text="接听时选「变声」，通话中可以随时切回原声。索引和音高按模型分别保存。" Margin="5,14,5,0"/>
         </StackPanel>
         <StackPanel Name="BiliView" Visibility="Collapsed">
           <Grid Height="280">

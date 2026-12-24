@@ -154,7 +154,7 @@ function Write-State([string]$phase) {
 }
 $script:statNames='handled','bubbles','multiReply','webMode','searches','searchEngine','exaCalls','webCalls','calls','tokens','notes','turns','contextTurns','contextChars','contextWindow','contextTrigger','estimatedHistory','summaryTurns','compressions','lastInput','lastCached','lastWritten','lastTurns','lastMode','allInput','allCached','allWritten','temporary','summaryFailed','retrieval','hits','proactive','waiting','pushed','pushLimit','browsed','browseLimit','browseEnabled','result','code','browsePreference','voiceChoice','callMode','cameraMode','autoRecord','hasSilver','hasFrost','hasSugar','biliEnabled','biliSharing','biliReplies','biliComments','biliCount'
 $script:statNames+=@('callMinutes','topicsEnabled','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa','stopOnHide')
-$script:rvcStatNames=@('rvcLanguage','rvcModel','rvcIndex','rvcIndexRate','rvcPitch','rvcReady')
+$script:rvcStatNames=@('rvcModel','rvcIndex','rvcIndexRate','rvcPitch','rvcReady')
 $script:statNames+=$script:rvcStatNames
 $script:statNames+=@('qqVoice','qqVoiceReady','qqVoiceCaption','qqVoiceIssue','qqVoicePhase')
 # Keep the usual Windows caption behavior while drawing the header into the title bar.
@@ -205,7 +205,7 @@ $script:hasReport=$false
 $script:timeInputs=@($uiCallMinutes,$uiTopicQuiet,$uiTopicInterval,$uiTopicCooldown)
 $script:timeRanges=@{}
 $script:callPickers=@($uiTtsZh,$uiTtsJa)
-$script:rvcPickers=@($uiRvcLanguage,$uiRvcModel,$uiRvcIndex)
+$script:rvcPickers=@($uiRvcModel,$uiRvcIndex)
 $script:allCallPickers=$script:callPickers+$script:rvcPickers
 $script:rvcInputs=@($uiRvcIndexRate,$uiRvcPitch)
 $script:rvcRanges=@{
@@ -272,7 +272,6 @@ function Set-Available {
         $picker.IsEnabled=$canEdit -and $picker.Items.Count -gt 0
     }
     # Never send edits made against the previous model after a queued switch.
-    $uiRvcLanguage.IsEnabled=$canEdit -and $uiRvcLanguage.Items.Count -gt 1
     $canTune=$canEdit -and $uiRvcModel.Items.Count -gt 0 -and
         !$script:queuedPreferences.Contains('rvcModel') -and !$script:queuedPreferences.Contains('rvcIndex')
     $uiRvcModel.IsEnabled=$canTune
@@ -720,15 +719,8 @@ function Add-CallChoice($picker,$key,[string]$text){
     [void]$picker.Items.Add($option)
 }
 function Set-RvcChoices($catalog){
-    $uiRvcLanguage.Items.Clear()
     $uiRvcModel.Items.Clear()
     $uiRvcIndex.Items.Clear()
-    foreach($entry in $catalog.languages){
-        if($entry.id -cmatch '^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$' -and $entry.name -is [string] -and $entry.name.Trim()){
-            Add-CallChoice $uiRvcLanguage $entry.id $entry.name
-        }
-    }
-    if(!$uiRvcLanguage.Items.Count){Add-CallChoice $uiRvcLanguage 'ja' '日语'}
     Add-CallChoice $uiRvcIndex 'none' '关闭'
     foreach($entry in $catalog.models){
         if($entry.id -cmatch '^m[0-9a-f]{16}$' -and $entry.name -is [string] -and $entry.name.Trim()){
@@ -782,11 +774,11 @@ function Update-RvcHint {
     if(!$model){foreach($box in $script:rvcInputs){$box.Text=''}}
     $uiRvcModelPlaceholder.Visibility=if($model){'Collapsed'}else{'Visible'}
     $uiRvcModelPlaceholder.Text=if($hasModels){'请选择变声模型'}else{'尚无可用模型'}
-    $uiRvcSummary.Text=if($uiRvcLanguage.SelectedItem){$uiRvcLanguage.SelectedItem.Content}else{'日语'}
+    $uiRvcSummary.Text=if($model){$model.Content}else{''}
     $uiRvcStatus.Text=if(!$hasModels){'未配置'}elseif(!$model){'待选择'}elseif($script:stats.rvcReady){'可用'}else{'暂不可用'}
     $uiRvcHint.Text=if(!$hasModels){'在本机添加 RVC 模型后，点「刷新列表」即可选择。'}
         elseif($model -and !$script:stats.rvcReady){'请检查变声组件和模型。若索引不兼容，可更换或关闭索引。'}
-        else{'回复语言通用，索引和音高按模型分别保存。'}
+        else{'沿用上方的原生声线和人格，只改变音色。'}
     $uiRvcRateHint.Text=if($uiRvcIndex.SelectedIndex -le 0){'选定索引后即可调整强度。'}
         elseif([int]$script:stats.rvcIndexRate -eq 0){'已保留索引。填入大于 0 的数值即可启用。'}
         else{'数值越高，越多地参考索引音色。填 0 关闭检索。'}
@@ -822,9 +814,8 @@ function Sync-CallOptions([bool]$rvcOnly=$false){
             if($rvcOnly -and $picker -notin $script:rvcPickers){continue}
             $value=Get-EditorValue $picker.Tag
             if($picker.SelectedItem -and $picker.SelectedItem.Tag -ceq $value){continue}
-            $index=if($picker -eq $uiRvcIndex -or $picker -eq $uiRvcLanguage){0}else{-1}
+            $index=if($picker -eq $uiRvcIndex){0}else{-1}
             for($i=0;$i -lt $picker.Items.Count;$i++){
-                if($picker -eq $uiRvcLanguage -and $picker.Items[$i].Tag -ceq 'ja'){$index=$i}
                 if($picker.Items[$i].Tag -ceq $value){$index=$i;break}
             }
             $picker.SelectedIndex=$index
@@ -1145,7 +1136,7 @@ function Receive-State($item) {
     if($phase -eq 'preferences'){
         $script:pendingUpdate=$null
         Set-Available
-        if($script:pendingName -eq 'voiceChoice'){Show-Feedback '声线已保存，下次选「原生」时生效'}
+        if($script:pendingName -eq 'voiceChoice'){Show-Feedback '声线已保存，下次「原生」和「变声」通话生效'}
         elseif($script:pendingName -eq 'callMode'){Show-Feedback '回复方式已保存，下次接通时生效'}
         elseif($script:pendingName -eq 'cameraMode'){Show-Feedback '镜头设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -eq 'autoRecord'){Show-Feedback '录制设置已保存，下次打开通话邀请时生效'}

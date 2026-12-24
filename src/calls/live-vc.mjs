@@ -75,9 +75,20 @@ export function reflectedAudio(feed,{tailMs=94,original=false}={}){
   return {audio,drain,setOriginal,close};
 }
 
+// Decide per phrase, never from the voice or an earlier turn. Han-only
+// fragments stay verbatim. Kana, Hangul and other scripts need translation,
+// while a name or an acronym inside Chinese normally doesn't.
+function needsTranslation(text){
+  if(!/\p{Script=Han}/u.test(text))return /\p{L}/u.test(text);
+  if(/\p{L}/u.test(text.replace(/[\p{Script=Han}\p{Script=Bopomofo}\p{Script=Latin}]/gu,'')))return true;
+  // Look for a phrase ("Good morning"), not unrelated terms separated
+  // by Chinese words ("用 python 处理 wav") or a label like GPT Live.
+  return /\p{Script=Latin}\s+\p{Ll}/u.test(text);
+}
+
 // Translation runs separately from conversion. A late subtitle cannot delay
 // sound, replace a newer turn, or retransmit a replayed speech fragment.
-export function liveSubtitles({send,translate,signal,settle=1450,duration,language='ja'}){
+export function liveSubtitles({send,translate,signal,settle=1450,duration}){
   const maxCaptions=sessionBudget(300,duration);
   let group=0,pending='',last=-1,lastUser=-1,timer,minute=Date.now(),count=0,total=0;
   let rows=[],running=0,ended=false;
@@ -95,9 +106,10 @@ export function liveSubtitles({send,translate,signal,settle=1450,duration,langua
     if(!row||row.done)return;
     row.done=true;
     if(Date.now()-minute>60000){minute=Date.now();count=0}
-    if(language==='zh'||!translate||running>=3||++count>36||++total>maxCaptions||raw.length>110||sensitive(raw))return;
+    if(!translate||running>=3||raw.length>110||sensitive(raw)||!needsTranslation(raw))return;
+    if(++count>36||++total>maxCaptions)return;
     running++;
-    Promise.resolve().then(()=>translate(raw,{signal,needJapanese:false,vcLanguage:language})).then(r=>{
+    Promise.resolve().then(()=>translate(raw,{signal,needJapanese:false,vcSubtitle:true})).then(r=>{
       if(ended||signal.aborted||!rows.includes(row)||typeof r?.out!=='string'||!r.out.trim()||r.out.length>240||sensitive(r.out))return;
       row.zh=r.out.trim();paint();
     }).catch(()=>{}).finally(()=>running--);
@@ -125,7 +137,7 @@ export function liveSubtitles({send,translate,signal,settle=1450,duration,langua
     // Live can stream "3." and "14" separately. Keep decimal points and
     // partial words together when preparing a translation in spaced scripts.
     const boundary=/[。！？!?]\s*$|[^\d]\.\s*$/u.test(pending);
-    const long=pending.length>=80&&(language==='ja'||language==='zh'||/[\s,;:，、]$/u.test(pending)||pending.length>=104);
+    const long=pending.length>=80&&(/[\s,;:，、\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]$/u.test(pending)||pending.length>=104);
     if(boundary||long)flush();
     else timer=setTimeout(flush,/\d\.\s*$/.test(pending)?Math.min(settle,450):settle);
   }
@@ -134,7 +146,7 @@ export function liveSubtitles({send,translate,signal,settle=1450,duration,langua
 
 // One authenticated receiver per call. The relay uses the existing ephemeral
 // ECDH/AES-GCM box. Neither the capability nor PCM is placed in a URL.
-export function conversionSession({server,origin,authorize,voice,box,translate,signal,onFailure,duration,language='ja',original=false}){
+export function conversionSession({server,origin,authorize,voice,box,translate,signal,onFailure,duration,original=false}){
   const relay=new WebSocketServer({noServer:true,clientTracking:true,perMessageDeflate:false,maxPayload:160});
   const host=new URL(origin).host;
   let client,seq=0,ended=false,pending=0,serial=Promise.resolve(),firstMedia=false,watch;
@@ -155,7 +167,7 @@ export function conversionSession({server,origin,authorize,voice,box,translate,s
     }).catch(fail).finally(()=>pending--);
   }
   const audio=reflectedAudio((pcm,reset,final,dry)=>voice.feed(pcm,reset,final,dry),{original});
-  const cc=liveSubtitles({send,translate,signal,duration,language});
+  const cc=liveSubtitles({send,translate,signal,duration});
   function upgrade(req,socket,head){
     if(ended||signal.aborted||req.url!=='/vc'||req.headers.origin!==origin||req.headers.host!==host||
        (origin.startsWith('https:')&&req.headers['x-forwarded-proto']!=='https')||
@@ -194,7 +206,7 @@ export function conversionSession({server,origin,authorize,voice,box,translate,s
   signal.addEventListener('abort',close,{once:true});
   server.on('upgrade',upgrade);
   voice.listen((pcm,dry)=>{firstMedia=true;clearTimeout(watch);send({type:'pcm',pcm,...(dry?{original:true}:{})})},fail);
-  return {language,audio:audio.audio,input:cc.input,
+  return {audio:audio.audio,input:cc.input,
     output(e){
       cc.output(e);
       if(!firstMedia&&!watch){watch=setTimeout(fail,6000);watch.unref()}
