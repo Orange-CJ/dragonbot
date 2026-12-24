@@ -38,7 +38,20 @@ let videoSource='',pendingVideo=null;
 let cameraDefault=false,joinWithVideo=false;
 let phaseHint='',camProblem='',userCaption='',replyCaption='',lastInput=0,playingId='';
 let topicClock,micLevel,remoteLevel,topicBusy=false,liveCue=null;
-let converted=false,nativeJapanese=false,vcStream=null;
+let converted=false,nativeJapanese=false,vcStream=null,vcLanguage='',vcHint='';
+function conversionLanguage(value){
+  // Display metadata only. Language instructions come from the PC, never
+  // from the button text, the invitation URL or an editable browser field.
+  const valid=typeof value?.name==='string'&&/^[\p{L}\p{M}]{1,12}$/u.test(value.name);
+  vcLanguage=valid?value.name:'';
+  const detail=vcLanguage?'用'+vcLanguage+'回答':'按电脑上选好的语言回答';
+  const caption=value?.id==='zh'?'实时转写':'中文字幕';
+  vcHint=detail+' · '+caption;
+  $('chooseVc').title='变声 · '+vcHint;
+  $('chooseVc').setAttribute('aria-description','你说中文，Astra '+detail+'。'+
+    (value?.id==='zh'?'中文语音直接转写成字幕。':'配中文字幕。')+'可在电脑的通话设置里更换回复语言。');
+}
+const talkingStatus=()=>converted&&vcLanguage?'变声 · '+vcLanguage:'通话中';
 const canChat=()=>mode()==='active'&&sharing&&!muted&&!camBusy&&(demo||document.visibilityState==='visible')&&
   camTrack?.readyState==='live'&&!camTrack.muted&&($('preview').readyState>=2||demo&&document.visibilityState==='hidden')&&
   events?.readyState==='open'&&pc?.connectionState!=='disconnected'&&Date.now()-beat<15000&&deadline-Date.now()>12000;
@@ -54,12 +67,12 @@ const topics=window.AstraTopics({
   ready:canChat,makeId:()=>newControl(),
   async offer(id,{scene,unanswered}){
     if(!hybrid||liveLocal){
-      const lang=selection==='ja'||converted||nativeJapanese?'日语':'普通话';
+      const direction=converted?'只用本次通话设定的回复语言':selection==='ja'||nativeJapanese?'用日语':'用普通话';
       if(liveLocal)liveCue={id,until:performance.now()+14000};
       const reason=scene?'画面可能刚变了。只在你看清了值得吐槽的新细节时随口说句感想。滚动、切页、镜头晃动本身不值得评论。':
         unanswered?'他没接上句话。有新的梗或确实有趣的观察才说句感想，别接着上次的话问。':'有清楚有趣的细节或刚才聊到的梗，可以随口聊一句。';
       return liveDirection('仅这一次主动搭话。'+(videoSource==='screen'?'他正在分享屏幕，别念屏幕里的文字。':'现在镜头开着。')+reason+
-        (unanswered?'不要提问、重复、催回应或提到他的沉默。':'')+'最多一句，用'+lang+
+        (unanswered?'不要提问、重复、催回应或提到他的沉默。':'')+'最多一句，'+direction+
         '。没新意、他在忙、要求安静或开始说话时保持沉默。这次机会随即失效。不要解说画面、读屏或委托任务。');
     }
     const result=await action({action:'topic',version:camEpoch,after:rx,id,scene});
@@ -99,7 +112,7 @@ $('topics').onclick=()=>{
   $('topics').setAttribute('aria-checked',String(topics.toggle()));
   watchQuiet();
 };
-const choices=[['chooseZh','zh'],['chooseJa','ja'],['chooseNative','native'],['chooseVc','vc-ja']];
+const choices=[['chooseZh','zh'],['chooseJa','ja'],['chooseNative','native'],['chooseVc','vc']];
 let selection='native',warmTarget='',warmRevision=0;
 const recorder=window.AstraRecorder?.(()=>({ctx,localStream,hybrid,localAudio,remote:speaker.srcObject,muted,captions,demo,
   track:demo?camTrack:null,
@@ -128,7 +141,8 @@ function language(next){
   const button=choices.find(([,value])=>value===next);
   if(!button||$(button[0]).disabled||$(button[0]).hidden)return;
   selection=next;
-  converted=next==='vc-ja';
+  converted=next==='vc';
+  statusLine(converted?vcHint:'');
   nativeJapanese=false;
   hybrid=next!=='native';
   liveLocal=false; // The PC chooses the route when this call connects.
@@ -139,12 +153,12 @@ function language(next){
     warming=prepare(next,++warmRevision,switching);
   }
 }
-for(const [id,value] of choices)$(id).onclick=()=>{language(value);statusLine('');};
+for(const [id,value] of choices)$(id).onclick=()=>language(value);
 function unavailable(lang,all=false){
   for(const [id,code] of choices)if(code!=='native'&&(all||lang===code))$(id).disabled=true;
   if(hybrid&&(all||lang===warmTarget)){
     language('native');
-    statusLine((all?'这次的声线':lang==='zh'?'中文声线':lang==='vc-ja'?'日语变声':'日语声线')+'暂时用不了，先用原生声线聊吧');
+    statusLine((all?'这次的声线':lang==='zh'?'中文声线':lang==='vc'?'变声':'日语声线')+'暂时用不了，先用原生声线聊吧');
   }
 }
 async function prepare(lang,revision,switching){
@@ -196,7 +210,7 @@ function note(){
 function voiceStatus(s=phaseHint){
   phaseHint=s;
   if(mode()!=='active')return;
-  statusLine(muted?(phaseHint&&phaseHint!=='在听呢'?'已静音 · '+phaseHint:'已静音'):(phaseHint||'通话中'));
+  statusLine(muted?(phaseHint&&phaseHint!=='在听呢'?'已静音 · '+phaseHint:'已静音'):(phaseHint||talkingStatus()));
 }
 async function action(data){
   const own=serial;
@@ -406,7 +420,7 @@ function stopReply(){
 function caller(e){
   if(converted){
     // Chinese recognition can finish a syllable just after the first
-    // Japanese subtitle arrives. Keep both sides of an overlap visible.
+    // reply subtitle arrives. Keep both sides of an overlap visible.
     if(!Number.isFinite(e.end_ms)||!Number.isFinite(e.start_ms)||e.end_ms<lastHeard||
       typeof e.delta!=='string'||!e.delta||e.delta.length>500)return;
     if(lastHeard<0||e.start_ms-lastHeard>1700||Date.now()-lastInput>2300)userCaption=replyCaption='';
@@ -714,7 +728,7 @@ function onEvent({data}){
     clearTimeout(timeout);
     started=beat=Date.now();
     captions=hybrid;$('ccButton').setAttribute('aria-pressed',String(captions));
-    setMode('active','通话中');note();
+    setMode('active',talkingStatus());note();
     const planned=pendingRecording;pendingRecording='off';
     if(document.visibilityState==='visible'){
       if(planned!=='off')recorder?.startOnAnswer(planned==='video'&&!canRecordVideo?'audio':planned);
@@ -833,7 +847,8 @@ async function dial(){
     if(hybrid)relayKey=await derive(keys,result.pub);
     if(own!==serial){relayKey=null;return;}
     if(converted){
-      if(!result.conversion||!liveLocal)throw Error('converter unavailable');
+      if(!result.conversion||!liveLocal)throw Error('conversion unavailable');
+      conversionLanguage(result.conversionLanguage);
       const current=()=>own===serial&&mode()!=='ended';
       vcStream=window.AstraVoiceStream({ctx,key:relayKey,control,desktop,
         subtitle:text=>{if(current()){replyCaption=text;localCaptions();}},
@@ -844,7 +859,7 @@ async function dial(){
           voiceStatus(talking?'正在说话':'');
         },
         blocked:()=>{if(current()){show('play',true);voiceStatus('点一下打开声音');}},
-        fail:()=>{if(current())finish('日语变声连接中断了');}});
+        fail:()=>{if(current())finish('变声连接中断了');}});
       await vcStream.ready;
       if(!current())return;
       localAudio=vcStream.bus;
@@ -868,6 +883,7 @@ async function dial(){
       return;
     }
     finish(e.status===410?'邀请已失效或已使用':e.reason==='access'?'通话服务暂时不可用':
+      converted&&(e.reason==='voice'||e.message==='conversion unavailable')?'变声暂时不可用，请重新拨打':
       e.reason==='quota'?'暂时无法接通，请稍后再试':e.reason==='voice'?'这次的声线没准备好，请重新拨打':'这次没能接通');
   }
 }
@@ -971,6 +987,7 @@ async function init(){
     warmRevision=result.revision||0;
     const vc=capable&&!!result.conversion&&!!window.AstraVoiceStream&&!!window.WebSocket;
     show('styles',ja||zh||vc);
+    if(vc)conversionLanguage(result.conversionLanguage);
     show('chooseVc',vc);
     show('chooseJa',ja);show('chooseZh',zh);
     const preferred=choices.find(([id,value])=>value===result.preferred&&!$(id).hidden);

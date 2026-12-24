@@ -288,10 +288,7 @@ body[data-device=desktop] #status:empty{min-height:0}
   body[data-device=desktop][data-mode=ready] #demoPreference{padding-block:3px}
 }
 
-/* Preserve the three default choices when the optional converter is absent. */
-.language:has(#chooseVc:not([hidden])){grid-template-columns:repeat(3,minmax(0,1fr)) minmax(76px,1.38fr)}
-.language:has(button[hidden]){grid-template-columns:none}
-#chooseVc{white-space:nowrap;letter-spacing:0}
+/* Equal-width columns adapt to the available voices. */
 @media(max-width:360px){.language button{font-size:14px}}
 
 /* Put screen controls in a separate row so they never cover the shared text. */

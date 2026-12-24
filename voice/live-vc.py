@@ -1,4 +1,4 @@
-"""Astra Japanese voice conversion. RVC model and runtime are installed separately.
+"""Astra voice conversion. RVC model and runtime are installed separately.
 Only reflected assistant PCM is read from the call pipe. No microphone, audio
 device, file recording, network service or RVC WebUI is used by this process.
 """

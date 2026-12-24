@@ -16,7 +16,7 @@ import {createRecall,showNotes} from '../memory/recall.mjs';
 import {introduction} from './persona.mjs';
 import {pictures,PictureError} from './vision.mjs';
 import {history as chatHistory,initial,daily,delay,eligible,context,outreach,browsing,canBrowse,inWindow,looksSecret,sensitive,learn,command,describe,savedTurns,restorable} from '../memory/memory.mjs';
-const help='我是 Astra，住在山顶天文台的银龙。照片、梗图和 GIF 都可以发给我。\n/B站  刷视频、指定分区或发 BV 号聊梗\n/B站 状态  查看小号、分享、回复和评论开关\n/B站 最近  最近看过的片单\n想听声音就说「打个电话吧」，想让我看看就说「咱们视频一下」\n/通话 或 /视频通话  默认日语，也可选中文、原生或日语变声\n/中文通话 或 /中文视频通话  直接准备中文声线\n在电脑「通话中心」里可直接拨号、切换实时或深度、设置手机接听时是否开镜头\n/原版通话  这次关闭日语加速\n/语音回复 开 或 关  日语语音条\n/附带中文 开 或 关  语音后另发一条中文\n/声线  查看和切换可用原生声线，Harema 说日语，Marin 说普通话\n/挂断  挂断或取消邀请\n/搜索 关键词  查公开资料\n/搜索引擎  查看或切换 Exa 和 OpenAI\n/出处  看刚才那条的来源\n/联网  查看搜索模式，支持 开、手动、关\n/人格  让我自我介绍\n/记忆 [页码]  查看长期记忆\n/回忆 主题  搜索相关记忆\n/记住 内容  固定一条偏好\n/忘记 编号  删除一条\n/上下文  查看原话、摘要和缓存用量\n/摘要  查看本机对话摘要\n/清空  清空近期上下文\n/清空记忆  删除全部记忆前确认\n/连发 开 或 /连发 关\n/连发 测试  试试三条消息\n/主动  查看主动聊天状态\n/主动 开 或 /主动 关\n/主动联网 开 或 /主动联网 关\n/状态  查看连接及用量';
+const help='我是 Astra，住在山顶天文台的银龙。照片、梗图和 GIF 都可以发给我。\n/B站  刷视频、指定分区或发 BV 号聊梗\n/B站 状态  查看小号、分享、回复和评论开关\n/B站 最近  最近看过的片单\n想听声音就说「打个电话吧」，想让我看看就说「咱们视频一下」\n/通话 或 /视频通话  默认日语，也可选中文、原生或变声\n/中文通话 或 /中文视频通话  直接准备中文声线\n在电脑「通话中心」里可直接拨号、切换实时或深度、设置手机接听时是否开镜头\n/原版通话  这次关闭日语加速\n/语音回复 开 或 关  日语语音条\n/附带中文 开 或 关  语音后另发一条中文\n/声线  查看和切换可用原生声线，Harema 说日语，Marin 说普通话\n/挂断  挂断或取消邀请\n/搜索 关键词  查公开资料\n/搜索引擎  查看或切换 Exa 和 OpenAI\n/出处  看刚才那条的来源\n/联网  查看搜索模式，支持 开、手动、关\n/人格  让我自我介绍\n/记忆 [页码]  查看长期记忆\n/回忆 主题  搜索相关记忆\n/记住 内容  固定一条偏好\n/忘记 编号  删除一条\n/上下文  查看原话、摘要和缓存用量\n/摘要  查看本机对话摘要\n/清空  清空近期上下文\n/清空记忆  删除全部记忆前确认\n/连发 开 或 /连发 关\n/连发 测试  试试三条消息\n/主动  查看主动聊天状态\n/主动 开 或 /主动 关\n/主动联网 开 或 /主动联网 关\n/状态  查看连接及用量';
 function pictureSummary(response){
   const scene=response?.scene;
   return typeof scene==='string'&&!sensitive(scene)?scene.slice(0,180):'';
@@ -56,7 +56,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
     // Rebuild only the set of local choices. Each existing invitation
     // already owns a separate snapshot, and a scan never changes the vault.
     rvc=catalog;
-    return rvcState();
+    return {...rvcState(),rvcLanguage:callOptions(data).rvcLanguage};
   }
   const allowVoiceWeb=()=>webMode(data)==='auto'&&searchEngine(data)==='exa'&&!!exa&&!!readExa;
   const voice=voiceFactory?.({
@@ -85,12 +85,12 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
         if(commit(data.digest,[...session,...useful]))state('online');
       }).catch(()=>{}).finally(()=>pending--);
     },
-    async translate(text,{signal,needJapanese=false,vcJapanese=false}){
+    async translate(text,{signal,needJapanese=false,vcLanguage}){
       const stamp=privacyVersion,connection=generation;
       const valid=()=>canCall()&&!signal.aborted&&stamp===privacyVersion&&connection===generation;
       if(!valid()||!text||text.length>110||sensitive(text)||hasCallLink(text))return null;
       calls++;
-      const result=await ask([],text,{liveCaption:true,signal,needJapanese,...(vcJapanese?{vcJapanese:true}:{})});
+      const result=await ask([],text,{liveCaption:true,signal,needJapanese,...(vcLanguage?{vcLanguage}:{})});
       tokens+=result.tokens||0;
       if(!valid())return null;
       if(!pending)state('online');
@@ -573,7 +573,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       const hint='发 '+options.join(' 或 ')+' 就能换。Harema 用日语回答。';
       let answer;
       if(!arg||arg==='状态'){
-        answer='「原生」下一通用'+next+'。想听她换个音色说日语，可以选「日语变声」。'+hint;
+        answer='「原生」下一通用'+next+'。想用本机模型换音色，可以选「变声」，回复语言在电脑的通话设置里选。'+hint;
       }else if(!choice||!canUseVoice(choice,...profiles)){
         answer='下一通仍用'+next+'。'+hint;
       }else{

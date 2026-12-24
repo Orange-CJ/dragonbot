@@ -53,6 +53,6 @@ if (voicePaths.error) {
   report('本机参考声线 ' + clips.length + ' / ' + expected, clips.length > 0 && clips.length === expected, '请核对 references 下的 WAV 文件和 SHA-256');
   report('日语 Irodori 文件', clips.some(clip=>canSpeak('ja',clip.id)), '请检查参考音频、模型缓存和虚拟环境');
   report('中文 VoxCPM 文件', clips.some(clip=>canSpeak('zh',clip.id)), '请检查参考音频、权重和虚拟环境');
-  report('日语 RVC 文件', canConvert(), '请检查独立的 RVC 运行环境和音色权重');
+  report('RVC 变声文件', canConvert(), '请检查独立的 RVC 运行环境和音色权重');
 }
 console.log('语音检查不加载 GPU 模型。账号权限与密钥由启动后的面板检查。');

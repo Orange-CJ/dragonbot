@@ -154,7 +154,7 @@ function Write-State([string]$phase) {
 }
 $script:statNames='handled','bubbles','multiReply','webMode','searches','searchEngine','exaCalls','webCalls','calls','tokens','notes','turns','contextTurns','contextChars','contextWindow','contextTrigger','estimatedHistory','summaryTurns','compressions','lastInput','lastCached','lastWritten','lastTurns','lastMode','allInput','allCached','allWritten','temporary','summaryFailed','retrieval','hits','proactive','waiting','pushed','pushLimit','browsed','browseLimit','browseEnabled','result','code','browsePreference','voiceChoice','callMode','cameraMode','autoRecord','hasSilver','hasFrost','hasSugar','biliEnabled','biliSharing','biliReplies','biliComments','biliCount'
 $script:statNames+=@('callMinutes','topicsEnabled','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa','stopOnHide')
-$script:rvcStatNames=@('rvcModel','rvcIndex','rvcIndexRate','rvcPitch','rvcReady')
+$script:rvcStatNames=@('rvcLanguage','rvcModel','rvcIndex','rvcIndexRate','rvcPitch','rvcReady')
 $script:statNames+=$script:rvcStatNames
 $script:statNames+=@('qqVoice','qqVoiceReady','qqVoiceCaption','qqVoiceIssue','qqVoicePhase')
 # Keep the usual Windows caption behavior while drawing the header into the title bar.
@@ -172,7 +172,7 @@ function Fit-Panel([double]$width,[double]$height){
     $uiCanvasRoot.LayoutTransform=[Windows.Media.ScaleTransform]::new($scale,$scale)
     $hero=[Math]::Min(238.0,[Math]::Max(140.0,[Math]::Floor($window.Height/$scale-478)))
     if($script:state -in @('qr','refresh')){$hero=[Math]::Min(165.0,$hero)}
-    $dense=$script:tab -in @('Live','LiveOptions','RvcOptions','Settings')
+    $dense=$script:tab -in @('Live','LiveOptions','Settings')
     if($dense){$hero=[Math]::Min(140.0,$hero)}
     $uiHeroRow.Height=[Windows.GridLength]::new($hero)
     $chrome.CaptionHeight=$hero*$scale
@@ -205,7 +205,8 @@ $script:hasReport=$false
 $script:timeInputs=@($uiCallMinutes,$uiTopicQuiet,$uiTopicInterval,$uiTopicCooldown)
 $script:timeRanges=@{}
 $script:callPickers=@($uiTtsZh,$uiTtsJa)
-$script:rvcPickers=@($uiRvcModel,$uiRvcIndex)
+$script:rvcPickers=@($uiRvcLanguage,$uiRvcModel,$uiRvcIndex)
+$script:allCallPickers=$script:callPickers+$script:rvcPickers
 $script:rvcInputs=@($uiRvcIndexRate,$uiRvcPitch)
 $script:rvcRanges=@{
     rvcIndexRate=@{min=0;max=100;unit='%'}
@@ -238,19 +239,26 @@ function Show-View([string]$name,[bool]$reset=$true){
     $uiHomeTab.IsChecked=$name -eq 'Home'
     $uiUsageTab.IsChecked=$name -eq 'Usage'
     $uiSettingsTab.IsChecked=$name -eq 'Settings'
-    $uiLiveTab.IsChecked=$name -in @('Live','LiveOptions','RvcOptions')
+    $uiLiveTab.IsChecked=$name -in @('Live','LiveOptions')
     $uiBiliTab.IsChecked=$name -eq 'Bili'
     $uiHelp.Foreground=if($name -eq 'Help'){'#6756BC'}else{'#536584'}
     $page=if(($name -eq 'Home' -or $name -eq 'Usage') -and !$script:connected){'Connect'}else{$name}
-    foreach($key in @('Home','Usage','Settings','Live','LiveOptions','RvcOptions','Bili','Help','Connect')){
+    foreach($key in @('Home','Usage','Settings','Live','LiveOptions','Bili','Help','Connect')){
         $control=$window.FindName($key+'View')
         $control.Visibility=if($key -eq $page){'Visible'}else{'Collapsed'}
     }
+    $uiCallSettingsBar.Visibility=$uiLiveOptionsView.Visibility
     $uiNotice.Visibility=if($script:state -in $script:errorStates -or
       ($script:state -eq 'answered' -and $script:stats.temporary) -or
       ($page -ne 'Connect' -and !$script:connected -and $name -ne 'Help')){'Visible'}else{'Collapsed'}
     if($reset){$uiViewport.ScrollToTop()}
     if($name -eq 'Settings' -and $reset){Read-AutoStart}
+}
+function Show-CallSection($section){
+    if($script:tab -ne 'LiveOptions'){Show-View 'LiveOptions' $false}
+    $uiViewport.UpdateLayout()
+    $offset=$section.TranslatePoint([Windows.Point]::new(0,0),$uiViewPadding).Y
+    $uiViewport.ScrollToVerticalOffset($offset)
 }
 function Set-Available {
     # Tab and clicks can move straight from a number field to another control
@@ -264,6 +272,7 @@ function Set-Available {
         $picker.IsEnabled=$canEdit -and $picker.Items.Count -gt 0
     }
     # Never send edits made against the previous model after a queued switch.
+    $uiRvcLanguage.IsEnabled=$canEdit -and $uiRvcLanguage.Items.Count -gt 1
     $canTune=$canEdit -and $uiRvcModel.Items.Count -gt 0 -and
         !$script:queuedPreferences.Contains('rvcModel') -and !$script:queuedPreferences.Contains('rvcIndex')
     $uiRvcModel.IsEnabled=$canTune
@@ -710,8 +719,15 @@ function Add-CallChoice($picker,$key,[string]$text){
     [void]$picker.Items.Add($option)
 }
 function Set-RvcChoices($catalog){
+    $uiRvcLanguage.Items.Clear()
     $uiRvcModel.Items.Clear()
     $uiRvcIndex.Items.Clear()
+    foreach($entry in $catalog.languages){
+        if($entry.id -cmatch '^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$' -and $entry.name -is [string] -and $entry.name.Trim()){
+            Add-CallChoice $uiRvcLanguage $entry.id $entry.name
+        }
+    }
+    if(!$uiRvcLanguage.Items.Count){Add-CallChoice $uiRvcLanguage 'ja' '日语'}
     Add-CallChoice $uiRvcIndex 'none' '关闭'
     foreach($entry in $catalog.models){
         if($entry.id -cmatch '^m[0-9a-f]{16}$' -and $entry.name -is [string] -and $entry.name.Trim()){
@@ -765,11 +781,11 @@ function Update-RvcHint {
     if(!$model){foreach($box in $script:rvcInputs){$box.Text=''}}
     $uiRvcModelPlaceholder.Visibility=if($model){'Collapsed'}else{'Visible'}
     $uiRvcModelPlaceholder.Text=if($hasModels){'请选择变声模型'}else{'尚无可用模型'}
-    $uiRvcSummary.Text=if($model){$model.Content}elseif($hasModels){'选择模型'}else{'未配置'}
+    $uiRvcSummary.Text=if($uiRvcLanguage.SelectedItem){$uiRvcLanguage.SelectedItem.Content}else{'日语'}
     $uiRvcStatus.Text=if(!$hasModels){'未配置'}elseif(!$model){'待选择'}elseif($script:stats.rvcReady){'可用'}else{'暂不可用'}
     $uiRvcHint.Text=if(!$hasModels){'在本机添加 RVC 模型后，点「刷新列表」即可选择。'}
         elseif($model -and !$script:stats.rvcReady){'请检查变声组件和模型。若索引不兼容，可更换或关闭索引。'}
-        else{'每个模型单独保存设置。切换回来时会恢复上次的调音。'}
+        else{'回复语言通用，索引和音高按模型分别保存。'}
     $uiRvcRateHint.Text=if($uiRvcIndex.SelectedIndex -le 0){'选定索引后即可调整强度。'}
         elseif([int]$script:stats.rvcIndexRate -eq 0){'已保留索引。填入大于 0 的数值即可启用。'}
         else{'数值越高，越多地参考索引音色。填 0 关闭检索。'}
@@ -801,12 +817,13 @@ function Sync-CallOptions([bool]$rvcOnly=$false){
                 $box.Text=[string](Get-EditorValue $box.Tag)
             }
         }
-        foreach($picker in ($script:callPickers+$script:rvcPickers)){
+        foreach($picker in $script:allCallPickers){
             if($rvcOnly -and $picker -notin $script:rvcPickers){continue}
             $value=Get-EditorValue $picker.Tag
             if($picker.SelectedItem -and $picker.SelectedItem.Tag -ceq $value){continue}
-            $index=if($picker -eq $uiRvcIndex){0}else{-1}
+            $index=if($picker -eq $uiRvcIndex -or $picker -eq $uiRvcLanguage){0}else{-1}
             for($i=0;$i -lt $picker.Items.Count;$i++){
+                if($picker -eq $uiRvcLanguage -and $picker.Items[$i].Tag -ceq 'ja'){$index=$i}
                 if($picker.Items[$i].Tag -ceq $value){$index=$i;break}
             }
             $picker.SelectedIndex=$index
@@ -902,7 +919,7 @@ function Update-LiveButtons {
     $busy=$script:callPhase -in @('opening','ready','connecting','active')
     $uiLiveOverviewTitle.Text=if($busy){'下次通话偏好'}else{'通话偏好'}
     if(!$busy -and $script:stats.callMinutes){$uiLiveLimit.Text="最长 $($script:stats.callMinutes) 分钟"}
-    $uiCallSettingsHint.Text=if($busy){'时长、搭话、后台录制和中日语声线下次拨打时生效'}else{'自动保存，下次拨打时生效'}
+    $uiCallSettingsHint.Text=if($busy){'下次新建通话时生效，不影响本次通话'}else{'自动保存，下次新建通话时生效'}
     foreach($button in @($uiDesktopVoice,$uiDesktopVideo,$uiLiveStart)){
         $button.Visibility=if($busy){'Collapsed'}else{'Visible'}
         $button.IsEnabled=$script:connected -and !$busy -and $script:hasReport -and !$script:pendingDesktop -and !$script:pendingUpdate
@@ -920,7 +937,7 @@ function Update-LiveView([string]$phase,$rows=$null,[bool]$desktop=$false,[bool]
     $uiLiveQr.Source=$null
     $uiLiveQr.Visibility='Collapsed'
     $uiLivePicture.Visibility='Visible'
-    $uiLiveArtHint.Text='中文 · 日语 · 原生 · 日语变声'
+    $uiLiveArtHint.Text='中文 · 日语 · 原生 · 变声'
     $uiLiveFoot.Text='请保持电脑唤醒'
     $uiLiveBadge.Text=if(!$busy){'电脑与手机'}elseif(!$desktop){'手机通话'}elseif($video){'电脑视频'}else{'电脑语音'}
     $uiLiveTitle.Text=switch($phase){
@@ -1129,7 +1146,7 @@ function Receive-State($item) {
         elseif($script:pendingName -eq 'cameraMode'){Show-Feedback '镜头设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -eq 'autoRecord'){Show-Feedback '录制设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -eq 'stopOnHide'){Show-Feedback '后台录制设置已保存，下次新建通话时生效'}
-        elseif($script:pendingName -in @('rvcModel','rvcIndex','rvcIndexRate','rvcPitch')){Show-Feedback '日语变声设置已保存，下次新建通话时生效'}
+        elseif($script:pendingName -in $script:rvcStatNames){Show-Feedback '变声设置已保存，下次新建通话时生效'}
         elseif($script:pendingName -in @('callMinutes','topicsEnabled','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')){Show-Feedback '通话设置已保存，下次拨打时生效'}
         else{Show-Feedback '设置已保存，下一条消息生效'}
         $script:pendingName=''
@@ -1328,12 +1345,11 @@ $uiBiliSign.Add_Click({Send-BiliAction 'login'})
 $uiBiliCancel.Add_Click({Send-BiliAction 'cancel'})
 $uiBiliExit.Add_Click({Send-BiliAction 'logout'})
 $uiBiliResume.Add_Click({Send-BiliAction 'resume'})
-$uiLiveTab.Add_Checked({if($script:tab -notin @('Live','LiveOptions','RvcOptions')){Show-View 'Live'}})
-$uiLiveTab.Add_Click({if($script:tab -in @('LiveOptions','RvcOptions')){Show-View 'Live'}})
+$uiLiveTab.Add_Checked({if($script:tab -notin @('Live','LiveOptions')){Show-View 'Live'}})
+$uiLiveTab.Add_Click({if($script:tab -eq 'LiveOptions'){Show-View 'Live'}})
 $uiOpenCallSettings.Add_Click({Show-View 'LiveOptions'})
 $uiBackToCall.Add_Click({Show-View 'Live'})
-$uiOpenRvcSettings.Add_Click({Show-View 'RvcOptions'})
-$uiBackToCallSettings.Add_Click({Show-View 'LiveOptions';$uiViewport.ScrollToEnd()})
+$uiJumpToRvc.Add_Click({Show-CallSection $uiRvcSection})
 $uiRefreshRvc.Add_Click({Request-RvcRefresh})
 $uiTopicsEnabled.Add_Click({Send-Preference 'topicsEnabled' ([bool]$uiTopicsEnabled.IsChecked)})
 $window.Add_PreviewMouseDown({
@@ -1363,20 +1379,27 @@ foreach($box in $script:numberInputs){
         }
     })
 }
-foreach($picker in ($script:callPickers+$script:rvcPickers)){
+# A closed picker or a numeric text editor must not eat the page's wheel.
+# A dropdown that's open keeps standard list and keyboard navigation.
+$window.Add_PreviewMouseWheel({
+    param($sender,$e)
+    if($script:tab -ne 'LiveOptions' -or $script:allCallPickers.IsDropDownOpen -contains $true){return}
+    $e.Handled=$true
+    $uiViewport.ScrollToVerticalOffset($uiViewport.VerticalOffset-$e.Delta*0.6)
+})
+$window.Add_PreviewKeyDown({
+    param($sender,$e)
+    if($script:tab -ne 'LiveOptions' -or $script:allCallPickers.IsDropDownOpen -contains $true){return}
+    if($e.Key -eq [Windows.Input.Key]::PageDown){$e.Handled=$true;$uiViewport.PageDown()}
+    elseif($e.Key -eq [Windows.Input.Key]::PageUp){$e.Handled=$true;$uiViewport.PageUp()}
+})
+foreach($picker in $script:allCallPickers){
     $picker.Add_SelectionChanged({
         param($sender,$e)
         if($script:updatingPickers -or !$script:hasReport -or !$sender.IsEnabled -or $null -eq $sender.SelectedItem){return}
         Stop-VoiceSample
         Send-Preference $sender.Tag $sender.SelectedItem.Tag
         if($script:queuedPreferences.Contains($sender.Tag)){Set-Available}
-    })
-    $picker.Add_PreviewMouseWheel({
-        param($sender,$e)
-        if(!$sender.IsDropDownOpen){
-            $e.Handled=$true
-            $uiViewport.ScrollToVerticalOffset($uiViewport.VerticalOffset-$e.Delta/2)
-        }
     })
 }
 $uiDesktopVoice.Add_Click({Send-LiveAction 'desktop-voice'})
@@ -1433,7 +1456,7 @@ foreach($field in @($uiQQVoice,$uiQQVoiceCaption,$uiStopOnHide)){
     $field.Add_Checked({param($sender,$e) Set-PreferenceSwitch $sender})
     $field.Add_Unchecked({param($sender,$e) Set-PreferenceSwitch $sender})
 }
-$uiQQVoiceSettings.Add_Click({Show-View 'LiveOptions';$uiViewport.ScrollToEnd()})
+$uiQQVoiceSettings.Add_Click({Show-CallSection $uiVoiceSettings})
 $uiWebAuto.Add_Click({Send-Preference 'webMode' 'auto'})
 $uiWebManual.Add_Click({Send-Preference 'webMode' 'manual'})
 $uiWebOff.Add_Click({Send-Preference 'webMode' 'off'})

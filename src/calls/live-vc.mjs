@@ -64,7 +64,7 @@ export function reflectedAudio(feed,{tailMs=94}={}){
 
 // Translation runs separately from conversion. A late subtitle cannot delay
 // sound, replace a newer turn, or retransmit a replayed speech fragment.
-export function liveSubtitles({send,translate,signal,settle=1450,duration}){
+export function liveSubtitles({send,translate,signal,settle=1450,duration,language='ja'}){
   const maxCaptions=sessionBudget(300,duration);
   let group=0,pending='',last=-1,lastUser=-1,timer,minute=Date.now(),count=0,total=0;
   let rows=[],running=0,ended=false;
@@ -82,9 +82,9 @@ export function liveSubtitles({send,translate,signal,settle=1450,duration}){
     if(!row||row.done)return;
     row.done=true;
     if(Date.now()-minute>60000){minute=Date.now();count=0}
-    if(!translate||running>=3||++count>36||++total>maxCaptions||raw.length>110||sensitive(raw))return;
+    if(language==='zh'||!translate||running>=3||++count>36||++total>maxCaptions||raw.length>110||sensitive(raw))return;
     running++;
-    Promise.resolve().then(()=>translate(raw,{signal,needJapanese:false,vcJapanese:true})).then(r=>{
+    Promise.resolve().then(()=>translate(raw,{signal,needJapanese:false,vcLanguage:language})).then(r=>{
       if(ended||signal.aborted||!rows.includes(row)||typeof r?.out!=='string'||!r.out.trim()||r.out.length>240||sensitive(r.out))return;
       row.zh=r.out.trim();paint();
     }).catch(()=>{}).finally(()=>running--);
@@ -109,15 +109,19 @@ export function liveSubtitles({send,translate,signal,settle=1450,duration}){
     pending+=e.delta.replace(/[\r\n\t]/g,' ');
     rows.at(-1).source=pending;
     paint();clearTimeout(timer);
-    if(/[。！？!?]\s*$/.test(pending)||pending.length>=80)flush();
-    else timer=setTimeout(flush,settle);
+    // Live can stream "3." and "14" separately. Keep decimal points and
+    // partial words together when preparing a translation in spaced scripts.
+    const boundary=/[。！？!?]\s*$|[^\d]\.\s*$/u.test(pending);
+    const long=pending.length>=80&&(language==='ja'||language==='zh'||/[\s,;:，、]$/u.test(pending)||pending.length>=104);
+    if(boundary||long)flush();
+    else timer=setTimeout(flush,/\d\.\s*$/.test(pending)?Math.min(settle,450):settle);
   }
   return {input,output,close(){ended=true;clearTimeout(timer);rows=[];ids.clear();pending=''}};
 }
 
 // One authenticated receiver per call. The relay uses the existing ephemeral
 // ECDH/AES-GCM box. Neither the capability nor PCM is placed in a URL.
-export function conversionSession({server,origin,authorize,voice,box,translate,signal,onFailure,duration}){
+export function conversionSession({server,origin,authorize,voice,box,translate,signal,onFailure,duration,language='ja'}){
   const relay=new WebSocketServer({noServer:true,clientTracking:true,perMessageDeflate:false,maxPayload:160});
   const host=new URL(origin).host;
   let client,seq=0,ended=false,pending=0,serial=Promise.resolve(),firstMedia=false,watch;
@@ -138,7 +142,7 @@ export function conversionSession({server,origin,authorize,voice,box,translate,s
     }).catch(fail).finally(()=>pending--);
   }
   const audio=reflectedAudio((pcm,reset,final)=>voice.feed(pcm,reset,final));
-  const cc=liveSubtitles({send,translate,signal,duration});
+  const cc=liveSubtitles({send,translate,signal,duration,language});
   function upgrade(req,socket,head){
     if(ended||signal.aborted||req.url!=='/vc'||req.headers.origin!==origin||req.headers.host!==host||
        (origin.startsWith('https:')&&req.headers['x-forwarded-proto']!=='https')||
@@ -169,7 +173,7 @@ export function conversionSession({server,origin,authorize,voice,box,translate,s
   signal.addEventListener('abort',close,{once:true});
   server.on('upgrade',upgrade);
   voice.listen(pcm=>{firstMedia=true;clearTimeout(watch);send({type:'pcm',pcm})},fail);
-  return {audio:audio.audio,input:cc.input,
+  return {language,audio:audio.audio,input:cc.input,
     output(e){
       cc.output(e);
       if(!firstMedia&&!watch){watch=setTimeout(fail,6000);watch.unref()}

@@ -1,5 +1,12 @@
-// The desktop owns these values. A browser receives the timing for one
-// invitation only. Personal voice names, paths and hashes stay on the PC.
+// Only the chosen language and timing are public to the invitation.
+// Personal voice names, paths and hashes stay on the PC.
+export const rvcLanguages=Object.freeze([
+  ['ja','日语'],['zh','中文'],['en','英语'],['ko','韩语'],['fr','法语'],
+  ['es','西班牙语'],['de','德语'],['it','意大利语'],['pt','葡萄牙语'],['ru','俄语']
+].map(([id,name])=>Object.freeze({id,name})));
+// Keep the existing Japanese behaviour for previously saved profiles.
+export const rvcLanguage=id=>rvcLanguages.find(item=>item.id===id)??rvcLanguages[0];
+
 export const callRanges=Object.freeze({
   callMinutes:Object.freeze({min:1,max:60}),
   topicQuiet:Object.freeze({min:3,max:60}),
@@ -8,7 +15,7 @@ export const callRanges=Object.freeze({
 });
 export const defaults=Object.freeze({
   callMinutes:15,topicsEnabled:true,topicQuiet:6,topicInterval:30,topicCooldown:30,
-  ttsZh:'iro',ttsJa:'iro',stopOnHide:true
+  ttsZh:'iro',ttsJa:'iro',stopOnHide:true,rvcLanguage:'ja'
 });
 export const defaultDuration=defaults.callMinutes*60000;
 export const longestDuration=callRanges.callMinutes.max*60000;
@@ -25,6 +32,7 @@ export function acceptsCallOption(name,value,voices=[]){
     return Number.isSafeInteger(value)&&value>=min&&value<=max;
   }
   if(name==='topicsEnabled'||name==='stopOnHide')return typeof value==='boolean';
+  if(name==='rvcLanguage')return rvcLanguage(value).id===value;
   if(name==='ttsZh'||name==='ttsJa')return voices.some(v=>v.id===value);
   return false;
 }

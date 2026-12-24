@@ -2,6 +2,7 @@ import {createHash} from 'node:crypto';
 import {lstatSync,readdirSync,realpathSync} from 'node:fs';
 import {isAbsolute,join,relative,resolve} from 'node:path';
 import {validRvcFile,voicePaths} from './voice-paths.mjs';
+import {rvcLanguages} from './call-options.mjs';
 
 const integer=(n,lo,hi)=>Number.isInteger(n)&&n>=lo&&n<=hi;
 const object=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
@@ -66,7 +67,7 @@ export function rvcCatalog(paths=voicePaths){
 
 export function rvcMenu(catalog){
   const items=list=>Array.isArray(list)?list.map(({id,name})=>({id,name})):[];
-  return {models:items(catalog?.models),indices:items(catalog?.indices)};
+  return {languages:rvcLanguages,models:items(catalog?.models),indices:items(catalog?.indices)};
 }
 
 export function rvcOptions(data,catalog){
