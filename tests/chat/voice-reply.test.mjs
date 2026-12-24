@@ -80,6 +80,21 @@ test('An opt-in voice reply is one chat turn, one Japanese clip followed by its 
   assert.equal(f.queries.at(-1).ctx.multiReply,true);
   assert.equal(f.queries.at(-1).ctx.qqVoice,undefined);
 });
+test('Switching a Japanese-only voice refreshes the QQ worker and leaves the Chinese preference alone',async t=>{
+  const f=fixture(t,{bot:{ttsVoices:[{id:'iro'},{id:'nagi',language:'ja'},{id:'yun',language:'zh'}]}});
+  assert.equal(f.bot.configure('qqVoice',true),'ok');
+  assert.equal(f.bot.configure('ttsZh','yun'),'ok');
+  assert.equal(f.bot.configure('ttsJa','yun'),'invalid');
+  assert.equal(f.bot.configure('ttsZh','nagi'),'invalid');
+  for(const id of ['iro','nagi','iro']){
+    assert.equal(f.bot.configure('ttsJa',id),'ok');
+    assert.equal(f.current().ttsZh,'yun');
+    assert.equal(f.workers.at(-1).options.voiceId,id);
+    assert(f.workers.slice(0,-1).every(w=>w.closed));
+  }
+  assert.deepEqual(f.sent,[]);
+  f.bot.disconnect();
+});
 test('Settings are private, boolean-only and do not collide with calls or change a disabled caption preference',async t=>{
   const f=fixture(t);
   for(const key of ['qqVoice','qqVoiceCaption']){

@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createInterface} from 'node:readline';
 import {voicePaths,referenceFor} from './voice-paths.mjs';
+import {supportsVoiceLanguage} from './call-options.mjs';
 
 const ROOT=voicePaths.ttsHome||'';
 const runners={
@@ -19,7 +20,7 @@ function hasModel(language){
   ].every(p=>existsSync(p));
 }
 export function canSpeak(language='ja',voiceId='iro'){
-  return hasModel(language)&&!!referenceFor(voiceId);
+  return hasModel(language)&&supportsVoiceLanguage(referenceFor(voiceId),language);
 }
 function workerEnv(reference){
   // Never inherit a provider key, QQ credential, cloud token, or Python import path.
@@ -38,7 +39,7 @@ const shape=m=>({sound:m.sound,fmt:m.fmt,duration:m.duration,accelerated:m.accel
 // persistent audio files. One running inference and at most one pending job.
 export function openSpeech({signal,accelerated=true,language='ja',voiceId='iro'}={}){
   const reference=referenceFor(voiceId);
-  if(!reference||!hasModel(language)||signal?.aborted)throw new Error('voice missing');
+  if(!supportsVoiceLanguage(reference,language)||!hasModel(language)||signal?.aborted)throw new Error('voice missing');
   const {entry,exe}=runners[language];
   const child=spawn(exe,['-I','-B','-X','utf8','-u',entry,ROOT,...(accelerated===true?['--accelerated']:[])],{cwd:ROOT,windowsHide:true,
     env:workerEnv(reference),stdio:['pipe','pipe','ignore']});

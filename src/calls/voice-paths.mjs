@@ -47,7 +47,10 @@ export function readVoicePaths(root = localRoot) {
   const ids = new Set(['iro']), names = new Set(['Iro']);
   const referenceVoices = [];
   for (const entry of extra) {
-    const {id, name, sha256} = entry ?? {};
+    const {id, name, sha256, language} = entry ?? {};
+    if(language!==undefined&&language!=='ja'&&language!=='zh'){
+      return {error:'referenceVoices 的 language 只能是 ja 或 zh，也可省略'};
+    }
     if (typeof id !== 'string' || !/^[a-z][a-z0-9_-]{0,30}$/.test(id) || ids.has(id) ||
         /^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/.test(id) ||
         typeof name !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N} ·_-]{0,15}$/u.test(name) || names.has(name) ||
@@ -55,7 +58,7 @@ export function readVoicePaths(root = localRoot) {
       return {error:'请检查 referenceVoices 中的声线标识、名称和 SHA-256'};
     }
     ids.add(id);names.add(name);
-    referenceVoices.push({id,name,sha256:sha256.toLowerCase()});
+    referenceVoices.push({id,name,sha256:sha256.toLowerCase(),...(language?{language}:{})});
   }
   return {
     ttsHome: resolve(root, config.ttsHome ?? 'tts'),

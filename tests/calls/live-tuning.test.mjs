@@ -82,6 +82,19 @@ test('Call settings persist by owner, survive cold starts, and stay out of promp
   fail=false;bot=start('a');assert.deepEqual(hooks.callTuning(),prefs);bot.disconnect();
 });
 
+test('A single-language reference cannot cross over when restoring or changing the two TTS settings',()=>{
+  const catalog=[{id:'iro'},{id:'both'},{id:'sora',language:'ja'},{id:'yun',language:'zh'}];
+  for(const key of ['ttsJa','ttsZh']){
+    assert(acceptsCallOption(key,'both',catalog));
+    assert(acceptsCallOption(key,'iro',catalog));
+  }
+  const current={ttsJa:'sora',ttsZh:'yun'};
+  assert.deepEqual(callOptions(current,catalog),{...defaults,...current});
+  assert(!acceptsCallOption('ttsZh','sora',catalog));
+  assert(!acceptsCallOption('ttsJa','yun',catalog));
+  assert.deepEqual(callOptions({ttsJa:'yun',ttsZh:'sora'},catalog),defaults);
+});
+
 test('Catalog entries require individual hashes and cannot select arbitrary local files',t=>{
   const root=sandbox(t),dir=join(root,'tts/references');
   mkdirSync(dir,{recursive:true});
@@ -95,6 +108,15 @@ test('Catalog entries require individual hashes and cannot select arbitrary loca
   const ok={id:'alto',name:'示例',sha256};
   const paths=read([ok]);
   assert.deepEqual(referenceCatalog(paths).map(v=>v.id),['iro','alto']);
+  assert(!Object.hasOwn(referenceFor('alto',paths),'language'));
+  for(const language of ['ja','zh']){
+    const restricted=read([{...ok,language}]);
+    assert.equal(referenceFor('alto',restricted).language,language);
+    assert.equal(referenceCatalog(restricted)[1].language,language);
+  }
+  for(const language of [null,'','jA','en','zh/ja',false,['ja'],{}]){
+    assert(read([{...ok,language}]).error);
+  }
   assert.equal(referenceFor('other',paths),null);
   assert.equal(referenceFor('../alto',paths),null);
   writeFileSync(join(dir,'alto.wav'),Buffer.concat([marker,Buffer.from('changed')]));

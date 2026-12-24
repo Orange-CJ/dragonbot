@@ -70,7 +70,7 @@ function connect(login){
   emit('callMenu',{ranges:callRanges,voices:ttsVoices,rvc:rvcMenu(rvc)});
   const voiceReplies=createVoiceReplies({upload:(target,clip)=>uploadQQVoice(bot,target,clip),
     onPhase:phase=>emit('qqSpeech',{phase})});
-  const dialogue=createDialogue({bili,voiceReplies,rvc,canConvert,ttsVoices:ttsVoices.map(({id})=>({id})),
+  const dialogue=createDialogue({bili,voiceReplies,rvc,canConvert,ttsVoices:ttsVoices.map(({id,language})=>({id,language})),
     owner:login.userOpenid,recall,silverVoice:readSilver(folder),frostVoice:readFrost(folder),sugarVoice:readSugar(folder),
     voiceFactory:hooks=>createCalls({key,...hooks,prewarm:true,onStatus:(phase,url,local)=>{
       if(phase==='opening')voiceReplies.call(true);

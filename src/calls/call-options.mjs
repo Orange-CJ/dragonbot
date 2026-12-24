@@ -17,6 +17,9 @@ export const longestDuration=callRanges.callMinutes.max*60000;
 export const sessionBudget=(standard,duration=defaultDuration)=>
   Math.ceil(standard*Math.max(1,Math.min(duration,longestDuration)/defaultDuration));
 
+export function supportsVoiceLanguage(voice,language){
+  return !!voice&&(voice.language===undefined||voice.language===language);
+}
 export function acceptsCallOption(name,value,voices=[]){
   if(typeof name!=='string')return false;
   if(Object.hasOwn(callRanges,name)){
@@ -24,7 +27,8 @@ export function acceptsCallOption(name,value,voices=[]){
     return Number.isSafeInteger(value)&&value>=min&&value<=max;
   }
   if(name==='topicsEnabled'||name==='stopOnHide')return typeof value==='boolean';
-  if(name==='ttsZh'||name==='ttsJa')return voices.some(v=>v.id===value);
+  if(name==='ttsZh'||name==='ttsJa')
+    return voices.some(v=>v.id===value&&supportsVoiceLanguage(v,name==='ttsJa'?'ja':'zh'));
   return false;
 }
 export function callOptions(data,voices){

@@ -69,6 +69,7 @@
   "src/search/web.mjs",
   "tests/bilibili/bili.test.mjs",
   "tests/calls/call-skill.test.mjs",
+  "tests/calls/irodori_style_test.py",
   "tests/calls/live-auto-record.test.mjs",
   "tests/calls/live-chinese.test.mjs",
   "tests/calls/live-desktop.test.mjs",

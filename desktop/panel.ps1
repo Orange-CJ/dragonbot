@@ -760,6 +760,7 @@ function Set-CallChoices($menu){
             $picker.Items.Clear()
             foreach($clip in $menu.voices){
                 if($clip.id -cnotmatch '^[a-z][a-z0-9_-]{0,30}$' -or $clip.sha256 -notmatch '^[0-9a-f]{64}$'){continue}
+                if($clip.language -and $picker.Tag -ne ('tts'+$clip.language)){continue}
                 $script:voiceClips[$clip.id]=$clip
                 Add-CallChoice $picker $clip.id $clip.name
             }

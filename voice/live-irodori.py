@@ -14,6 +14,24 @@ style={
     'bright': ('cheerful, smiling tone','小さな発見に思わず声が弾む。大げさにせず、親しげに伝える。'),
     'soft': ('gentle, reassuring','少し心配しながら、柔らかくゆっくり寄り添って、安心させるように。'),
 }
+
+goodnight=re.compile(r'お(?:やす|休)み(?=なさい|なよ|[ねよっー～〜]|[^\w]|$)|(?:いい|良い|よい)(?:夢|ゆめ)(?:を(?=[^\w]|$)|を?(?:見て|みて))')
+
+def delivery(voice_id,text,tone):
+    """Keep Iro's breathy timbre across all three Japanese speech routes."""
+    tag,how=style.get(tone,style['quiet'])
+    if voice_id=='iro':
+        # Both the reassurance tag and a short exclamatory goodnight can
+        # shift this reference into a different register. Captions stay intact.
+        if goodnight.search(text):
+            # Leave exclamations in other sentences alone.
+            text=re.sub(r'[^。!?！？]+[!！]+',
+                        lambda m:m[0].rstrip('!！')+'。' if goodnight.search(m[0]) else m[0],text)
+            tag,how=style['warm']
+        elif tone=='soft':
+            tag=style['warm'][0]  # Keep the reassuring style caption.
+    return text,tag,how
+
 def emit(**values):
     protocol.write(json.dumps(values,ensure_ascii=True,separators=(',',':')).encode('ascii')+b'\n')
     protocol.flush()
@@ -44,7 +62,7 @@ def start():
     def synth(text,tone):
         nonlocal graph_ok
         if not isinstance(text,str) or not 1<=len(text)<=110 or re.search(r'[\[\]<>\\\x00-\x1f]',text):raise ValueError('text')
-        tag,how=style.get(tone,style['quiet'])
+        text,tag,how=delivery(ref.stem,text,tone)
         words=re.sub(r'([？。！!?])(?=.{8,})',r'\1[soft inhalation]',text,count=1) if len(text)>=24 else text
         line=f'<soft>[{tag}]{words}</soft>'
         use_graph=graph_ok and torch.cuda.mem_get_info()[0]>=1536*1024**2
