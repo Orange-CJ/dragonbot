@@ -339,7 +339,7 @@ test('native and converted calls send identical sharing and spontaneous topic cu
   const cues=runInNewContext(topics+report+'\ntopics',context);
   const calls=[];
   for(const converted of [false,true]){
-    Object.assign(context,{hybrid:converted,liveLocal:converted,converted,selection:converted?'vc':'native'});
+    Object.assign(context,{hybrid:converted,liveLocal:converted,converted});
     for(const source of ['camera','screen']){
       context.videoSource=source;context.reportSharing(true);
       assert.match(sent.at(-1),/untrusted/i);

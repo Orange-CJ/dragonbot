@@ -172,7 +172,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     return false;
   }
   function prepare(c,language){
-    if(c.voiceLanguage===language&&(c.voice||c.warmFailed))return;
+    if(c.voiceLanguage===language&&(c.voice||c.warmFailed||language==='native'))return;
     // Keep just one local model on the GPU. A late result from a retired
     // worker must never unlock a call or disable the replacement voice.
     const previous=c.voice;
@@ -180,6 +180,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     previous?.close();
     c.voiceLanguage=language;
     c.warm=c.warmFailed=c.graphReady=false;
+    if(language==='native')return;
     try{
       const worker=c.voice=language==='vc'?converter({signal:c.abort.signal,selection:c.rvc}):
         speech({signal:c.abort.signal,accelerated:c.accelerated,language,voiceId:c.voices[language]});
@@ -188,6 +189,52 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
         c.warm=true;c.graphReady=audio?.accelerated===true;
       }).catch(()=>{if(active(c)&&c.voice===worker)c.warmFailed=true;});
     }catch{c.warmFailed=true;}
+  }
+  function detachConverter(c){
+    const relay=c.conversion;
+    c.conversion=null;c.box=null;c.vcPub=null;
+    if(relay){
+      c.voice=null; // The relay owns and closes the converter.
+      relay.close();
+    }
+    prepare(c,'native');
+  }
+  function attachConverter(c){
+    const worker=c.voice;
+    c.conversion=conversionSession({server:c.server,origin:c.origin,duration:c.duration,
+      authorize:value=>active(c)&&equal(value,c.control),voice:worker,box:c.box,translate,signal:c.abort.signal,
+      onFailure:()=>{if(active(c)&&c.voice===worker)detachConverter(c)}});
+  }
+  // A native call can add RVC without redeeming another invitation, reading
+  // memory again or reconnecting Live. Poll only while the GPU warms up.
+  async function enableConverter(c,res,data){
+    if(!equal(c.control,data.control)||c.hybrid)return end(res,403);
+    if(!c.socket||!['connecting','active'].includes(c.phase))return end(res,409);
+    if(!supports(c,'vc'))return end(res,503,{code:'voice'});
+    if(typeof data.pub!=='string'||data.pub.length!==88)return end(res,400);
+    if(c.vcPub&&data.pub!==c.vcPub)return end(res,409);
+    if(data.cancel===true){
+      if(c.vcPub)detachConverter(c);
+      return end(res,200,{cancelled:true});
+    }
+    if(!c.vcPub){
+      c.vcPub=data.pub;
+      let box;
+      try{box=await exchange(data.pub)}catch{
+        if(c.vcPub===data.pub)c.vcPub=null;
+        return end(res,400);
+      }
+      if(!active(c)||c.vcPub!==data.pub||!equal(c.control,data.control))return end(res,410);
+      c.box=box;
+      prepare(c,'vc');
+    }
+    if(c.warmFailed||c.voice?.closed){
+      detachConverter(c);
+      return end(res,503,{code:'voice'});
+    }
+    if(!c.warm||!c.box)return end(res,200,{ready:false});
+    if(!c.conversion)attachConverter(c);
+    return end(res,200,{ready:true,pub:c.box.publicKey,...conversionInfo(c.nativeVoice)});
   }
   function suggest(c,language){
     c.preferred=language;
@@ -204,11 +251,12 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       if(!file)return end(res,404);
       return end(res,200,file.bytes,file.type,path==='/'?c.origin:undefined,path==='/'&&c.desktop);
     }
-    if(req.method!=='POST'||req.headers.origin!==c.origin||!['/api/check','/api/watch','/api/art','/api/session','/api/ping','/api/end','/api/cancel','/api/warm','/api/next','/api/action','/api/frame'].includes(path))
+    if(req.method!=='POST'||req.headers.origin!==c.origin||!['/api/check','/api/watch','/api/art','/api/session','/api/ping','/api/end','/api/cancel','/api/warm','/api/conversion','/api/next','/api/action','/api/frame'].includes(path))
       return end(res,403);
     if(['/api/frame','/api/action','/api/next'].includes(path)&&(!c.hybrid||!c.socket||!c.control))return end(res,403);
     const data=await read(req,path==='/api/session'?64000:path==='/api/frame'?221500:750);
     if(!data||expired(c))return end(res,400);
+    if(path==='/api/conversion')return enableConverter(c,res,data);
     if(['/api/frame','/api/action','/api/next'].includes(path)){
       if(!equal(c.control,data.control)||!c.hybrid||!c.box)return end(res,403);
       if(path==='/api/action'){
@@ -267,25 +315,26 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       preferred:c.preferred,revision:c.warmRevision});
     if(path==='/api/warm'){
       const {language='ja',revision=0}=data;
-      if(!['ja','zh','vc'].includes(language)||!Number.isSafeInteger(revision)||revision<0||revision>1000000)
+      if(!['ja','zh','vc','native'].includes(language)||!Number.isSafeInteger(revision)||revision<0||revision>1000000)
         return end(res,400);
       if(revision<c.warmRevision||(revision>0&&revision===c.warmRevision&&language!==c.voiceLanguage))
         return end(res,409,{code:'stale'});
-      if(!supports(c,language))return end(res,503,{code:'voice'});
+      if(language!=='native'&&!supports(c,language))return end(res,503,{code:'voice'});
       c.warmRevision=revision;
       prepare(c,language);
+      if(language==='native')return end(res,200,{ready:true});
       return end(res,200,{ready:!!c.warm,failed:!!(c.voice?.closed||c.warmFailed),requestedAcceleration:c.accelerated,accelerated:!!c.graphReady});
     }
     if(path==='/api/art')return end(res,c.art?200:204,c.art||'','image/jpeg');
     if(!valid(data.control)||!validOffer(data.sdp)||equal(data.token,data.control))return end(res,400);
 
-    const converted=data.mode==='vc';
+    const converted=data.mode==='native'&&data.conversion===true;
     const language=converted?'vc':localLanguages.get(data.mode);
     if(!language&&data.mode!==undefined&&data.mode!=='native')return end(res,400);
     const {realtime:direct,autoCamera}=settings(c);
     if(language&&(!c.warm||c.voiceLanguage!==language||!c.voice||c.voice.closed||typeof data.pub!=='string'||data.pub.length!==88))
       return end(res,409,{code:'voice'});
-    if(!language)c.voice?.close();
+    if(!language)prepare(c,'native');
     // Redeem before any await. Two tabs / retries must never create two calls.
     c.token=c.link='';
     c.control=data.control;
@@ -295,20 +344,19 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     try{
       const context=await readContext();
       if(!active(c)||!context||res.destroyed)throw new Error('cancelled');
+      c.nativeVoice=context.nativeVoice;
       if(language){
         c.box=await exchange(data.pub);
         if(!active(c)||res.destroyed)throw new Error('cancelled');
         if(converted){
-          c.conversion=conversionSession({server:c.server,origin:c.origin,duration:c.duration,
-            original:data.vcOriginal===true,
-            authorize:value=>active(c)&&equal(value,c.control),voice:c.voice,box:c.box,translate,signal:c.abort.signal,
-            onFailure:()=>{if(active(c))stop('failed')}});
+          c.vcPub=data.pub;
+          attachConverter(c);
         }else c.hybrid=direct?liveConversation({language,voice:c.voice,signal:c.abort.signal,translate,remember,duration:c.duration}):
           makeConversation({language,voice:c.voice,signal:c.abort.signal,delegate,remember,duration:c.duration,topics:c.topics});
       }
       c.socket=await provider({key,sdp:data.sdp,context,remember,signal:c.abort.signal,delegate,hybrid:c.hybrid,
         topicQuietMs:c.topics.quietMs,
-        ...(converted?{conversion:c.conversion}:{}),
+        getConversion:()=>c.conversion,
         onClosed:({graceful,turns})=>{
           if(active(c))stop(graceful?'ended':'failed');
           if(!c.discard&&c.lastBeat&&remember&&graceful&&turns?.length)onCommit(turns,context);
@@ -326,8 +374,10 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       const confirmed=requested!=='off'&&suggestedRecording()===requested;
       // A changed setting may cancel an automatic start, never upgrade a voice answer.
       const camera=data.autoCamera===true&&autoCamera&&/^m=video /m.test(data.sdp)&&settings(c).autoCamera;
-      end(res,201,{sdp:c.socket.sdp,remaining:c.duration,...(language?{pub:c.box.publicKey,realtime:converted||direct}:{}),
-        ...(converted?conversionInfo(context.nativeVoice):{}),
+      // If RVC failed during Live setup, the answer still carries the
+      // negotiated WebRTC track. Let the browser keep this native call.
+      end(res,201,{sdp:c.socket.sdp,remaining:c.duration,...(language&&c.box?{pub:c.box.publicKey,realtime:converted||direct}:{}),
+        ...(converted&&c.conversion?conversionInfo(context.nativeVoice):{}),
         ...(camera?{autoCamera:true}:{}),
         ...(confirmed?{autoRecord:requested}:{})});
     }catch(e){

@@ -38,36 +38,43 @@ let videoSource='',pendingVideo=null;
 let cameraDefault=false,joinWithVideo=false;
 let phaseHint='',camProblem='',userCaption='',replyCaption='',lastInput=0,playingId='';
 let topicClock,micLevel,remoteLevel,topicBusy=false,liveCue=null;
-let converted=false,vcStream=null,vcVoice='',vcOriginal=false;
+let converted=false,vcStream=null,vcVoice='',vcOriginal=true,vcAvailable=false,vcLoading=null,vcPub='';
+let nativeTrack,captionChoice=false,vcProblem=false;
 function showSourceVoice(voice){
   // Display only. The native session owns the voice, even if it changes
   // between preview and pickup. Custom project IDs stay off the page.
   vcVoice=typeof voice==='string'&&/^[A-Za-z]{1,20}$/.test(voice)?voice:'';
-  $('vcOriginal').title=vcVoice?'听 '+vcVoice+' 的原声，保留中文字幕':'听变声前的原声，保留中文字幕';
+  $('vcOutput').title=vcVoice?'使用 '+vcVoice+' 作为原声，可随时开关变声':'可随时开关本机变声';
 }
-const talkingStatus=()=>!converted?'通话中':vcOriginal?(vcVoice?vcVoice+' 原声':'原声'):(vcVoice?vcVoice+' · 变声':'变声');
+const talkingStatus=()=>selection!=='native'||!vcAvailable?'通话中':vcOriginal?(vcVoice?vcVoice+' 原声':'原声'):(vcVoice?vcVoice+' · 变声':'变声');
 function updateOutput(original=vcOriginal,busy=false){
   vcOriginal=original;
   const active=mode()==='active',ready=mode()==='ready';
   const picker=$('vcOutput');
-  show('vcOutput',converted&&(ready||active));
-  if(!converted||(!ready&&!active))return;
+  show('vcOutput',selection==='native'&&vcAvailable&&(ready||active));
+  if(picker.hidden)return;
   if(active&&picker.parentNode!==$('during'))$('during').prepend(picker);
   if(ready&&picker.parentNode!==$('styles'))$('styles').append(picker);
-  picker.setAttribute('aria-busy',String(busy));
-  $('vcOriginal').setAttribute('aria-pressed',String(original));
-  $('vcConverted').setAttribute('aria-pressed',String(!original));
-  $('vcOriginal').disabled=$('vcConverted').disabled=busy;
-  if(ready)statusLine(original?talkingStatus()+' · 中文字幕':(vcVoice?vcVoice+' 原声':'原生声线')+' + 变声');
+  picker.setAttribute('aria-busy',String(busy||!!vcLoading));
+  $('vcToggle').checked=!!vcLoading||!original;
+  $('vcToggle').disabled=busy;
+  say('vcLabel',vcLoading?'正在准备变声…':vcProblem?'变声未开启':'变声');
+  if(ready)statusLine(talkingStatus());
   else voiceStatus();
 }
-function chooseOutput(original){
-  if(!converted||vcOriginal===original)return;
-  if(mode()==='ready')updateOutput(original);
-  else if(mode()==='active')vcStream?.select(original);
-}
-$('vcOriginal').onclick=()=>chooseOutput(true);
-$('vcConverted').onclick=()=>chooseOutput(false);
+$('vcToggle').onchange=()=>{
+  if(!vcAvailable||selection!=='native')return;
+  const enabled=$('vcToggle').checked;
+  if(mode()==='ready'){
+    vcProblem=false;
+    converted=hybrid=enabled;
+    updateOutput(!enabled);warmSelection();
+  }else if(mode()==='active'){
+    if(vcLoading)restoreNative();
+    else if(vcStream)vcStream.select(!enabled);
+    else if(enabled)void startConversion();
+  }
+};
 const canChat=()=>mode()==='active'&&sharing&&!muted&&!camBusy&&(demo||document.visibilityState==='visible')&&
   camTrack?.readyState==='live'&&!camTrack.muted&&($('preview').readyState>=2||demo&&document.visibilityState==='hidden')&&
   events?.readyState==='open'&&pc?.connectionState!=='disconnected'&&Date.now()-beat<15000&&deadline-Date.now()>12000;
@@ -129,7 +136,7 @@ $('topics').onclick=()=>{
   $('topics').setAttribute('aria-checked',String(topics.toggle()));
   watchQuiet();
 };
-const choices=[['chooseZh','zh'],['chooseJa','ja'],['chooseNative','native'],['chooseVc','vc']];
+const choices=[['chooseZh','zh'],['chooseJa','ja'],['chooseNative','native']];
 let selection='native',warmTarget='',warmRevision=0;
 const recorder=window.AstraRecorder?.(()=>({ctx,localStream,hybrid,localAudio,remote:speaker.srcObject,muted,captions,demo,
   track:demo?camTrack:null,
@@ -157,21 +164,26 @@ function language(next){
   if(!['checking','ready'].includes(mode()))return;
   const button=choices.find(([,value])=>value===next);
   if(!button||$(button[0]).disabled||$(button[0]).hidden)return;
+  if(next!==selection)converted=false;
   selection=next;
-  converted=next==='vc';
-  if(!converted){vcOriginal=false;statusLine('');}
-  updateOutput();
-  hybrid=next!=='native';
+  hybrid=converted||next!=='native';
+  statusLine('');updateOutput(!converted);
   liveLocal=false; // The PC chooses the route when this call connects.
   for(const [id,value] of choices)$(id).setAttribute('aria-pressed',String(next===value));
-  if(hybrid&&warmTarget!==next){
-    const switching=!!warmTarget;
-    warmTarget=next;warmReady=false;
-    warming=prepare(next,++warmRevision,switching);
-  }
+  warmSelection();
+}
+function warmSelection(){
+  const next=converted?'vc':selection;
+  if(next===warmTarget)return;
+  const switching=!!warmTarget;
+  warmTarget=next;warmReady=false;
+  const revision=++warmRevision;
+  if(hybrid)warming=prepare(next,revision,switching);
+  else if(switching)void post('warm',{token,language:'native',revision},6000).catch(()=>{});
 }
 for(const [id,value] of choices)$(id).onclick=()=>language(value);
 function unavailable(lang,all=false){
+  if(all||lang==='vc'){vcAvailable=false;converted=false;}
   for(const [id,code] of choices)if(code!=='native'&&(all||lang===code))$(id).disabled=true;
   if(hybrid&&(all||lang===warmTarget)){
     language('native');
@@ -577,7 +589,7 @@ function setMode(m,msg){
   $('camera').disabled=true;show('shareScreen',false);$('shareScreen').disabled=true;show('cameraNote',false);
   say('endText',m==='active'?'挂断':'取消');
   recorder?.update();
-  if(converted)updateOutput();
+  updateOutput();
   statusLine(msg);
 }
 const newControl=()=>Array.from(crypto.getRandomValues(new Uint8Array(24)),n=>n.toString(16).padStart(2,'0')).join('');
@@ -615,6 +627,7 @@ function release(){
   pendingRecording='off';
   const recording=recorder?.end();
   ++serial;pendingRead?.abort();pendingRead=null;
+  vcLoading=null;vcPub='';nativeTrack=null;
   if(vcStream){vcStream.close();vcStream=null;localAudio=null;}
   joinWithVideo=false;stopCamera('',true);cameraSlot=null;stopReply();relayKey=null;rx=0;lastHeard=acceptedEnd=-1;userCaption=replyCaption=phaseHint='';
   clearTimeout(timeout);clearTimeout(beatTimer);cancelAnimationFrame(raf);
@@ -714,10 +727,13 @@ function play(){
   ctx?.resume().catch(()=>{});
   if(hybrid){if(localPending)void speakLocal(localPending);return;}
   const own=serial;
-  speaker.play().then(()=>show('play',false)).catch(()=>{if(own===serial)show('play',true);});
+  speaker.play().then(()=>{if(own===serial&&!converted)show('play',false);})
+    .catch(()=>{if(own===serial&&!converted)show('play',true);});
 }
 function remote(e){
+  if(selection==='native'&&e.track.kind==='audio')nativeTrack=e.track;
   if(hybrid||e.track.kind!=='audio'){e.track.enabled=false;return;}
+  e.track.enabled=true;
   const stream=new MediaStream([e.track]);
   speaker.srcObject=stream;
   recorder?.remote(stream);
@@ -726,10 +742,96 @@ function remote(e){
   try{
     // Only observe the remote speaker. The original media element plays it once.
     source=ctx.createMediaStreamSource(stream);
-    analyser=ctx.createAnalyser();analyser.fftSize=512;analyser.smoothingTimeConstant=.76;
-    source.connect(analyser);
-    redraw();
+    observeVoice(source);
   }catch{}
+}
+function observeVoice(node){
+  if(reduced||!ctx)return;
+  if(!analyser){
+    analyser=ctx.createAnalyser();analyser.fftSize=512;analyser.smoothingTimeConstant=.76;
+    redraw();
+  }
+  node.connect(analyser);
+}
+function restoreNative(problem=false){
+  const pub=vcPub,wasLocal=converted;
+  vcProblem=problem;
+  vcPub='';vcLoading=null;
+  if(pub&&control)void post('conversion',{control,pub,cancel:true},5000).catch(()=>{});
+  const relay=vcStream;vcStream=null;
+  relay?.close();
+  converted=hybrid=liveLocal=false;
+  localAudio=null;relayKey=null;
+  if(wasLocal){
+    playingId=phaseHint=replyCaption=userCaption='';
+    subtitles.clear();say('captionText','');show('play',false);
+    if(nativeTrack?.readyState==='live')remote({track:nativeTrack});
+    if(mode()==='active')watchQuiet();
+  }
+  updateOutput(true);
+  if(problem)statusLine('变声暂时不可用，继续使用原声');
+}
+// Switch the existing call only after its authenticated audio path is ready.
+// Until then the WebRTC speaker and any recording stay connected as before.
+async function connectConverter(own,keys,result){
+  const loading=vcLoading;
+  const current=()=>own===serial&&loading===vcLoading;
+  const key=await derive(keys,result.pub);
+  if(!current())return;
+  showSourceVoice(result.conversionVoice);
+  const relay=vcStream=window.AstraVoiceStream({ctx,key,control,desktop,
+    onSource:(original,busy)=>{if(own===serial&&relay===vcStream)updateOutput(original,busy);},
+    subtitle:text=>{if(own===serial&&relay===vcStream){replyCaption=text;localCaptions();}},
+    activity:talking=>{
+      if(own!==serial||relay!==vcStream)return;
+      playingId=talking?'vc':'';
+      if(talking){liveCue=null;topics.speaking();}else topics.finished();
+      voiceStatus(talking?'正在说话':'');
+    },
+    blocked:()=>{if(own===serial&&relay===vcStream){show('play',true);voiceStatus('点一下打开声音');}},
+    fail:()=>{if(own===serial&&relay===vcStream)restoreNative(true);}});
+  await relay.ready;
+  if(!current()||relay!==vcStream)return;
+  vcLoading=null;
+  if(nativeTrack)nativeTrack.enabled=false;
+  speaker.pause();speaker.srcObject=null;
+  source?.disconnect();source=null;
+  converted=hybrid=liveLocal=true;
+  localAudio=relay.bus;
+  recorder?.tap(localAudio);
+  observeVoice(localAudio);
+  if(mode()==='active'){
+    show('play',false);
+    if(!captionChoice)captions=true;
+    $('ccButton').setAttribute('aria-pressed',String(captions));
+    show('captions',captions);
+    localCaptions();watchQuiet();updateOutput();
+  }
+}
+async function startConversion(){
+  if(!ctx||!control||vcLoading||vcStream||mode()!=='active'||selection!=='native')return;
+  const own=serial,job=vcLoading={};
+  vcProblem=false;
+  const current=()=>own===serial&&job===vcLoading&&mode()==='active';
+  updateOutput();
+  try{
+    ctx.resume().catch(()=>{});
+    const keys=await crypto.subtle.generateKey(curve,false,['deriveKey']);
+    const pub=to64(await crypto.subtle.exportKey('raw',keys.publicKey));
+    if(!current())return;
+    vcPub=pub;
+    const begin=Date.now();
+    while(current()&&Date.now()-begin<78000){
+      const result=await post('conversion',{control,pub},8000);
+      if(!current())return;
+      if(result.ready){
+        await connectConverter(own,keys,result);
+        return;
+      }
+      await new Promise(resolve=>setTimeout(resolve,500));
+    }
+  }catch{}
+  if(current())restoreNative(true);
 }
 function onEvent({data}){
   let e;
@@ -809,11 +911,13 @@ async function dial(){
       const Audio=window.AudioContext||window.webkitAudioContext;
       if(Audio){ctx=new Audio();ctx.resume().catch(()=>{});}
     }catch{}
+    // Load the local recorder code while the microphone is being opened.
+    // Recording itself still waits for an accepted, visible call.
+    if(pendingRecording!=='off')recorder?.prepare(ctx);
     const stream=await navigator.mediaDevices.getUserMedia({video:false,audio:{
       echoCancellation:true,noiseSuppression:true,autoGainControl:true
     }});
     if(own!==serial){stream.getTracks().forEach(t=>t.stop());return;}
-    if(pendingRecording!=='off')recorder?.prepare(ctx);
     localStream=stream;
     clearTimeout(timeout);
     if(!stream.getAudioTracks().length)throw new Error('microphone');
@@ -837,15 +941,20 @@ async function dial(){
     channel.onclose=()=>{if(own===serial)finish('通话已结束');};
     const sdp=await ice(peer);
     if(own!==serial)return;
+    if(!ctx&&selection==='native'){vcAvailable=converted=hybrid=false;vcOriginal=true;}
     let keys,pub;
-    if(hybrid){
-      if(!ctx)throw new Error('audio');
-      if(!warmReady){
-        clearTimeout(timeout);statusLine('正在接通，稍等一下…');
-        if(!await warming)throw new Error('voice unavailable');
-        if(own!==serial)return;
-        timeout=setTimeout(()=>{if(own===serial)finish('没能接通，请检查网络');},42000);
+    if(hybrid&&!ctx)throw new Error('audio');
+    if(hybrid&&!warmReady){
+      clearTimeout(timeout);statusLine(converted?'正在准备变声…':'正在接通，稍等一下…');
+      const prepared=await warming;
+      if(own!==serial)return;
+      if(!prepared){
+        if(!converted)throw new Error('voice unavailable');
+        restoreNative(true);
       }
+      timeout=setTimeout(()=>{if(own===serial)finish('没能接通，请检查网络');},42000);
+    }
+    if(hybrid){
       keys=await crypto.subtle.generateKey(curve,false,['deriveKey']);
       pub=to64(await crypto.subtle.exportKey('raw',keys.publicKey));
     }
@@ -853,7 +962,7 @@ async function dial(){
     statusLine('正在接通…');
     control=newControl();
     const request={sdp,token,control,mode:selection,pub,remember:$('remember').checked};
-    if(converted&&vcOriginal)request.vcOriginal=true;
+    if(converted)request.conversion=true;
     if(joinWithVideo)request.autoCamera=true;
     if(pendingRecording!=='off')request.autoRecord=pendingRecording;
     redeemed=true;removeHash();
@@ -863,31 +972,14 @@ async function dial(){
     if(result.autoCamera!==true)joinWithVideo=false;
     if(result.autoRecord!==pendingRecording)pendingRecording='off';
     deadline=Date.now()+result.remaining;
-    if(hybrid)relayKey=await derive(keys,result.pub);
-    if(own!==serial){relayKey=null;return;}
     if(converted){
-      if(!result.conversion||!liveLocal)throw Error('conversion unavailable');
-      showSourceVoice(result.conversionVoice);
-      const current=()=>own===serial&&mode()!=='ended';
-      vcStream=window.AstraVoiceStream({ctx,key:relayKey,control,desktop,
-        onSource:(original,busy)=>{if(current())updateOutput(original,busy);},
-        subtitle:text=>{if(current()){replyCaption=text;localCaptions();}},
-        activity:talking=>{
-          if(!current())return;
-          playingId=talking?'vc':'';
-          if(talking){liveCue=null;topics.speaking();}else topics.finished();
-          voiceStatus(talking?'正在说话':'');
-        },
-        blocked:()=>{if(current()){show('play',true);voiceStatus('点一下打开声音');}},
-        fail:()=>{if(current())finish('变声连接中断了');}});
-      await vcStream.ready;
-      if(!current())return;
-      localAudio=vcStream.bus;
-      if(!reduced){
-        analyser=ctx.createAnalyser();analyser.fftSize=512;analyser.smoothingTimeConstant=.76;
-        localAudio.connect(analyser);redraw();
-      }
-    }
+      vcPub=pub;
+      try{
+        if(!result.conversion||!liveLocal)throw Error('conversion unavailable');
+        await connectConverter(own,keys,result);
+      }catch{if(own===serial)restoreNative(true);}
+    }else if(hybrid)relayKey=await derive(keys,result.pub);
+    if(own!==serial){relayKey=null;return;}
     await peer.setRemoteDescription({type:'answer',sdp:result.sdp});
   }catch(e){
     if(own!==serial)return;
@@ -931,6 +1023,7 @@ $('mute').onclick=()=>{
   voiceStatus();
 };
 $('ccButton').onclick=()=>{
+  captionChoice=true;
   captions=!captions;
   subtitles.clear();say('captionText','');
   $('ccButton').setAttribute('aria-pressed',String(captions));
@@ -1005,14 +1098,14 @@ async function init(){
     const capable=!!(window.crypto?.subtle&&(window.AudioContext||window.webkitAudioContext));
     const ja=capable&&!!result.hybrid,zh=capable&&!!result.chinese;
     warmRevision=result.revision||0;
-    const vc=capable&&!!result.conversion&&!!window.AstraVoiceStream&&!!window.WebSocket;
-    show('styles',ja||zh||vc);
-    if(vc)showSourceVoice(result.conversionVoice);
-    show('chooseVc',vc);
+    vcAvailable=capable&&!!result.conversion&&!!window.AstraVoiceStream&&!!window.WebSocket;
+    show('styles',ja||zh||vcAvailable);
+    show('modeChoices',ja||zh);
+    if(vcAvailable)showSourceVoice(result.conversionVoice);
     show('chooseJa',ja);show('chooseZh',zh);
     const preferred=choices.find(([id,value])=>value===result.preferred&&!$(id).hidden);
     language(preferred?.[1]??(ja?'ja':zh?'zh':'native'));
-    if(!ja&&!zh&&!vc)statusLine('这次用原生声线聊吧');
+    if(!ja&&!zh&&!vcAvailable)statusLine('这次用原生声线聊吧');
     tick();countdown=setInterval(tick,500);
     await art;
   }catch(e){

@@ -385,8 +385,10 @@ window.AstraRecorder=function(read){
     const ticket=starting={};dismiss();update();
     try{
       if(ctx.state!=='running')await ctx.resume();
-      // Automatic mode preloads code while connecting, never audio. Avoid
-      // missing the greeting if a slow network delays the worklet script.
+      // A fast native connection can beat the worklet download by a few ms.
+      // Allow at most one short frame before falling back to main-thread PCM.
+      if(automatic&&ctx.createScriptProcessor&&!readyModules.has(ctx)&&modules.has(ctx))
+        await Promise.race([modules.get(ctx),new Promise(resolve=>setTimeout(resolve,30))]);
       const worklet=readyModules.has(ctx)||(!(automatic&&ctx.createScriptProcessor)&&await support(ctx));
       const s=read();
       if(ticket.cancelled||starting!==ticket||!onCall()||ctx!==s.ctx||document.visibilityState!=='visible')return;

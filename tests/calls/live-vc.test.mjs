@@ -147,15 +147,19 @@ test('sideband only gives the converter assistant audio. The caller, the model a
     close(){this.readyState=3}
   }
   const context={nativeVoice:'bailin',time:'21:42',notes:[{text:'喜欢看海'}]};
+  let sink=null;
   const client=await connectLive({key:'fixture',sdp:'offer',context,Socket:Fake,
     signal:new AbortController().signal,onClosed:v=>{closed=v},
-    conversion:{language:'en',audio:e=>seen.push(e.type),input:e=>seen.push(e.type),output:e=>seen.push(e.type)},
+    getConversion:()=>sink,
     fetcher:async(_,opts)=>{body=JSON.parse(opts.body);return Response.json({session:{id:'local'},transport:{sdp:'answer'}})}});
   assert.equal(body.session.audio.output.voice,'bailin');assert.equal(client.sdp,'answer');
   assert.deepEqual(body.session,liveSession(context));
+  socket.msg(output(0,200));
+  sink={audio:e=>seen.push(e.type),input:e=>seen.push(e.type),output:e=>seen.push(e.type)};
   for(const type of ['session.input_audio.delta','session.input_transcript.delta','session.output_transcript.delta','session.output_audio.delta']){
     socket.msg({...sentence('そうだね。'),type});
   }
+  sink=null;socket.msg(output(400,600));
   assert.deepEqual(seen,['session.input_transcript.delta','session.output_transcript.delta','session.output_audio.delta']);
   client.close();await tick();
   assert.deepEqual(closed,{graceful:true,turns:[]});assert.equal(socket.readyState,3);
@@ -189,7 +193,7 @@ test('partial Japanese phrases are translated together and a fresh turn retires 
 });
 const sdp='v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fingerprint:sha-256 F1:02\r\na=ice-ufrag:uFrG\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n';
 async function fixture(t,enabled=true,conversionSettings,callTuning,voiceAt=()=>voice){
-  const history=[],ctrl=randomBytes(24).toString('hex'),state={history,frames:[]};
+  const history=[],ctrl=randomBytes(24).toString('hex'),state={history,frames:[],sessions:0};
   const calls=createCalls({key:'test',desktopPort:0,readContext:voiceAt,previewVoice:()=>voiceAt().nativeVoice,
     prewarm:true,conversionSettings,callTuning,
     available:()=>true,converterAvailable:()=>enabled,callDefaults:()=>({callMode:'deep'}),
@@ -197,10 +201,10 @@ async function fixture(t,enabled=true,conversionSettings,callTuning,voiceAt=()=>
     converter:({selection})=>{
       state.selection=selection;
       history.push('open vc');
-      return {ready:Promise.resolve({accelerated:true}),listen(fn,lost){state.publish=fn;state.fail=lost},
+      return {ready:state.warming??Promise.resolve({accelerated:true}),listen(fn,lost){state.publish=fn;state.fail=lost},
         feed(bytes,reset,final,original){state.frames.push({bytes,reset,final,original});return true},close(){history.push('close vc')}};
-    },provider:async conf=>{state.conf=conf;return {sdp:'answer',close(){}}},
-    makeConversation:()=>assert.fail('no TTS turn in VC'),translate:async()=>({out:'小白猫'})});
+    },provider:async conf=>{state.sessions++;state.conf=conf;return {sdp:'answer',close(){}}},
+    makeConversation:({language})=>({language,start(){}}),translate:async()=>({out:'小白猫'})});
   t.after(()=>calls.stop());
   const {origin,hash}=new URL(await calls.invite({desktop:true}));
   const post=async(name,body={})=>{
@@ -210,10 +214,11 @@ async function fixture(t,enabled=true,conversionSettings,callTuning,voiceAt=()=>
   };
   const pair=await webcrypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},false,['deriveKey']);
   const pub=Buffer.from(await webcrypto.subtle.exportKey('raw',pair.publicKey)).toString('base64');
-  const connect=body=>post('session',{control:ctrl,sdp,mode:'vc',pub,...body});
+  const connect=body=>post('session',{control:ctrl,sdp,mode:'native',conversion:true,pub,...body});
+  const enable=body=>post('conversion',{control:ctrl,pub,...body});
   const warm=async(language='vc',revision=1)=>post('warm',{language,revision});
   const ws=(site=origin)=>new WebSocket(origin.replace(/^http/,'ws')+'/vc',{origin:site,handshakeTimeout:1200});
-  return {connect,warm,state,pair,ws,ctrl,calls,post,origin};
+  return {connect,warm,state,pair,ws,ctrl,calls,post,origin,enable};
 }
 test('VC pins the private desktop profile at creation and ignores any overrides from a call page',async t=>{
   const settings={weights:'personal.pth',index:'personal.index',rate:41,pitch:2};
@@ -238,22 +243,82 @@ test('VC pins the private desktop profile at creation and ignores any overrides 
   assert.equal(result.body.conversionLanguage,undefined);
   assert.equal(result.body.conversionVoice,'Harema');
   assert.equal(state.conf.context.nativeVoice,'harema');
-  assert.equal(state.conf.conversion.language,undefined);
+  assert.equal(state.conf.getConversion().language,undefined);
   assert.doesNotMatch(JSON.stringify([check.body,first.body,result.body,state.conf.context]),/personal\.|\.pth|\.index|rvcModel|rvcIndexRate|rvcPitch/);
 });
-test('pre-call original selection retains the VC session and resets to conversion on the next invitation',async t=>{
-  for(const [choice,expected] of [[true,true],[undefined,false],['true',false],[false,false]]){
+test('native calls require explicit opt-in for RVC and do not use the former fourth mode',async t=>{
+  for(const choice of [true,undefined,'true',false]){
     const {warm,connect,state,calls}=await fixture(t);
-    await warm();await tick();
-    const {body,status}=await connect({vcOriginal:choice,mode:'vc'});
-    assert.equal(status,201);assert.equal(body.conversion,true);
-    assert.equal(body.conversionVoice,'Harema');assert.equal(state.conf.conversion.language,undefined);
-    state.conf.conversion.audio(output(0,200));
-    assert.equal(state.frames.length,5);
-    assert(state.frames.every(f=>f.original===expected));
-    assert.deepEqual(state.history,['open ja','close ja','open vc']);
+    assert.equal((await connect({mode:'vc'})).status,400);
+    if(choice===true){await warm();await tick();}
+    const {body,status}=await connect({conversion:choice});
+    assert.equal(status,201);assert.equal(!!body.conversion,choice===true);
+    if(choice===true){
+      assert.equal(body.conversionVoice,'Harema');
+      state.conf.getConversion().audio(output(0,200));
+      assert.equal(state.frames.length,5);
+      assert(state.frames.every(f=>!f.original));
+      assert.deepEqual(state.history,['open ja','close ja','open vc']);
+    }else{
+      assert.equal(state.conf.getConversion(),undefined);
+      assert.deepEqual(state.history,['open ja','close ja']);
+    }
     calls.stop();
   }
+});
+test('an authenticated native caller can enable RVC later without redial or re-reading context',async t=>{
+  let chosen='bailin',resolve;
+  const {enable,connect,state,post,ctrl,calls}=await fixture(t,true,undefined,undefined,()=>callVoice({voiceChoice:chosen}));
+  assert.equal((await enable()).status,403);
+  assert.equal((await connect({conversion:false,pub:undefined})).status,201);
+  const live=state.conf;
+  chosen='marin';
+  assert.equal((await post('ping',{control:ctrl})).status,200);
+  assert.equal((await enable({control:'0'.repeat(48)})).status,403);
+  assert.equal((await enable({pub:'invalid'})).status,400);
+  assert.deepEqual(state.history,['open ja','close ja']);
+  state.warming=new Promise(ok=>resolve=ok);
+  assert.deepEqual((await enable()).body,{ready:false});
+  assert(!live.getConversion());
+  resolve({});await tick();
+  const info=(await enable()).body;
+  assert(info.ready&&info.conversion);assert.equal(info.conversionVoice,'Bailin');
+  assert.deepEqual((await enable()).body,info);
+  assert.equal((await enable({pub:'x'.repeat(88)})).status,409);
+  live.getConversion().audio(output(0,200));
+  assert.equal(state.frames.length,5);
+  assert.equal(state.sessions,1);assert.equal(state.history.filter(e=>e==='open vc').length,1);
+  assert.equal((await enable({cancel:true})).status,200);
+  assert(!live.getConversion());assert.equal(calls.phase,'active');
+});
+test('switching off releases an unused worker and late warm-up cannot take over the call',async t=>{
+  const {warm,connect,state,calls,enable}=await fixture(t);
+  await warm();await warm('native',2);
+  assert.equal((await warm('vc',1)).status,409);
+  assert.deepEqual(state.history,['open ja','close ja','open vc','close vc']);
+  await connect({conversion:false});
+  let resolve;state.warming=new Promise(ok=>resolve=ok);
+  await enable();await enable({cancel:true});resolve({});await tick();
+  assert(!state.conf.getConversion());assert(calls.busy);
+  state.warming=undefined;
+  await enable();assert((await enable()).body.ready);
+  assert.equal(state.sessions,1);
+});
+test('RVC warm-up errors preserve the native call, and local TTS cannot add a converter',async t=>{
+  const a=await fixture(t);
+  await a.connect({conversion:false});
+  let reject;
+  a.state.warming=new Promise((_,fail)=>reject=fail);
+  assert.equal((await a.enable()).body.ready,false);
+  reject(Error('worker unavailable'));await tick();
+  assert.equal((await a.enable()).status,503);
+  assert(a.calls.busy);assert(!a.state.conf.getConversion());
+  assert.equal(a.state.sessions,1);assert.equal(a.state.history.at(-1),'close vc');
+  const b=await fixture(t);
+  assert.equal((await b.connect({mode:'ja'})).status,201);
+  assert.equal(b.state.conf.hybrid.language,'ja');
+  assert.equal((await b.enable()).status,403);
+  assert(!b.state.history.includes('open vc'));
 });
 test('converter support is optional. The normal desktop route is still available without it',async t=>{
   const {connect,warm,state,post}=await fixture(t,false);
@@ -262,10 +327,10 @@ test('converter support is optional. The normal desktop route is still available
   assert.equal((await warm()).status,503);
   assert.equal((await connect()).status,409);
   assert.deepEqual(state.history,['open ja']);
-  assert.equal((await connect({mode:'native'})).status,201);
-  assert(!state.conf.hybrid&&!state.conf.conversion);
+  assert.equal((await connect({mode:'native',conversion:false})).status,201);
+  assert(!state.conf.hybrid&&!state.conf.getConversion());
 });
-test('stale preparations do not switch the model; native never uses the converter',async t=>{
+test('stale preparations cannot change a native call without the switch',async t=>{
   const {connect,warm,state,post}=await fixture(t);
   assert.equal((await post('check')).body.conversion,true);
   assert.equal((await warm('vc-zh')).status,400);
@@ -275,9 +340,9 @@ test('stale preparations do not switch the model; native never uses the converte
   assert.equal((await connect({pub:undefined})).status,409);
   await warm('ja',2);assert.equal((await warm('vc',1)).status,409);
   assert.equal((await connect()).status,409);
-  assert.equal((await connect({mode:'native'})).status,201);
+  assert.equal((await connect({mode:'native',conversion:false})).status,201);
   assert.deepEqual(state.history,['open ja','close ja','open vc','close vc','open ja','close ja']);
-  assert(!state.conf.hybrid&&!state.conf.conversion);
+  assert(!state.conf.hybrid&&!state.conf.getConversion());
 });
 async function playbackKey(pair,body){
   const subtle=webcrypto.subtle;
@@ -287,7 +352,7 @@ async function playbackKey(pair,body){
 test('web player switches sample rates on one recording bus and a continuous clock', {timeout:5000},async t=>{
   const {connect,warm,state,pair,ctrl,origin}=await fixture(t);
   await warm();await tick();
-  const {body}=await connect({vcOriginal:true});
+  const {body}=await connect();
   const key=await playbackKey(pair,body);
   const window={},events=new EventEmitter(),frames=[],selections=[];
   class BrowserSocket extends WebSocket{constructor(url){super(url,{origin})}}
@@ -304,7 +369,7 @@ test('web player switches sample rates on one recording bus and a continuous clo
     fail:()=>assert.fail('unexpected disconnect')});
   t.after(()=>stream.close());
   await stream.ready;
-  for(const dry of [true,false,true]){
+  for(const dry of [false,true,false]){
     if(frames.length){
       const ack=once(events,'source');stream.select(dry);await ack;
     }
@@ -312,17 +377,17 @@ test('web player switches sample rates on one recording bus and a continuous clo
     state.publish(Buffer.alloc(dry?1920:3840,1).toString('base64'),dry);await played;
   }
   stream.close();
-  assert.deepEqual(selections,[true,false,true]);
+  assert.deepEqual(selections,[false,true,false]);
   assert.deepEqual(frames.map(([dest,hz,at])=>[dest===stream.bus,hz,Math.round(at*1000)]),
-    [[true,24000,150],[true,48000,190],[true,24000,230]]);
+    [[true,48000,150],[true,24000,190],[true,48000,230]]);
 });
-test('encrypted voice requires the redeemed call ticket and correct origin, reconnects, stops on worker failure', {timeout:5000},async t=>{
+test('encrypted voice requires the redeemed call ticket and correct origin, reconnects, leaves native connected on worker failure', {timeout:5000},async t=>{
   const {connect,warm,state,pair,ws,ctrl,calls,post}=await fixture(t);
   await warm();await tick();
   const {status,body}=await connect();
   assert.equal(status,201);assert.equal(body.conversion,true);assert.equal(body.realtime,true);
   assert.equal(body.conversionLanguage,undefined);
-  assert(!state.conf.hybrid&&state.conf.conversion);assert.equal((await connect()).status,410);
+  assert(!state.conf.hybrid&&state.conf.getConversion());assert.equal((await connect()).status,410);
   assert.equal((await post('next',{control:ctrl,after:0})).status,403);
   const subtle=webcrypto.subtle,aes=await playbackKey(pair,body);
   function message(peer){
@@ -345,7 +410,7 @@ test('encrypted voice requires the redeemed call ticket and correct origin, reco
   read=message(first);state.publish(pcm);assert.deepEqual(await read,{type:'pcm',pcm});
   read=message(first);first.send('original');
   assert.deepEqual(await read,{type:'source',original:true});
-  state.conf.conversion.audio(output(0,40,6));
+  state.conf.getConversion().audio(output(0,40,6));
   assert.equal(state.frames[0].original,true);
   const dry=state.frames[0].bytes.toString('base64');
   read=message(first);state.publish(dry,true);
@@ -355,13 +420,13 @@ test('encrypted voice requires the redeemed call ticket and correct origin, reco
   await replaced;assert.deepEqual(await read,{type:'ready',hz:48000,original:true});
   read=message(next);next.send('converted');
   assert.deepEqual(await read,{type:'source',original:false});
-  state.conf.conversion.audio(output(40,80,7));
+  state.conf.getConversion().audio(output(40,80,7));
   assert.equal(state.frames[1].original,false);assert.equal(state.frames[1].reset,true);
   assert.equal(state.history.filter(s=>s==='open vc').length,1);
-  read=message(next);state.conf.conversion.output(sentence('子猫。'));
+  read=message(next);state.conf.getConversion().output(sentence('子猫。'));
   assert.equal((await read).text,'子猫。');
-  const done=once(next,'close');state.fail();await done;
-  assert.equal(calls.busy,false);assert(state.history.includes('close vc'));
+  const done=once(next,'close');state.fail();assert.equal((await done)[0],1011);
+  assert(calls.busy);assert(!state.conf.getConversion());assert(state.history.includes('close vc'));
 });
 test('invalid or binary control messages cannot enable original playback',async t=>{
   const {connect,warm,state,ws,ctrl}=await fixture(t);
@@ -371,6 +436,6 @@ test('invalid or binary control messages cannot enable original playback',async 
     const ready=once(peer,'message');peer.send(ctrl);await ready;
     const closed=once(peer,'close');peer.send(command);await closed;
   }
-  state.conf.conversion.audio(output(0,40));
+  state.conf.getConversion().audio(output(0,40));
   assert.equal(state.frames[0].original,false);
 });

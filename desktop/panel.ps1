@@ -930,7 +930,7 @@ function Update-LiveView([string]$phase,$rows=$null,[bool]$desktop=$false,[bool]
     $uiLiveQr.Source=$null
     $uiLiveQr.Visibility='Collapsed'
     $uiLivePicture.Visibility='Visible'
-    $uiLiveArtHint.Text='中文 · 日语 · 原生 · 变声'
+    $uiLiveArtHint.Text='中文 · 日语 · 原生'
     $uiLiveFoot.Text='请保持电脑唤醒'
     $uiLiveBadge.Text=if(!$busy){'电脑与手机'}elseif(!$desktop){'手机通话'}elseif($video){'电脑视频'}else{'电脑语音'}
     $uiLiveTitle.Text=switch($phase){
@@ -1136,7 +1136,7 @@ function Receive-State($item) {
     if($phase -eq 'preferences'){
         $script:pendingUpdate=$null
         Set-Available
-        if($script:pendingName -eq 'voiceChoice'){Show-Feedback '声线已保存，下次「原生」和「变声」通话生效'}
+        if($script:pendingName -eq 'voiceChoice'){Show-Feedback '声线已保存，下次原生通话生效'}
         elseif($script:pendingName -eq 'callMode'){Show-Feedback '回复方式已保存，下次接通时生效'}
         elseif($script:pendingName -eq 'cameraMode'){Show-Feedback '镜头设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -eq 'autoRecord'){Show-Feedback '录制设置已保存，下次打开通话邀请时生效'}

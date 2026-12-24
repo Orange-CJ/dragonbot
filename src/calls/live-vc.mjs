@@ -152,6 +152,9 @@ export function conversionSession({server,origin,authorize,voice,box,translate,s
   let client,seq=0,ended=false,pending=0,serial=Promise.resolve(),firstMedia=false,watch;
   function fail(){
     if(ended||signal.aborted)return;
+    // A dead worker cannot recover by reconnecting this socket. Let the
+    // receiver promptly unmute its still-connected WebRTC track.
+    if(client?.readyState===1)client.close(1011,'converter unavailable');
     close();onFailure();
   }
   function send(value){
@@ -200,7 +203,7 @@ export function conversionSession({server,origin,authorize,voice,box,translate,s
     ended=true;clearTimeout(watch);cc.close();audio.close();
     signal.removeEventListener('abort',close);
     server.off('upgrade',upgrade);
-    for(const peer of relay.clients)peer.terminate();
+    for(const peer of relay.clients)if(peer.readyState!==2)peer.terminate();
     relay.close();client=null;voice.close();
   }
   signal.addEventListener('abort',close,{once:true});

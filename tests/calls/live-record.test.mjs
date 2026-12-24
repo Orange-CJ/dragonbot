@@ -135,6 +135,20 @@ function recorderPage(source={},device='desktop'){
     }};
 }
 
+test('a fast native pickup still uses the preloading audio worklet for automatic recording',async()=>{
+  const page=recorderPage({hybrid:false});
+  let ready;
+  page.ctx.audioWorklet.addModule=()=>new Promise(resolve=>ready=resolve);
+  page.ctx.createScriptProcessor=()=>assert.fail('worklet should be ready within the startup grace period');
+  page.recorder.prepare(page.ctx);
+  page.recorder.startOnAnswer('audio');
+  page.tick(8);ready();await flush();
+  assert.equal(page.ui.record.title,'停止录制');
+  page.silence(1);page.tick(1000);
+  await page.recorder.end();
+  assert.equal(page.files.find(f=>f.type==='audio/wav').size,44+48000*2);
+});
+
 test('a full hour of video stays active past 160 MiB and old takes do not block another recording',async()=>{
   const page=recorderPage();
   await page.start('film');

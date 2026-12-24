@@ -120,8 +120,9 @@ window.AstraVoiceStream=function({ctx,key,control,desktop,subtitle,activity,bloc
       if(++queued>36)return lost();
       order=order.then(()=>receive(ws,e.data)).catch(lost).finally(()=>queued--);
     };
-    ws.onclose=()=>{
+    ws.onclose=event=>{
       if(closed||ws!==socket)return;
+      if(event.code===1011)return lost();
       connected=false;clearTimeout(timer);clearTimeout(sourceTimer);sourceTimer=undefined;reset();
       if(authorized)onSource?.(undefined,true);
       if(!authorized||++attempt>3)return lost();

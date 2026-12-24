@@ -61,8 +61,9 @@ test('preview, replay protection, private artwork and strict application surface
   assert.match(res.headers.get('cache-control'),/no-store/);
   assert.match(res.headers.get('content-security-policy'),/frame-ancestors 'none'/);
   const doc=await res.text();
-  assert.deepEqual(Array.from(doc.matchAll(/id="choose\w+"[^>]*>([^<]+)<\/button>/g),m=>m[1]),['中文','日语','原生','变声']);
-  assert.match(doc,/id="chooseVc" hidden/);
+  assert.deepEqual(Array.from(doc.matchAll(/id="choose\w+"[^>]*>([^<]+)<\/button>/g),m=>m[1]),['中文','日语','原生']);
+  assert.match(doc,/id="vcToggle" type="checkbox" role="switch"/);
+  assert.doesNotMatch(doc,/id="chooseVc"|声音对比/);
   assert.equal((doc.match(/<button id="start\w*"/g)||[]).length,1);
   assert.doesNotMatch(doc,/实时日语|实时中文|普通话原声|只接语音|startVideo|chooseLive/);
   assert.match(doc,/id="remember" type="checkbox" role="switch"/);

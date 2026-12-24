@@ -65,19 +65,16 @@
       <div id="before" hidden>
         <h2 id="desktopHeading" hidden>通话设置</h2>
         <div id="styles" class="preference" hidden>
-          <div class="language" role="group" aria-label="选择通话模式">
+          <div id="modeChoices" class="language" role="group" aria-label="选择通话模式">
             <button id="chooseZh" aria-pressed="false" aria-description="Astra 用中文回答">中文</button>
             <button id="chooseJa" aria-pressed="true" aria-description="你说中文，她说日语，配中文字幕">日语</button>
             <button id="chooseNative" aria-pressed="false" aria-description="Astra 沿用她的人格和记忆，直接和你对话。">原生</button>
-            <button id="chooseVc" hidden aria-pressed="false" title="原生通话加本机变声" aria-description="原生通话加本机变声，保留中文字幕，可以随时切换原声。">变声</button>
           </div>
-          <div id="vcOutput" hidden>
-            <span class="setting"><svg aria-hidden="true"><use href="#voice"/></svg>声音对比</span>
-            <div class="vcSelector" role="group" aria-label="Astra 的声音">
-              <button type="button" id="vcOriginal" aria-pressed="false" aria-label="听原声" title="听变声前的 Live 原声，语言和字幕不变">原声</button>
-              <button type="button" id="vcConverted" aria-pressed="true" aria-label="开启变声" title="听本机模型处理后的声音">变声</button>
-            </div>
-          </div>
+          <label id="vcOutput" class="option" hidden>
+            <span class="setting"><svg aria-hidden="true"><use href="#voice"/></svg><span id="vcLabel">变声</span></span>
+            <input id="vcToggle" type="checkbox" role="switch" autocomplete="off" aria-label="变声" aria-description="仅本次通话使用电脑上选好的变声模型，可随时关闭。">
+            <span class="toggle"></span>
+          </label>
         </div>
         <label class="option preference">
           <span class="setting"><svg aria-hidden="true"><use href="#bookmark"/></svg>保留通话文字</span>
