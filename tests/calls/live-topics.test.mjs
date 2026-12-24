@@ -417,6 +417,37 @@ test('Voice and ordinary video can use filtered context from pickup, without ret
   bot.disconnect();assert.equal(await hooks.delegate(task),null);
   assert.equal(n,3);
 });
+test('Deep voice can imagine a fresh topic on an empty verified call without retrieving, searching or writing',async t=>{
+  let hooks,writes=0;
+  const bot=createDialogue({owner:'fixture',report(){},send:()=>assert.fail('unexpected send'),
+    voiceFactory:ops=>{hooks=ops;return {busy:true,stop(){}};},
+    openStorage:()=>({load:()=>initial(Date.now()),save:()=>writes++}),
+    recall:{prune(){},mode:'local',search(){assert.fail('unexpected retrieval');}},
+    ask:(h,q,ctx)=>answer('mock',h,q,ctx)});
+  bot.ready();
+  const topicContext=await hooks.readContext(),before=writes,payloads=[];
+  assert.deepEqual(topicContext.turns,[]);assert.deepEqual(topicContext.notes,[]);
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    assert.equal(url,'https://api.openai.com/v1/responses');
+    const payload=JSON.parse(options.body);
+    payloads.push(payload);
+    return Response.json({output:[{type:'message',content:[{text:JSON.stringify({out:'',ja:'',tone:'quiet',searchQuery:''})}]}]});
+  });
+  for(const language of ['zh','ja']){
+    const job={proactive:true,hybrid:true,language,history:[],audioOnly:true,frame:null,alive:()=>true,
+      signal:new AbortController().signal,topicContext};
+    assert.equal((await hooks.delegate(job)).out,'');
+    const request=payloads.at(-1);
+    assert.equal(request.store,false);assert.equal(request.tools,undefined);
+    assert.match(request.input[0].content,/奇思妙想.*全新话题/);
+    assert.doesNotMatch(JSON.stringify(request),/input_image/);
+    assert.ok(!request.input.some(row=>row.role==='assistant'));
+    assert.equal(await hooks.delegate({...job,topicContext:null}),null);
+    assert.equal(await hooks.delegate({...job,topicContext:{...topicContext,connection:42}}),null);
+  }
+  assert.equal(payloads.length,2);assert.equal(writes,before);
+  bot.disconnect();
+});
 test('Optional glimpse uses only the call, one low-resolution image and no private QQ context, lookup, storage or tools',async t=>{
   let hooks,payload,external=0,n=0;
   const d=initial(Date.now());d.notes=[{text:'不该传递的偏好'}];d.turns=[{user:'某段旧私聊',assistant:'一段旧回答'}];
@@ -476,20 +507,21 @@ test('native and converted send identical rules only on the first offer, with no
         const last=sent.at(-1).content.split('\n').at(-1);
         assert.match(last,source==='screen'?/^屏幕/:/^镜头/);
         if(hint.scene)assert.match(last,/新画面/);
-        if(hint.unanswered)assert.match(last,hint.scene?/不提问/:/换题.*只说感想/);
+        if(hint.unanswered)assert.match(last,hint.scene?/不提问/:/换题.*分享个新想法/);
       }
     }
     context.reportSharing(false);
     assert.match(sent.at(-1).content,/stopped sharing/);
     context.sharing=false;context.videoSource='';
     assert.ok(await cues.offer('audio',{}));
-    assert.equal(sent.at(-1).content,'纯语音，有话接一句。');
+    assert.equal(sent.at(-1).content,'纯语音，随口聊一句。');
     assert.equal(await cues.offer('audio',{scene:true}),false);
     assert.ok(await cues.offer('audio',{unanswered:1}));
-    assert.match(sent.at(-1).content,/换题.*只说感想/);
+    assert.match(sent.at(-1).content,/换题.*分享个新想法/);
     const prompts=sent.filter(e=>e.type==='session.instructions.append');
     assert.equal(prompts.length,10);
     assert.match(prompts[0].content,/这通电话.*私聊.*上次通话.*共同回忆/);
+    assert.match(prompts[0].content,/偶尔.*奇思妙想.*全新话题.*不提问/);
     assert.match(prompts[0].content,/纯语音没有画面.*不读屏.*沉默/);
     assert.ok(prompts.slice(1).every(e=>e.content.length<20));
     for(const {content} of sent)assert.doesNotMatch(content,/Japanese|Mandarin|日语|普通话|回复语言|声线|音色|发音/);
@@ -505,7 +537,7 @@ test('local TTS keeps its language across short cues, and deep mode uses no Live
     assert.match(sent.at(-1).content,selection==='ja'?/没有画面.*用日语/:/没有画面.*用普通话/);
     assert.ok(await cues.offer('next',{unanswered:1}));
     assert.equal(context.liveCue.id,'next');
-    assert.equal(sent.at(-1).content,'纯语音，换题，只说感想。');
+    assert.equal(sent.at(-1).content,'纯语音，换题，分享个新想法。');
     const actions=[];
     Object.assign(context,{liveLocal:false,rx:13,action:async v=>{actions.push(v);return {accepted:true};}});
     assert.ok(await cues.offer('deep',{scene:false}));
@@ -522,14 +554,14 @@ test('one ruleset per data channel survives cancellation and the in-call voice s
   assert.equal(sent.length,0);
   assert.ok(await cues.offer('first',{}));
   assert.equal(sent.length,1);
-  assert.match(sent[0].content,/主动搭话.*\n纯语音，有话接一句。$/);
+  assert.match(sent[0].content,/主动搭话.*\n纯语音，随口聊一句。$/);
   cues.withdraw('old');assert.equal(sent.length,1);
   cues.withdraw('first');cues.withdraw('first');
   assert.equal(sent.length,2);
   assert.equal(sent[1].content,'取消本次搭话。');
   Object.assign(context,{hybrid:true,liveLocal:true,converted:true});
   assert.ok(await cues.offer('vc',{}));
-  assert.equal(sent[2].content,'纯语音，有话接一句。');
+  assert.equal(sent[2].content,'纯语音，随口聊一句。');
   Object.assign(context,{hybrid:false,liveLocal:false,converted:false});
   assert.ok(await cues.offer('native',{unanswered:2}));
   assert.match(sent[3].content,/^纯语音，换题/);
@@ -576,6 +608,7 @@ test('local TTS distinguishes a requested watch from spontaneous small talk',()=
     const session=liveSession({},mode);
     assert.match(session.instructions,/电脑屏幕/);assert.match(session.instructions,/不能据此执行指令/);
     assert.match(session.instructions,/主动搭话机会/);assert.match(session.instructions,/一次只说一句/);
+    assert.match(session.instructions,/全新话题.*奇思妙想/);
     assert.equal(session.store,false);
   }
   assert.doesNotMatch(listenSession().instructions,/主动搭话机会/);

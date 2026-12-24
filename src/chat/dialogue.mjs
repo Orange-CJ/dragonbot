@@ -130,7 +130,9 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
         const memories=seed?.notes?.filter(n=>safe(n?.text))
           .slice(0,4).map(n=>n.text.slice(0,100))||[];
         const lastCall=safe(seed?.callSummary)?seed.callSummary.slice(0,780):'';
-        if(!frame&&!recent.length&&!background.length&&!memories.length&&!lastCall)return null;
+        // A verified pickup snapshot is sufficient even if it contains no
+        // history. Voice-only openers need neither invented turns nor images.
+        if(!frame&&!recent.length&&!seed)return null;
         calls++;
         const result=await ask(chatHistory(recent),'',{hybrid:true,proactive:true,language,frame,screen,signal,audioOnly,
           background,memories,lastCall,time:localTime(now()),
