@@ -76,7 +76,8 @@ function connect(login){
       if(phase==='opening')voiceReplies.call(true);
       if(['ended','expired','failed'].includes(phase))voiceReplies.call(false);
       // Only the panel's private pipe receives the loopback capability.
-      if(local?.desktop)emit('liveStatus',{phase,desktop:true,video:local.video,...(url?{localUrl:url}:{})});
+      if(local?.desktop)emit('liveStatus',{phase,desktop:true,video:local.video,
+        ...(local.portUnavailable?{portUnavailable:true}:{}),...(url?{localUrl:url}:{})});
       else emit('liveStatus',{phase,...(url?{matrix:matrixOf(url)}:{})});
     }}),
     setOwner:id=>{login.userOpenid=id;emit('vault',{login});},

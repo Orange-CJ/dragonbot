@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {setTimeout as wait} from 'node:timers/promises';
+import {once} from 'node:events';
 import http from 'node:http';
 import {createCalls,hasCallLink,invitationMs} from '../../src/calls/live.mjs';
 import {createDialogue} from '../../src/chat/dialogue.mjs';
@@ -13,7 +14,7 @@ function setup(t,extra={}){
   const log={tunnel:0,verify:0,provider:0,closed:0,status:[]};
   let time=17000000;
   const calls=createCalls({
-    key:'secret-for-test-only',now:()=>time,readContext:async()=>({private:'never-in-html'}),available:()=>false,
+    key:'secret-for-test-only',desktopPort:0,now:()=>time,readContext:async()=>({private:'never-in-html'}),available:()=>false,
     expose:async()=>{log.tunnel++;throw Error('tunnel forbidden');},
     verify:async()=>{log.verify++;throw Error('origin probe forbidden');},
     provider:async opts=>{
@@ -82,16 +83,44 @@ for(const video of [false,true])test('desktop '+(video?'video':'voice')+' overri
   assert.equal(log.status.filter(s=>!!s.url).length,1);
   assert.deepEqual(log.status.map(s=>s.phase),['opening','ready','connecting','active','ended']);
 });
-test('a failed phone tunnel does not delay local calls, including immediate redial after cancel',async t=>{
-  const {calls,log,advance}=setup(t);
+test('desktop voice and video request the same loopback port by default, phone tunnels use an ephemeral port',async t=>{
+  // Observe the real default without binding the user's browser origin in CI.
+  const binds=[],listen=http.Server.prototype.listen;
+  t.mock.method(http.Server.prototype,'listen',function(port,host){
+    binds.push([host,port]);
+    return listen.call(this,0,host);
+  });
+  const {calls}=setup(t,{desktopPort:undefined});
+  await calls.invite({desktop:true});calls.stop();
+  await calls.invite({desktop:true,video:true});calls.stop();
   await assert.rejects(calls.invite(),/tunnel/);
+  assert.deepEqual(binds,[['127.0.0.1',5200],['127.0.0.1',5200],['127.0.0.1',0]]);
+});
+test('desktop port conflicts fail closed and a retry reuses the origin with a fresh ticket',async t=>{
+  const blocker=http.createServer();
+  t.after(()=>{if(blocker.listening)blocker.close();});
+  blocker.listen(0,'127.0.0.1');
+  await once(blocker,'listening');
+  const desktopPort=blocker.address().port;
+  const {calls,log,advance}=setup(t,{desktopPort});
+  await assert.rejects(calls.invite({desktop:true}),/desktopPort/);
+  assert.equal(calls.busy,false);
+  assert.deepEqual(log.status.map(s=>s.phase),['opening','failed']);
+  assert.equal(log.status.at(-1).local.portUnavailable,true);
+  assert(!log.status.some(s=>s.url));
+  // A conflict on this machine must not block the independent phone path.
+  await assert.rejects(calls.invite(),/tunnel/);
+  await new Promise(resolve=>blocker.close(resolve));
   const first=client(await calls.invite({desktop:true}));
+  assert.equal(first.origin,'http://127.0.0.1:'+desktopPort);
   assert.equal((await first.post('cancel',{token:first.token})).status,200);
   await wait(225);
   assert(!calls.busy);
   const second=client(await calls.invite({desktop:true,video:true}));
+  assert.equal(second.origin,first.origin);
   assert.notEqual(second.token,first.token);
   assert.equal((await second.post('check',{token:first.token})).status,410);
+  assert.equal((await second.check()).status,200);
   advance(invitationMs+1);
   await assert.rejects(second.check().then(response=>{if(!response.ok)throw Error('expired');}));
   assert(!calls.busy);

@@ -18,6 +18,9 @@ const valid=s=>typeof s==='string'&&/^[a-f0-9]{48}$/.test(s);
 const equal=(a,b)=>valid(a)&&valid(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const minutes=60000;
 export const invitationMs=5*minutes,callMs=defaultDuration;
+// A stable browser origin lets desktop calls reuse site permissions.
+// Each call still owns its own short-lived listener and one-time ticket.
+export const desktopCallPort=5200;
 export const fallback='QQ 没让我贴通话链接。点电脑托盘里的星星，选「通话中心」，用手机相机扫一次性二维码。';
 export const inviteText=(url,accelerated=true,autoCamera=true)=>{
   const hello=(accelerated?'喂，靠窗的位置给你留着呢。':'这次日语用原版，咱们慢慢聊。')+
@@ -95,7 +98,7 @@ export const cameraMode=value=>value===undefined||value==='on'?'on':value==='inv
 export const cameraOn=(mode,video)=>mode==='on'||(mode==='invite'&&video===true);
 
 export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefault=()=>'off',onCommit=()=>{},onStatus=()=>{},delegate,translate,
-  provider=connectLive,expose=tunnel,verify=verifyOrigin,now=Date.now,artwork=loadArtwork,
+  provider=connectLive,expose=tunnel,verify=verifyOrigin,now=Date.now,artwork=loadArtwork,desktopPort=desktopCallPort,
   available=canSpeak,speech=openSpeech,converterAvailable=canConvert,converter=openConverter,makeConversation=conversation,prewarm=false,
   inviteLifetime=invitationMs,maxDuration,callTuning=()=>defaults,conversionSettings=()=>undefined,heartbeat=38000}){
   let current=null,lastAttempt=-Infinity;
@@ -131,7 +134,8 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
   function status(c,phase){
     if(c!==current)return;
     c.phase=phase;
-    onStatus(phase,phase==='ready'?c.link:undefined,c.desktop?{desktop:true,video:c.video}:undefined);
+    onStatus(phase,phase==='ready'?c.link:undefined,c.desktop?{desktop:true,video:c.video,
+      ...(c.portUnavailable?{portUnavailable:true}:{})}:undefined);
   }
   function stop(reason='ended',discard=false){
     const c=current;
@@ -362,7 +366,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
         keepAliveTimeout:3500},(req,res)=>{serve(c,req,res).catch(()=>end(res,400));});
       server.maxConnections=32;
       server.setTimeout(30000,s=>s.destroy());
-      server.listen(0,'127.0.0.1');
+      server.listen(c.desktop?desktopPort:0,'127.0.0.1');
       await once(server,'listening');
       server.on('error',()=>{if(active(c))stop('failed');});
       const signal=c.abort.signal;
@@ -388,7 +392,13 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       status(c,'ready');
       return c.link;
     }catch(e){
-      if(active(c)){stop('failed');throw new Error(c.desktop?'desktop':'tunnel');}
+      if(active(c)){
+        // Never open the browser on someone else's listener or silently
+        // switch the caller to a different browser origin.
+        c.portUnavailable=c.desktop&&!c.origin&&['EADDRINUSE','EACCES'].includes(e.code);
+        stop('failed');
+        throw new Error(c.portUnavailable?'desktopPort':c.desktop?'desktop':'tunnel');
+      }
       throw new Error('cancelled');
     }
   }

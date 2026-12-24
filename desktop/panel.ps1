@@ -1000,9 +1000,7 @@ function Open-DesktopCall([string]$link,[bool]$video){
     $script:pendingDesktop=''
     if(!$requested){return}
     try{
-        if($requested -cne $expected -or $link -cnotmatch '\Ahttp://127\.0\.0\.1:([1-9][0-9]{3,4})/#[0-9a-f]{48}\z'){throw 'Invalid local call'}
-        $port=[int]$Matches[1]
-        if($port -lt 1024 -or $port -gt 65535){throw 'Invalid local port'}
+        if($requested -cne $expected -or $link -cnotmatch '\Ahttp://127\.0\.0\.1:5200/#[0-9a-f]{48}\z'){throw 'Invalid local call'}
         Start-AstraBrowser $link
     }catch{
         $script:launchFailed=$true
@@ -1108,6 +1106,10 @@ function Receive-State($item) {
     if($phase -eq 'liveStatus'){
         $desktop=$item.desktop -eq $true
         Update-LiveView $item.phase $item.matrix $desktop ([bool]$item.video)
+        if($desktop -and $item.phase -eq 'failed' -and $item.portUnavailable){
+            $uiLiveTitle.Text='电脑通话端口暂不可用'
+            $uiLiveHint.Text='请检查本机端口 5200 是否被其他程序占用，释放后再拨打。'
+        }
         if($desktop -and $item.phase -eq 'ready'){
             Open-DesktopCall $item.localUrl ([bool]$item.video)
         }

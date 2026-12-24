@@ -153,7 +153,7 @@ test('partial Japanese phrases are translated together and a fresh turn retires 
 const sdp='v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fingerprint:sha-256 F1:02\r\na=ice-ufrag:uFrG\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n';
 async function fixture(t,enabled=true,conversionSettings,callTuning){
   const history=[],ctrl=randomBytes(24).toString('hex'),state={history};
-  const calls=createCalls({key:'test',readContext:async()=>({}),prewarm:true,conversionSettings,callTuning,
+  const calls=createCalls({key:'test',desktopPort:0,readContext:async()=>({}),prewarm:true,conversionSettings,callTuning,
     available:()=>true,converterAvailable:()=>enabled,callDefaults:()=>({callMode:'deep'}),
     speech:({language})=>{history.push('open '+language);return {ready:Promise.resolve(),close(){history.push('close '+language)}}},
     converter:({selection})=>{

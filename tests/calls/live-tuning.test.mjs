@@ -113,7 +113,7 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
   test((desktop?'Desktop':'Phone')+' / '+mode+' pins voice and timing to each invitation, including redial',async t=>{
     let time=1000,saved={...prefs},tunnelMs,usedTopics;
     const spawned=[],connections=[];
-    const calls=createCalls({now:()=>time,callTuning:()=>saved,callDefaults:()=>({callMode:mode}),
+    const calls=createCalls({desktopPort:0,now:()=>time,callTuning:()=>saved,callDefaults:()=>({callMode:mode}),
       prewarm:true,available:()=>true,converterAvailable:()=>false,
       speech:({language,voiceId,accelerated})=>{
         spawned.push([language,voiceId,accelerated]);
