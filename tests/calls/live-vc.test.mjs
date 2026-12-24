@@ -113,12 +113,13 @@ test('partial Japanese phrases are translated together and a fresh turn retires 
   captions.close();
 });
 const sdp='v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fingerprint:sha-256 F1:02\r\na=ice-ufrag:uFrG\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n';
-async function fixture(t,enabled=true){
+async function fixture(t,enabled=true,conversionSettings){
   const history=[],ctrl=randomBytes(24).toString('hex'),state={history};
-  const calls=createCalls({key:'test',readContext:async()=>({}),prewarm:true,
+  const calls=createCalls({key:'test',readContext:async()=>({}),prewarm:true,conversionSettings,
     available:()=>true,converterAvailable:()=>enabled,callDefaults:()=>({callMode:'deep'}),
     speech:({language})=>{history.push('open '+language);return {ready:Promise.resolve(),close(){history.push('close '+language)}}},
-    converter:()=>{
+    converter:({selection})=>{
+      state.selection=selection;
       history.push('open vc');
       return {ready:Promise.resolve({accelerated:true}),listen(fn,lost){state.publish=fn;state.fail=lost},
         feed(){return true},close(){history.push('close vc')}};
@@ -138,6 +139,21 @@ async function fixture(t,enabled=true){
   const ws=(site=origin)=>new WebSocket(origin.replace(/^http/,'ws')+'/vc',{origin:site,handshakeTimeout:1200});
   return {connect,warm,state,pair,ws,ctrl,calls,post};
 }
+test('VC pins the private desktop profile at creation and ignores any overrides from a call page',async t=>{
+  const settings={weights:'personal.pth',index:'personal.index',rate:41,pitch:2};
+  const original={...settings};
+  const {post,connect,state}=await fixture(t,true,()=>settings);
+  Object.assign(settings,{weights:'later.pth',rate:5});
+  const malicious={rvcModel:'other',rvcIndexRate:100,rvcPitch:12,selection:{weights:'browser.pth'}};
+  const check=await post('check',malicious);
+  assert(check.body.conversion);
+  const first=await post('warm',{language:'vc-ja',revision:2,...malicious});
+  assert.equal(first.status,200);await tick();
+  const result=await connect(malicious);
+  assert.equal(result.status,201);
+  assert.deepEqual(state.selection,original);
+  assert.doesNotMatch(JSON.stringify([check.body,first.body,result.body,state.conf.context]),/personal\.|\.pth|\.index|rvcModel|rvcIndexRate|rvcPitch/);
+});
 test('converter support is optional. The normal desktop route is still available without it',async t=>{
   const {connect,warm,state,post}=await fixture(t,false);
   assert.equal((await post('check')).body.conversion,undefined);

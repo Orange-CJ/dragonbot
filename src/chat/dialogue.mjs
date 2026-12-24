@@ -1,6 +1,7 @@
 import {biliIntent,biliNotice,biliOptions,canAutoBili,lanes,routeLocal,recentBili,rememberVideo,friendlyBiliError,badInput} from '../bilibili/bili-catalog.mjs';
 import {effectiveVoice,canUseVoice,voiceName,voiceKey,voiceKeys,callVoice} from '../calls/voice-settings.mjs';
 import {acceptsCallOption,callOptions} from '../calls/call-options.mjs';
+import {rvcOptions,rvcSelection,setRvcOption} from '../calls/rvc-settings.mjs';
 import {voiceCommand,hasCallLink,fallback,inviteText,recordingMode,callMode,cameraMode,cameraOn} from '../calls/live.mjs';
 import {callCandidate,mentionsCall,decision,acceptsCall,cancelsInvite} from '../calls/call-skill.mjs';
 import {randomInt} from 'node:crypto';
@@ -20,7 +21,7 @@ function pictureSummary(response){
   const scene=response?.scene;
   return typeof scene==='string'&&!sensitive(scene)?scene.slice(0,180):'';
 }
-export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceReplies,ttsVoices=[],silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,contextPolicy,search,exa,readExa,composeSearch,publishSources=()=>{},report,openStorage,readImages,recall=createRecall(),now=Date.now,pause=typingPause}){
+export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceReplies,rvc,canConvert,ttsVoices=[],silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,contextPolicy,search,exa,readExa,composeSearch,publishSources=()=>{},report,openStorage,readImages,recall=createRecall(),now=Date.now,pause=typingPause}){
   const profiles=[silverVoice,frostVoice,sugarVoice];
   let session=[],lastLinks=[],calls=0,tokens=0,handled=0,pending=0,queue=Promise.resolve(),lastWarning=0;
   let lastHits=0,data,storage,fault=false,online=false,busy=false,serial=0,outbound;
@@ -50,10 +51,18 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
     return 'ok';
   }
   const callPreferences=()=>({callMode:callMode(data?.callMode),cameraMode:cameraMode(data?.cameraMode)});
+  const rvcState=()=>({...rvcOptions(data,rvc),rvcReady:!!canConvert?.(rvcSelection(data,rvc))});
+  function refreshRvc(catalog){
+    // Rebuild only the set of local choices. Each existing invitation
+    // already owns a separate snapshot, and a scan never changes the vault.
+    rvc=catalog;
+    return rvcState();
+  }
   const allowVoiceWeb=()=>webMode(data)==='auto'&&searchEngine(data)==='exa'&&!!exa&&!!readExa;
   const voice=voiceFactory?.({
     callDefaults:()=>canCall()?callPreferences():{callMode:'live',cameraMode:'off'},
     callTuning:()=>callOptions(canCall()?data:null,ttsVoices),
+    conversionSettings:()=>canCall()?rvcSelection(data,rvc):null,
     recordingDefault:()=>canCall()?recordingMode(data.autoRecord):'off',
     async readContext(){
       if(!canCall())return null;
@@ -259,6 +268,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       browsePreference:data?.browseEnabled!==false,browseEnabled:!!data&&browsing(data),browsed:data?.browsed??0,browseLimit:outreach.lookups,
       ...(bili&&data?{biliEnabled:biliOptions(data).enabled,biliSharing:biliOptions(data).sharing,biliReplies:biliOptions(data).replies,biliComments:biliOptions(data).comments,biliCount:data.biliLog?.length||0}:{}),
       ...callPreferences(),...callOptions(data,ttsVoices),autoRecord:recordingMode(data?.autoRecord),
+      ...rvcState(),
       qqVoice:qqVoiceOn(),qqVoiceCaption:withCaption(),qqVoiceReady:voiceReady(),qqVoiceIssue,qqVoicePhase:voiceReplies?.phase??'off',
       voiceChoice:effectiveVoice(data,...profiles),hasSilver:!!silverVoice,hasFrost:!!frostVoice,hasSugar:!!sugarVoice,
       result:data?.lastResult??'',...extra});
@@ -298,7 +308,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       next.cameraMode=value;
     }else if(acceptsCallOption(name,value,ttsVoices)){
       next[name]=value;
-    }else return 'invalid';
+    }else if(!setRvcOption(next,rvc,name,value))return 'invalid';
     const before=data;
     if(!save(next))return 'storage';
     if(name==='ttsJa'){qqVoiceIssue='';syncSpeaker();}
@@ -854,5 +864,5 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       await outbound;
     }finally{outbound=null;busy=false;}
   }
-  return {ready,handle,tick,disconnect,configure,localCall,localBili,publicTick,inviteOwnerOnce};
+  return {ready,handle,tick,disconnect,configure,localCall,localBili,publicTick,inviteOwnerOnce,refreshRvc};
 }

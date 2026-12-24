@@ -97,7 +97,7 @@ export const cameraOn=(mode,video)=>mode==='on'||(mode==='invite'&&video===true)
 export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefault=()=>'off',onCommit=()=>{},onStatus=()=>{},delegate,translate,
   provider=connectLive,expose=tunnel,verify=verifyOrigin,now=Date.now,artwork=loadArtwork,
   available=canSpeak,speech=openSpeech,converterAvailable=canConvert,converter=openConverter,makeConversation=conversation,prewarm=false,
-  inviteLifetime=invitationMs,maxDuration,callTuning=()=>defaults,heartbeat=38000}){
+  inviteLifetime=invitationMs,maxDuration,callTuning=()=>defaults,conversionSettings=()=>undefined,heartbeat=38000}){
   let current=null,lastAttempt=-Infinity;
   const active=c=>c===current&&!c.abort.signal.aborted;
   function suggestedRecording(){
@@ -109,13 +109,17 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     let prefs;
     try{prefs=callTuning()??defaults;}catch{prefs=defaults;}
     const duration=maxDuration??(acceptsCallOption('callMinutes',prefs.callMinutes)?prefs.callMinutes*minutes:callMs);
+    let rvc;
+    try{rvc=conversionSettings();}catch{rvc=null;}
     return {duration,topics:topicPolicy(prefs,duration),stopOnHide:prefs.stopOnHide!==false,checked:new Map(),
+      rvc:rvc?{...rvc}:rvc,
       voices:{zh:prefs.ttsZh??'iro',ja:prefs.ttsJa??'iro'}};
   }
   function supports(c,language){
     // Warm-up polling should not read and hash a WAV every second. The
     // worker revalidates the chosen file whenever it is actually opened.
-    if(!c.checked.has(language))c.checked.set(language,available(language,c.voices[language]));
+    if(!c.checked.has(language))c.checked.set(language,
+      language==='vc-ja'?converterAvailable(c.rvc):available(language,c.voices[language]));
     return c.checked.get(language);
   }
   function settings(c){
@@ -168,7 +172,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     c.voiceLanguage=language;
     c.warm=c.warmFailed=c.graphReady=false;
     try{
-      const worker=c.voice=language==='vc-ja'?converter({signal:c.abort.signal}):
+      const worker=c.voice=language==='vc-ja'?converter({signal:c.abort.signal,selection:c.rvc}):
         speech({signal:c.abort.signal,accelerated:c.accelerated,language,voiceId:c.voices[language]});
       worker.ready.then(audio=>{
         if(!active(c)||c.voice!==worker)return;
@@ -250,7 +254,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     }
     if(path==='/api/check')return end(res,200,{remaining:c.deadline-now(),duration:c.duration,topics:c.topics,video:c.video,...(c.desktop?{desktop:true}:{}),
       autoRecord:suggestedRecording(),stopOnHide:c.stopOnHide,autoCamera:settings(c).autoCamera,
-      hybrid:supports(c,'ja'),chinese:supports(c,'zh'),...(converterAvailable()?{conversion:true}:{}),
+      hybrid:supports(c,'ja'),chinese:supports(c,'zh'),...(supports(c,'vc-ja')?{conversion:true}:{}),
       preferred:c.preferred,revision:c.warmRevision});
     if(path==='/api/warm'){
       const {language='ja',revision=0}=data;
@@ -258,7 +262,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
         return end(res,400);
       if(revision<c.warmRevision||(revision>0&&revision===c.warmRevision&&language!==c.voiceLanguage))
         return end(res,409,{code:'stale'});
-      if(!(language==='vc-ja'?converterAvailable():supports(c,language)))return end(res,503,{code:'voice'});
+      if(!supports(c,language))return end(res,503,{code:'voice'});
       c.warmRevision=revision;
       prepare(c,language);
       return end(res,200,{ready:!!c.warm,failed:!!(c.voice?.closed||c.warmFailed),requestedAcceleration:c.accelerated,accelerated:!!c.graphReady});

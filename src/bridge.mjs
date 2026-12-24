@@ -7,6 +7,8 @@ import { createInterface } from 'node:readline';
 import { createCalls } from './calls/live.mjs';
 import { readSilver,readFrost,readSugar } from './calls/voice-settings.mjs';
 import {referenceCatalog} from './calls/voice-paths.mjs';
+import {rvcCatalog,rvcMenu} from './calls/rvc-settings.mjs';
+import {canConvert} from './calls/live-vc-worker.mjs';
 import {callRanges} from './calls/call-options.mjs';
 import { createDialogue } from './chat/dialogue.mjs';
 import { createExa } from './search/exa.mjs';
@@ -24,7 +26,7 @@ const emit=(type,extra={})=>process.stdout.write(JSON.stringify({type,...extra})
 const key=process.env.OPENAI_API_KEY;
 delete process.env.OPENAI_API_KEY;
 const recall=createRecall();
-let bot, endScan, configure, localCall, localBili, disconnect, active=false, memoryKey, testOnce=false, liveOnce=false;
+let bot, endScan, configure, localCall, localBili, disconnect, refreshRvc, active=false, memoryKey, testOnce=false, liveOnce=false;
 const folder=join(process.env.LOCALAPPDATA,'AstraQQ');
 const input=createInterface({input:process.stdin,terminal:false});
 const fatal=()=>{emit('failed');setTimeout(()=>process.exit(1),200);};
@@ -62,12 +64,13 @@ function connect(login){
     notify:({qrURL,...visible})=>emit('biliState',{...visible,...(qrURL?{matrix:matrixOf(qrURL)}:{})})
   });
   const ttsVoices=referenceCatalog();
+  const rvc=rvcCatalog();
   // Private one-time panel message. Never add the file catalog to call
   // context, status.json, model instructions or the phone API.
-  emit('callMenu',{ranges:callRanges,voices:ttsVoices});
+  emit('callMenu',{ranges:callRanges,voices:ttsVoices,rvc:rvcMenu(rvc)});
   const voiceReplies=createVoiceReplies({upload:(target,clip)=>uploadQQVoice(bot,target,clip),
     onPhase:phase=>emit('qqSpeech',{phase})});
-  const dialogue=createDialogue({bili,voiceReplies,ttsVoices:ttsVoices.map(({id})=>({id})),
+  const dialogue=createDialogue({bili,voiceReplies,rvc,canConvert,ttsVoices:ttsVoices.map(({id})=>({id})),
     owner:login.userOpenid,recall,silverVoice:readSilver(folder),frostVoice:readFrost(folder),sugarVoice:readSugar(folder),
     voiceFactory:hooks=>createCalls({key,...hooks,prewarm:true,onStatus:(phase,url,local)=>{
       if(phase==='opening')voiceReplies.call(true);
@@ -89,6 +92,7 @@ function connect(login){
     publishSources:items=>emit('sources',{items}),report:emit
   });
   configure=dialogue.configure;
+  refreshRvc=dialogue.refreshRvc;
   localCall=dialogue.localCall;
   localBili=dialogue.localBili;
   disconnect=dialogue.disconnect;
@@ -119,6 +123,11 @@ input.on('line',async line=>{
     if(line.length>160)return;
     let item;
     try{item=JSON.parse(line);}catch{return;}
+    if(item?.type==='refreshRvc'&&refreshRvc){
+      const catalog=rvcCatalog();
+      emit('rvcMenu',{rvc:rvcMenu(catalog),...refreshRvc(catalog)});
+      return;
+    }
     if(item?.type==='bili'&&['login','cancel','logout','resume'].includes(item.action)){
       await localBili?.(item.action);return;
     }

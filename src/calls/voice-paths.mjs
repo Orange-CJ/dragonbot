@@ -3,6 +3,15 @@ import {createHash} from 'node:crypto';
 import {join, resolve} from 'node:path';
 import {localRoot} from '../paths.mjs';
 
+// Exports often include bracketed names, spaces and epoch suffixes. Accept
+// basenames only and use the same rules for discovery, config and launch.
+export function validRvcFile(file,ext){
+  if(typeof file!=='string'||!file.toLowerCase().endsWith(ext))return false;
+  const stem=file.slice(0,-ext.length);
+  return /^(?![. ])[^\\/:*?"<>|\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+$/u.test(stem)&&!/[. ]$/.test(stem)&&
+    !/^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\.|$)/i.test(stem);
+}
+
 // Only local configuration can point to a Python runtime. No path is taken
 // from QQ, a model response or an HTTP request. Relative paths start at local/.
 export function readVoicePaths(root = localRoot) {
@@ -20,8 +29,15 @@ export function readVoicePaths(root = localRoot) {
   }
   const weights = config.rvcWeights ?? 'voice.pth';
   const sha = config.referenceSha256 ?? '';
-  if (typeof weights !== 'string' || !/^[\p{L}\p{N}_ -][\p{L}\p{N}_. -]*\.pth$/iu.test(weights)) {
+  if (!validRvcFile(weights,'.pth')) {
     return {error: 'rvcWeights 只能填写 assets/weights 下的 .pth 文件名'};
+  }
+  if ('rvcIndex' in config && !validRvcFile(config.rvcIndex,'.index')) {
+    return {error: 'rvcIndex 只能填写 assets/indices 下的 .index 文件名'};
+  }
+  if ('rvcIndexRate' in config && (!Number.isInteger(config.rvcIndexRate) ||
+      config.rvcIndexRate < 0 || config.rvcIndexRate > 100)) {
+    return {error:'rvcIndexRate 需要填写 0 到 100 的整数百分比'};
   }
   if (typeof sha !== 'string' || (sha && !/^[a-f0-9]{64}$/i.test(sha))) {
     return {error: 'referenceSha256 需要填写参考音频的 SHA-256'};
@@ -46,7 +62,9 @@ export function readVoicePaths(root = localRoot) {
     rvcHome: resolve(root, config.rvcHome ?? 'rvc'),
     referenceSha256: sha.toLowerCase(),
     ...(referenceVoices.length ? {referenceVoices} : {}),
-    rvcWeights: weights
+    rvcWeights: weights,
+    ...('rvcIndex' in config ? {rvcIndex:config.rvcIndex} : {}),
+    ...('rvcIndexRate' in config ? {rvcIndexRate:config.rvcIndexRate} : {})
   };
 }
 export const voicePaths = Object.freeze(readVoicePaths());

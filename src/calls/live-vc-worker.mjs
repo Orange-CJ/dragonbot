@@ -1,9 +1,10 @@
 import {spawn} from 'node:child_process';
-import {existsSync} from 'node:fs';
-import {join} from 'node:path';
+import {existsSync,lstatSync,realpathSync} from 'node:fs';
+import {join,relative} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createInterface} from 'node:readline';
-import {voicePaths} from './voice-paths.mjs';
+import {validRvcFile,voicePaths} from './voice-paths.mjs';
+import {rvcCatalog,rvcSelection} from './rvc-settings.mjs';
 
 // Use the user's existing local RVC distribution. Its WebUI and audio
 // devices are independent of this call-scoped inference process.
@@ -14,9 +15,23 @@ const exe=join(runtime,'python.exe');
 const required=[runner,exe,...[
   'infer/rtrvc.py','infer/hubert.py','infer/rmvpe.py','tools/cuda_graph.py',
   'assets/hubert_base/config.json','assets/hubert_base/pytorch_model.bin',
-  'assets/rmvpe/rmvpe.pt','assets/weights/'+voicePaths.rvcWeights
+  'assets/rmvpe/rmvpe.pt'
 ].map(f=>join(home,f))];
-export const canConvert=()=>!!home&&required.every(name=>existsSync(name));
+const fallback=()=>rvcSelection(null,rvcCatalog());
+function present(dir,file,ext){
+  if(!validRvcFile(file,ext))return false;
+  const asset=join(home,'assets',dir,file);
+  try{
+    const stat=lstatSync(asset);
+    return stat.isFile()&&stat.nlink===1&&stat.size>0&&!relative(asset,realpathSync(asset));
+  }catch{return false;}
+}
+export function canConvert(selection=fallback()){
+  if(!home||!selection||!required.every(name=>existsSync(name)))return false;
+  const {weights,index,rate,pitch}=selection;
+  return Number.isInteger(pitch)&&Math.abs(pitch)<=24&&Number.isInteger(rate)&&rate>=0&&rate<=100&&
+    present('weights',weights,'.pth')&&(!rate||present('indices',index,'.index'));
+}
 
 function env(){
   const minimal={};
@@ -31,9 +46,12 @@ function env(){
 }
 
 // Call-scoped, pipe only. There is no listening port in Python and no credentials.
-export function openConverter({signal}={}){
-  if(signal?.aborted||!canConvert())throw Error('converter missing');
-  const proc=spawn(exe,['-I','-B','-X','utf8','-u',runner,voicePaths.rvcWeights],{cwd:home,windowsHide:true,
+export function openConverter({signal,selection=fallback()}={}){
+  if(signal?.aborted||!canConvert(selection))throw Error('converter missing');
+  const {weights,index:indexFile,rate,pitch}=selection;
+  const args=['-I','-B','-X','utf8','-u',runner,weights,String(pitch),String(rate)];
+  if(rate)args.push(indexFile);
+  const proc=spawn(exe,args,{cwd:home,windowsHide:true,
     env:env(),stdio:['pipe','pipe','ignore']});
   const lines=createInterface({input:proc.stdout,terminal:false});
   let timer,closed=false,warm=false,resolve,reject,index=0,onData,onFail,pendingBytes=0;
@@ -71,7 +89,10 @@ export function openConverter({signal}={}){
     if(closed)return;
     if(line.length>6000)return failure();
     let m;try{m=JSON.parse(line)}catch{return failure()}
-    if(!warm&&m?.type==='ready'&&m.hz===48000){warm=true;clearTimeout(timer);resolve({accelerated:true});return}
+    if(!warm&&m?.type==='ready'&&m.hz===48000){
+      if(m.rate!==rate||m.pitch!==pitch||!Number.isSafeInteger(m.vectors)||(rate?m.vectors<8:m.vectors!==0))return failure();
+      warm=true;clearTimeout(timer);resolve({accelerated:true});return;
+    }
     if(!pending.size||!warm)return failure();
     if(m?.type==='frame'&&typeof m.pcm==='string'&&m.pcm.length===5120){
       if(queue.length>=100)return failure();

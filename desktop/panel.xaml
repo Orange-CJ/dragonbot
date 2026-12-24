@@ -179,6 +179,8 @@
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="Tag" Value="callMinutes"><Setter TargetName="Unit" Property="Text" Value="分钟"/></Trigger>
+              <Trigger Property="Tag" Value="rvcIndexRate"><Setter TargetName="Unit" Property="Text" Value="%"/></Trigger>
+              <Trigger Property="Tag" Value="rvcPitch"><Setter TargetName="Unit" Property="Text" Value="半音"/></Trigger>
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Field" Property="BorderBrush" Value="#B9AFE7"/></Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True">
                 <Setter TargetName="Field" Property="BorderBrush" Value="#7967D9"/>
@@ -191,6 +193,9 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <DataTemplate x:Key="RvcChoiceName">
+      <TextBlock Text="{Binding}" MaxWidth="528" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding}"/>
+    </DataTemplate>
     <Style x:Key="CallPicker" TargetType="ComboBox">
       <Setter Property="Height" Value="34"/>
       <Setter Property="FontSize" Value="13"/>
@@ -894,9 +899,98 @@
                     </StackPanel>
                   </Button>
                 </StackPanel>
-              <TextBlock Name="VoiceHelp" Style="{StaticResource Small}" Text="中文和日语可分别试听参考音，日语变声不受影响。" Margin="0,8,0,0"/>
+              <Grid Margin="0,3,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock Name="VoiceHelp" Style="{StaticResource Small}" VerticalAlignment="Center" Margin="0,0,12,0" Text="中文和日语可分别试听参考音。"/>
+                <Button Grid.Column="1" Name="OpenRvcSettings" Height="28" Padding="10,3" Style="{StaticResource Tool}"
+                        Foreground="#6250B1" Background="#F1EFFC" BorderBrush="#E8E4F9" AutomationProperties.Name="日语变声设置"
+                        ToolTip="选择变声模型、特征索引，调整索引强度和音高。">
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="日语变声" FontWeight="SemiBold"/>
+                    <TextBlock Name="RvcSummary" MaxWidth="128" TextTrimming="CharacterEllipsis" Foreground="#706698" Margin="9,0,0,0" Text="设置"/>
+                    <Path Data="M0 0 L4 4 0 8" Stroke="#7562C0" StrokeLineJoin="Round" StrokeThickness="1.6" VerticalAlignment="Center" Margin="9,0,0,0"/>
+                  </StackPanel>
+                </Button>
+              </Grid>
             </StackPanel>
           </Border>
+        </StackPanel>
+        <StackPanel Name="RvcOptionsView" Visibility="Collapsed">
+          <DockPanel Height="32" Margin="0,0,0,8" LastChildFill="False">
+            <Button Name="BackToCallSettings" Style="{StaticResource Plain}" Foreground="#6756BC" Padding="5,3" Height="30" AutomationProperties.Name="返回通话设置">
+              <StackPanel Orientation="Horizontal">
+                <Path Data="M5 0 L0 5 5 10" Stroke="#6756BC" StrokeThickness="1.8" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                <TextBlock Text="通话设置"/>
+              </StackPanel>
+            </Button>
+            <Border Width="1" Background="#DBD9E7" Margin="10,6,14,6"/>
+            <TextBlock Text="日语变声" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            <TextBlock Text="自动保存，下次新建通话时生效" Style="{StaticResource Small}" VerticalAlignment="Center" Margin="14,0,0,0"/>
+            <Button Name="RefreshRvc" DockPanel.Dock="Right" Style="{StaticResource Tool}" Height="30" Padding="12,4"
+                    Foreground="#6250B1" AutomationProperties.Name="刷新列表" ToolTipService.ShowOnDisabled="True"
+                    ToolTip="重新查找本机 RVC 目录下的模型（assets/weights）和特征索引（assets/indices）。">
+              <StackPanel Orientation="Horizontal">
+                <Path Data="M12 5 A5.6 5.6 0 1 0 12 9 M12 1 L12 5 8 5" Stroke="#7562C0" StrokeLineJoin="Round" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBlock Name="RefreshRvcText" Text="刷新列表" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Button>
+          </DockPanel>
+          <Border Style="{StaticResource Card}" Padding="20,17">
+            <StackPanel>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="42"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Border Width="32" Height="32" HorizontalAlignment="Left" Background="#F0EDFD" CornerRadius="10">
+                  <Path Data="M0 7 V11 M4 4 V14 M8 1 V17 M12 5 V13 M16 7 V11" Stroke="#7663C3" StrokeThickness="2"
+                        StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                </Border>
+                <StackPanel Grid.Column="1">
+                  <TextBlock Text="变声模型" FontSize="16" FontWeight="SemiBold"/>
+                  <TextBlock Name="RvcHint" Text="连接后可选择本机模型。" Style="{StaticResource Small}" Margin="0,3,10,0"/>
+                </StackPanel>
+                <Border Grid.Column="2" Background="#F3F2FA" Padding="10,4" CornerRadius="12" VerticalAlignment="Center">
+                  <TextBlock Name="RvcStatus" Foreground="#6756BC" FontSize="12" Text="未连接"/>
+                </Border>
+              </Grid>
+              <Grid Margin="0,17,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="83"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="12"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <TextBlock Text="模型" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <ComboBox Grid.Column="1" Name="RvcModel" Tag="rvcModel" Style="{StaticResource CallPicker}" AutomationProperties.Name="变声模型"
+                          AutomationProperties.HelpText="{Binding Text, ElementName=RvcHint}" ToolTip="切换模型时会自动恢复这个模型上次的设置。"/>
+                <TextBlock Grid.Column="1" Name="RvcModelPlaceholder" Text="尚无可用模型" IsHitTestVisible="False"
+                           VerticalAlignment="Center" Foreground="#797587" Margin="12,0,28,0" FontSize="13"/>
+                <TextBlock Grid.Row="2" Text="特征索引" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <ComboBox Grid.Row="2" Grid.Column="1" Name="RvcIndex" Tag="rvcIndex" Style="{StaticResource CallPicker}" AutomationProperties.Name="特征索引"
+                          AutomationProperties.HelpText="选择与模型配套的索引，或选择关闭。" ToolTip="建议使用与模型配套的索引。不确定时可以选「关闭」。"/>
+              </Grid>
+            </StackPanel>
+          </Border>
+          <Grid Margin="0,12,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Border Style="{StaticResource Card}" Padding="20,16">
+              <StackPanel>
+                <Grid>
+                  <TextBlock Text="索引强度" Style="{StaticResource Label}"/>
+                  <TextBlock Text="0 ～ 100%" Style="{StaticResource Small}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+                <TextBox Name="RvcIndexRate" Tag="rvcIndexRate" Style="{StaticResource CallNumber}" Margin="0,10,0,9"
+                         AutomationProperties.Name="索引强度" AutomationProperties.HelpText="0–100" ToolTip="填写 0 到 100 的整数。填 0 保留所选索引，关闭检索。"/>
+                <TextBlock Name="RvcRateHint" Style="{StaticResource Small}" Text="选定索引后即可调整强度。"/>
+              </StackPanel>
+            </Border>
+            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="20,16">
+              <StackPanel>
+                <Grid>
+                  <TextBlock Text="音高偏移" Style="{StaticResource Label}"/>
+                  <TextBlock Text="−24 ～ +24 半音" Style="{StaticResource Small}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                </Grid>
+                <TextBox Name="RvcPitch" Tag="rvcPitch" Style="{StaticResource CallNumber}" Margin="0,10,0,9"
+                         AutomationProperties.Name="音高偏移" AutomationProperties.HelpText="−24 至 +24" ToolTip="填写 −24 到 +24 的整数。每 12 个半音是一个八度。"/>
+                <TextBlock Style="{StaticResource Small}" Text="正数升调，负数降调。填 0 保持原音高。"/>
+              </StackPanel>
+            </Border>
+          </Grid>
+          <TextBlock Style="{StaticResource Small}" Text="接听时选择「日语变声」即可使用。日语合成声线和 QQ 语音回复保持原样。" Margin="5,14,5,0"/>
         </StackPanel>
         <StackPanel Name="BiliView" Visibility="Collapsed">
           <Grid Height="280">

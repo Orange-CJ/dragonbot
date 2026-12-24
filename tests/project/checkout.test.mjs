@@ -49,7 +49,12 @@ test('Local voice paths have portable defaults and support an authorized referen
   assert.deepEqual(readVoicePaths(root), {
     ttsHome: join(root, '我的 TTS'), rvcHome: join(root, 'RVC'), rvcWeights: '示例 1.pth', referenceSha256: 'a'.repeat(64)
   });
+  const pair={rvcWeights:'[JP] 1 (test).pth',rvcIndex:'[JP] 1 (test).index',rvcIndexRate:65};
+  writeFileSync(settings, JSON.stringify(pair));
+  assert.deepEqual(readVoicePaths(root),{ttsHome:join(root,'tts'),rvcHome:join(root,'rvc'),referenceSha256:'',...pair});
   for (const option of [null, [], {ttsHome: 3}, {rvcWeights: '../other.pth'}, {rvcWeights: 'voice.exe'},
+                       {rvcWeights:'PRN.pth'}, {rvcIndex:'x.cmd'}, {rvcIndex:'dir/x.index'}, {rvcIndex:'COM2.index'},
+                       {rvcIndexRate:'0.5'}, {rvcIndexRate:0.5}, {rvcIndexRate:101}, {rvcIndexRate:-1},
                        {rvcWeights: 'dir\\file.pth'}, {referenceSha256: 'abc'}]) {
     writeFileSync(settings, JSON.stringify(option));
     assert.ok(readVoicePaths(root).error);

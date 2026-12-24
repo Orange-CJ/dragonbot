@@ -6,6 +6,7 @@ import sys
 import os
 import base64
 import json
+import struct
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -21,13 +22,23 @@ import faiss
 from tools.cuda_graph import configure_cuda_graph
 from infer.rtrvc import RVC
 
-# The launcher passes a locally configured filename, never a request parameter.
-weight = Path(sys.argv[1])
-if weight.name != sys.argv[1] or weight.suffix.lower() != '.pth':
-    raise ValueError('Invalid weight filename')
-WEIGHTS = (Path('assets/weights') / weight.name).as_posix()
-INDEX = ''  # Retrieval is off, so no .index file is required.
-PITCH, FORMANT, INDEX_RATE = 0, 0., 0.0
+# The launcher passes local catalog basenames, never browser parameters.
+def asset(name, folder, suffix):
+    if Path(name).name != name or Path(name).suffix.lower() != suffix or ':' in name:
+        raise ValueError('Invalid RVC asset name')
+    path = Path('assets', folder, name)
+    if not path.is_file() or path.resolve() != Path.cwd() / path:
+        raise ValueError('Missing or redirected RVC asset')
+    return path.as_posix()
+
+
+WEIGHTS = asset(sys.argv[1], 'weights', '.pth')
+PITCH = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+percent = int(sys.argv[3]) if len(sys.argv) > 3 else 0
+if not -24 <= PITCH <= 24 or not 0 <= percent <= 100:
+    raise ValueError('Invalid RVC settings')
+FORMANT, INDEX_RATE = 0., percent / 100.
+INDEX = asset(sys.argv[4], 'indices', '.index') if percent else ''
 DEVICE = 'cuda:0'
 HOP = 200          # ms per reflected audio message
 LEFT = 2000        # previous samples only; zero-filled at the start of a turn
@@ -47,13 +58,23 @@ def load_voice():
     torch.set_num_interop_threads(1)
     faiss.omp_set_num_threads(3)
     torch.manual_seed(1926)
+    if INDEX:
+        # Validate the IVF-Flat header before RVC reconstructs its features.
+        with open(INDEX, 'rb') as file:
+            kind, dim, rows = struct.unpack('<4siq', file.read(16))
+        if (kind != b'IwFl' or dim not in (256, 768) or rows < 8 or
+                rows * dim * 4 > Path(INDEX).stat().st_size):
+            raise RuntimeError('Invalid RVC index')
     configure_cuda_graph(DEVICE)
     settings = SimpleNamespace(device=DEVICE, is_half=True)
     model = RVC(PITCH, FORMANT, WEIGHTS, INDEX, INDEX_RATE, settings)
-    if model.version != 'v1' or model.tgt_sr != 40000 or not model.if_f0:
-        raise RuntimeError('Expected RVC v1, 40 kHz weights with f0')
+    dimensions = {'v1': 256, 'v2': 768}
+    if (getattr(model, 'net_g', None) is None or model.version not in dimensions or
+            model.tgt_sr not in (32000, 40000, 48000) or model.if_f0 != 1):
+        raise RuntimeError('Unsupported RVC weights')
     # RVC does not create model.index at zero strength.
-    if INDEX_RATE > 0 and (model.index.d != 256 or model.index.ntotal < 8):
+    if INDEX and (not model.index.is_trained or model.index.d != dimensions[model.version] or
+                  model.index.ntotal != rows or model.big_npy.shape != (rows, dim)):
         raise RuntimeError('Incompatible RVC index')
     return model
 
@@ -94,7 +115,9 @@ class Stream:
         # Filter on the continuous window rather than padding each packet.
         x = torch.from_numpy(signal.resample_poly(self.window, 2, 3)).to(DEVICE)
         raw = self.voice.infer(x, HOP*16, LEFT//10, (HOP+GUARD)//10, 'rmvpe')
-        y = signal.resample_poly(raw.detach().float().cpu().numpy(), 6, 5)
+        y = raw.detach().float().cpu().numpy()
+        if self.voice.tgt_sr != 48000:
+            y = signal.resample_poly(y, 48000, self.voice.tgt_sr)
         if len(y) != (HOP+GUARD)*48 or not np.isfinite(y).all():
             raise ValueError('invalid RVC output')
         # Transfer loudness, not the original audio. In particular avoid
@@ -145,7 +168,8 @@ def main():
     for _ in range(2):
         warm.render(probe)
     stream = None
-    send(type='ready', hz=48000)
+    send(type='ready', hz=48000, sourceHz=voice.tgt_sr, version=voice.version,
+         rate=percent, pitch=PITCH, vectors=voice.index.ntotal if INDEX else 0)
     for line in sys.stdin.buffer:
         if len(line) > 9000:
             break
