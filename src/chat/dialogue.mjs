@@ -17,7 +17,7 @@ import {voiceLine} from './voice-reply.mjs';
 import {createRecall,showNotes} from '../memory/recall.mjs';
 import {introduction} from './persona.mjs';
 import {pictures,PictureError} from './vision.mjs';
-import {history as chatHistory,initial,daily,delay,eligible,context,outreach,browsing,canBrowse,inWindow,looksSecret,sensitive,learn,command,describe,savedTurns,restorable} from '../memory/memory.mjs';
+import {history as chatHistory,initial,daily,delay,eligible,context,localTime,outreach,browsing,canBrowse,inWindow,looksSecret,sensitive,learn,command,describe,savedTurns,restorable} from '../memory/memory.mjs';
 const help='我是 Astra，住在山顶天文台的银龙。照片、梗图和 GIF 都可以发给我。\n/B站  刷视频、指定分区或发 BV 号聊梗\n/B站 状态  查看小号、分享、回复和评论开关\n/B站 最近  最近看过的片单\n想听声音就说「打个电话吧」，想让我看看就说「咱们视频一下」\n/通话 或 /视频通话  默认日语，也可选中文或原生。原生通话可开关变声\n/中文通话 或 /中文视频通话  直接准备中文声线\n在电脑「通话中心」里可直接拨号、切换实时或深度、设置手机接听时是否开镜头\n/原版通话  这次关闭日语加速\n/语音回复 开 或 关  日语语音条\n/附带中文 开 或 关  语音后另发一条中文\n/声线  切换原生音色（Harema、Marin、Bailin 等），不限定回复语言\n/挂断  挂断或取消邀请\n/搜索 关键词  查公开资料\n/搜索引擎  查看或切换 Exa 和 OpenAI\n/出处  看刚才那条的来源\n/联网  查看搜索模式，支持 开、手动、关\n/人格  让我自我介绍\n/记忆 [页码]  查看长期记忆\n/回忆 主题  搜索相关记忆\n/记住 内容  固定一条偏好\n/忘记 编号  删除一条\n/上下文  查看原话、摘要和缓存用量\n/摘要  查看本机对话摘要\n/清空  清空近期上下文\n/清空记忆  删除全部记忆前确认\n/连发 开 或 /连发 关\n/连发 测试  试试三条消息\n/跟进 [页码]  查看待跟进的事\n/取消跟进 编号  取消一件\n/主动  查看主动聊天状态\n/主动 开 或 /主动 关\n/主动联网 开 或 /主动联网 关\n/状态  查看连接及用量';
 function pictureSummary(response){
   const scene=response?.scene;
@@ -112,16 +112,28 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       return {out:result.out,ja:result.ja};
     },
     async delegate({question,history,alive,hybrid=false,language='ja',signal,frame,screen=false,proactive=false,
-      previousTopic='',opener='',scene=false,unanswered=false}){
+      previousTopic='',opener='',scene=false,unanswered=false,audioOnly=false,topicContext}){
       const version=privacyVersion,connection=generation;
       const ok=()=>canCall()&&alive()&&version===privacyVersion&&connection===generation;
       if(proactive){
-        if(!ok()||!hybrid||!frame||question||!['ja','zh'].includes(language))return null;
-        // This is not an owner request. Isolate it from QQ history, retrieval,
-        // search, saved notes, follow-ups and the regular question handler.
-        const recent=history.slice(-4).filter(t=>restorable(t)&&!sensitive(t.user)&&!sensitive(t.assistant));
+        if(!ok()||!hybrid||question||!['ja','zh'].includes(language))return null;
+        if(audioOnly===true?(frame||screen||scene):!frame)return null;
+        // The server supplies the same filtered snapshot used at pickup. A
+        // quiet moment never initiates retrieval, tools, web lookups or writes.
+        const safe=s=>typeof s==='string'&&!sensitive(s)&&!/data:(?:audio|image)\/|trycloudflare\.com/i.test(s);
+        const clean=t=>restorable(t)&&safe(t.user)&&safe(t.assistant);
+        const recent=history.slice(-6).filter(clean);
+        const seed=scene?null:topicContext;
+        if(seed&&(seed.stamp!==version||seed.connection!==connection))return null;
+        const background=seed?.turns?.filter(clean).slice(-4)
+          .map(t=>[t.user.slice(0,280),t.assistant.slice(0,280)])||[];
+        const memories=seed?.notes?.filter(n=>safe(n?.text))
+          .slice(0,4).map(n=>n.text.slice(0,100))||[];
+        const lastCall=safe(seed?.callSummary)?seed.callSummary.slice(0,780):'';
+        if(!frame&&!recent.length&&!background.length&&!memories.length&&!lastCall)return null;
         calls++;
-        const result=await ask(chatHistory(recent),'',{hybrid:true,proactive:true,language,frame,screen,signal,
+        const result=await ask(chatHistory(recent),'',{hybrid:true,proactive:true,language,frame,screen,signal,audioOnly,
+          background,memories,lastCall,time:localTime(now()),
           previousTopic,scene:scene===true,unanswered:unanswered===true,web:{reason:'off'}});
         tokens+=result.tokens||0;
         if(!ok())return null;

@@ -110,7 +110,8 @@ const sdp='v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fingerprint:sha-256 F1:02
 const control=randomBytes(24).toString('hex');
 for(const desktop of [false,true])for(const mode of ['live','deep']){
   test((desktop?'Desktop':'Phone')+' / '+mode+' pins voice and timing to each invitation, including redial',async t=>{
-    let time=1000,saved={...prefs},tunnelMs,usedTopics;
+    let time=1000,saved={...prefs},tunnelMs,usedTopics,receivedContext;
+    const seed={stamp:3,connection:7,callSummary:'通话前的私密摘要',notes:[{text:'约好赏月'}]};
     const spawned=[],connections=[];
     const calls=createCalls({desktopPort:0,now:()=>time,callTuning:()=>saved,callDefaults:()=>({callMode:mode}),
       prewarm:true,available:()=>true,converterAvailable:()=>false,
@@ -119,8 +120,8 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
         return {ready:Promise.resolve({accelerated:true}),close(){}};
       },
       expose:async({port,duration})=>{tunnelMs=duration;return {origin:'http://127.0.0.1:'+port,stop(){}};},
-      verify:async()=>{},readContext:()=>({}),
-      makeConversation:o=>{usedTopics=o.topics;return {start(){}};},
+      verify:async()=>{},readContext:()=>seed,
+      makeConversation:o=>{usedTopics=o.topics;receivedContext=o.topicContext;return {start(){}};},
       provider:async options=>{connections.push(options);return {sdp:'answer',close(){}};}
     });
     t.after(()=>calls.stop());
@@ -152,7 +153,9 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
     assert.equal(answer.realtime,mode==='live');
     assert.equal(connections[0].topicQuietMs,7000);
     assert.deepEqual(usedTopics,mode==='live'?undefined:data.topics);
-    assert.deepEqual(connections[0].context,{});
+    assert.equal(connections[0].context,seed);
+    assert.equal(receivedContext,mode==='live'?undefined:seed);
+    assert.doesNotMatch(JSON.stringify([answer,data]),/通话前的私密摘要|约好赏月/);
     // Keep the heartbeat current and check both sides of the selected deadline.
     for(let n=0;n<74;n++){
       time+=30000;

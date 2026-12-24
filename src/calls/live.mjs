@@ -352,7 +352,8 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
           c.vcPub=data.pub;
           attachConverter(c);
         }else c.hybrid=direct?liveConversation({language,voice:c.voice,signal:c.abort.signal,translate,remember,duration:c.duration}):
-          makeConversation({language,voice:c.voice,signal:c.abort.signal,delegate,remember,duration:c.duration,topics:c.topics});
+          makeConversation({language,voice:c.voice,signal:c.abort.signal,delegate,remember,
+            duration:c.duration,topics:c.topics,topicContext:context});
       }
       c.socket=await provider({key,sdp:data.sdp,context,remember,signal:c.abort.signal,delegate,hybrid:c.hybrid,
         topicQuietMs:c.topics.quietMs,

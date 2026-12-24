@@ -53,7 +53,7 @@ function updateOutput(original=vcOriginal,busy=false){
   const picker=$('vcOutput');
   show('vcOutput',selection==='native'&&vcAvailable&&(ready||active));
   if(picker.hidden)return;
-  if(active&&picker.parentNode!==$('during'))$('during').prepend(picker);
+  if(active&&picker.parentNode!==$('liveSwitches'))$('liveSwitches').prepend(picker);
   if(ready&&picker.parentNode!==$('styles'))$('styles').append(picker);
   picker.setAttribute('aria-busy',String(busy||!!vcLoading));
   $('vcToggle').checked=!!vcLoading||!original;
@@ -75,8 +75,9 @@ $('vcToggle').onchange=()=>{
     else if(enabled)void startConversion();
   }
 };
-const canChat=()=>mode()==='active'&&sharing&&!muted&&!camBusy&&(demo||document.visibilityState==='visible')&&
-  camTrack?.readyState==='live'&&!camTrack.muted&&($('preview').readyState>=2||demo&&document.visibilityState==='hidden')&&
+const canChat=()=>mode()==='active'&&!muted&&!camBusy&&(demo||document.visibilityState==='visible')&&
+  localStream?.getAudioTracks().some(t=>t.readyState!=='ended'&&t.enabled!==false&&!t.muted)&&
+  (!sharing||camTrack?.readyState==='live'&&!camTrack.muted&&($('preview').readyState>=2||demo&&document.visibilityState==='hidden'))&&
   events?.readyState==='open'&&pc?.connectionState!=='disconnected'&&Date.now()-beat<15000&&deadline-Date.now()>12000;
 function liveDirection(content){
   if(events?.readyState!=='open')return false;
@@ -89,17 +90,21 @@ const sceneDetector=window.AstraScene?.();
 const topics=window.AstraTopics({
   ready:canChat,makeId:()=>newControl(),
   async offer(id,{scene,unanswered}){
+    if(scene&&!sharing)return false;
     if(!hybrid||liveLocal){
       // The native route follows the conversation, including language changes.
       const direction=!hybrid||converted?'':selection==='ja'?'，用日语':'，用普通话';
       if(liveLocal&&!converted)liveCue={id,until:performance.now()+14000};
+      const view=!sharing?'现在只有语音，没有画面。旧画面已过时，不猜他在做什么，不说自己看见了什么。':
+        videoSource==='screen'?'他正在分享屏幕，别念屏幕里的文字。':'现在镜头开着。';
       const reason=scene?'画面可能刚变了。只在你看清了值得吐槽的新细节时随口说句感想。滚动、切页、镜头晃动本身不值得评论。':
-        unanswered?'他没接上句话。有新的梗或确实有趣的观察才说句感想，别接着上次的话问。':'有清楚有趣的细节或刚才聊到的梗，可以随口聊一句。';
-      return liveDirection('仅这一次主动搭话。'+(videoSource==='screen'?'他正在分享屏幕，别念屏幕里的文字。':'现在镜头开着。')+reason+
-        (unanswered?'不要提问、重复、催回应或提到他的沉默。':'')+'最多一句'+direction+
-        '。没新意、他在忙、要求安静或开始说话时保持沉默。这次机会随即失效。不要解说画面、读屏或委托任务。');
+        '先想想这通电话里他讲得起劲的细节、没聊完的事或你俩的梗，顺着说点新的。也可以自然接上最近的私聊、上次通话或共同回忆。'+
+        (sharing?'有意思的画面也能聊，画面没变化也能接着聊。':'')+'不要复盘、翻隐私、重提已解决的问题或硬找话题。';
+      return liveDirection('仅这一次主动搭话。'+view+reason+
+        (unanswered?'他没接上句话。只有新想法才说感想，不要提问、重复、催回应或提到他的沉默。':'不必每次都提问。')+'最多一句'+direction+
+        '。没新意、他在忙、话没说完、要求安静或开始说话时保持沉默。这次机会随即失效。不要解说画面、读屏或委托任务。');
     }
-    const result=await action({action:'topic',version:camEpoch,after:rx,id,scene});
+    const result=await action({action:'topic',version:camEpoch,after:rx,id,scene,audioOnly:!sharing});
     return result?.accepted===true;
   },
   withdraw(id){
@@ -109,13 +114,13 @@ const topics=window.AstraTopics({
   }
 });
 function stopWatching(){
-  clearInterval(topicClock);topics.cancel();
+  clearInterval(topicClock);topics.cancel();topics.clearWords();
   sceneDetector?.reset();
   micLevel?.close();remoteLevel?.close();micLevel=remoteLevel=null;
 }
 function watchQuiet(){
   stopWatching();
-  if(!sharing||!topics.enabled||muted)return;
+  if(mode()!=='active'||!topics.enabled||muted)return;
   micLevel=window.AstraLevel(ctx,localStream);
   if(!hybrid)remoteLevel=window.AstraLevel(ctx,speaker.srcObject);
   topicClock=setInterval(()=>{
@@ -125,16 +130,21 @@ function watchQuiet(){
     const mic=micLevel?.audible();
     // The detector sees the already shared preview only. No frames leave
     // the device through this path; an offer uses the normal call channel.
-    const visible=canChat();
-    if(!visible)sceneDetector?.reset();
+    const visible=sharing&&canChat();
+    if(sharing&&!visible)sceneDetector?.reset();
     const changed=visible&&sceneDetector?.sample($('preview'),camTrack);
-    topics.tick(busy,mic,changed,sceneDetector?.isStable);
+    topics.tick(busy,mic,changed,visible&&sceneDetector?.isStable);
   },150);
 }
-$('topics').onclick=()=>{
-  if(!sharing||mode()!=='active')return;
-  $('topics').setAttribute('aria-checked',String(topics.toggle()));
+function syncTopics(){
+  $('topics').setAttribute('aria-checked',String(topics.enabled));
+  $('topics').title=topics.paused?'已按你的要求暂停搭话，点此恢复':'允许 Astra 在安静时主动聊一句';
+  say('topicsLabel',topics.paused?'已暂停':'主动搭话');
   watchQuiet();
+}
+$('topics').onclick=()=>{
+  if(mode()!=='active')return;
+  topics.toggle();syncTopics();
 };
 const choices=[['chooseZh','zh'],['chooseJa','ja'],['chooseNative','native']];
 let selection='native',warmTarget='',warmRevision=0;
@@ -210,6 +220,8 @@ async function prepare(lang,revision,switching){
 }
 function note(){
   if(mode()!=='active')return;
+  const holder=sharing?$('viewfinder'):$('liveSwitches');
+  if($('topics').parentNode!==holder)holder.append($('topics'));
   const enabled=cameraSlot?.currentDirection==='sendonly';
   const screen=videoSource==='screen',camera=videoSource==='camera';
   const available=desktop&&typeof navigator.mediaDevices?.getDisplayMedia==='function';
@@ -295,7 +307,7 @@ function stopCamera(reason='',silent=false,keepPicker=false){
   recorder?.sourceChanged();
   if(!keepPicker||!pendingVideo)try{cameraSlot?.sender.replaceTrack(null).catch(()=>{});}catch{}
   if(was&&!silent)reportSharing(false);
-  if(!silent){note();voiceStatus();}
+  if(!silent){note();voiceStatus();watchQuiet();}
 }
 function videoEnded(track){
   if(track!==camTrack)return;
@@ -737,6 +749,7 @@ function remote(e){
   const stream=new MediaStream([e.track]);
   speaker.srcObject=stream;
   recorder?.remote(stream);
+  if(mode()==='active')watchQuiet();
   play();
   if(!ctx||reduced)return;
   try{
@@ -838,6 +851,7 @@ function onEvent({data}){
   try{e=JSON.parse(data);}catch{return;}
   // Subtitles are optional. Topic timing must keep working with them hidden.
   if(typeof e.delta==='string'&&e.delta.trim()){
+    if(e.type==='session.input_transcript.delta'&&mode()==='active'&&!muted&&topics.hear(e))syncTopics();
     if(e.type==='session.output_transcript.delta'){
       if(!hybrid)topics.speaking();
       else if(liveLocal)topics.tick(true);
@@ -849,7 +863,7 @@ function onEvent({data}){
     clearTimeout(timeout);
     started=beat=Date.now();
     captions=hybrid;$('ccButton').setAttribute('aria-pressed',String(captions));
-    setMode('active',talkingStatus());note();
+    setMode('active',talkingStatus());note();watchQuiet();
     const planned=pendingRecording;pendingRecording='off';
     if(document.visibilityState==='visible'){
       if(planned!=='off')recorder?.startOnAnswer(planned==='video'&&!canRecordVideo?'audio':planned);
@@ -1046,15 +1060,14 @@ document.addEventListener('visibilitychange',()=>{
     if(videoSource==='screen'||demo&&sharing)$('preview').play().catch(()=>{});
   }else{
     recorder?.hidden();pendingRecording='off';
+    if(!demo){topics.cancel();sceneDetector?.reset();}
     joinWithVideo=false;
     // Picking another tab may hide this page before the picker resolves.
     // Never initiate camera access in the background. A desktop demo may
     // only retain a previously opened track or finish the user's picker.
     if(camBusy==='screen'){
       if(videoSource==='camera'&&!demo)stopCamera('',false,true);
-    }else if(videoSource==='screen'){
-      if(!demo){topics.cancel();sceneDetector?.reset();}
-    }else if(camBusy||camTrack&&!demo)stopCamera('已停止分享镜头，回来后可手动开启');
+    }else if(videoSource!=='screen'&&(camBusy||camTrack&&!demo))stopCamera('已停止分享镜头，回来后可手动开启');
   }
 });
 window.addEventListener('pageshow',tick);

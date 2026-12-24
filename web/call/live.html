@@ -50,7 +50,7 @@
         <video id="preview" playsinline muted autoplay aria-label="你正在分享的镜头"></video>
         <span id="sharing" role="status">正在分享</span>
         <button id="topics" type="button" role="switch" aria-checked="true" aria-label="主动搭话" title="允许 Astra 在安静时主动聊一句">
-          <svg aria-hidden="true"><use href="#spark"/></svg>主动搭话<i aria-hidden="true"></i>
+          <svg aria-hidden="true"><use href="#spark"/></svg><span id="topicsLabel">主动搭话</span><i aria-hidden="true"></i>
         </button>
         <button id="flip" aria-label="切换前后摄像头" title="切换镜头"><svg><use href="#flipGlyph"/></svg></button>
       </div>
@@ -98,6 +98,7 @@
         <button id="copyLink" class="light" hidden><svg><use href="#copy"/></svg>复制链接，去浏览器打开</button>
       </div>
       <div id="during" hidden>
+        <div id="liveSwitches"></div>
         <p class="sub" id="cameraNote" role="status" hidden></p>
         <div class="row">
           <button id="mute" class="round" aria-pressed="false"><span><svg><use id="micIcon" href="#mic"/></svg></span><b id="micText">静音</b></button>

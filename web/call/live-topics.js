@@ -6,6 +6,23 @@ window.AstraTopics=function({offer,withdraw,ready,now=()=>performance.now(),make
   let enabled=true,quietAt=now(),nextAt=0,pending=null,checks=0,loudSince=null;
   let ordinaryAt=0,unanswered=0,sceneUntil=0,sceneAt=0,sceneGapMs=60000,retryMs=[30000,90000,180000];
   let quietMs=6000,intervalMs=30000,cooldownMs=30000,limit=30,configured=false;
+  let paused=false,words='',heardAt=-Infinity;
+  const available=()=>enabled&&!paused;
+  function clearWords(){words='';heardAt=-Infinity;}
+  // Short, explicit requests from the caller can pause small talk. Never
+  // turn on a switch the user turned off, and never consume a normal reply.
+  function hear({delta,start_ms:start,end_ms:end}){
+    if(!enabled||typeof delta!=='string'||!delta.trim())return false;
+    const t=Number.isFinite(start)?start:now();
+    if(t-heardAt>2200||t<heardAt-1200)words='';
+    heardAt=Number.isFinite(end)?end:t;
+    words=(words+delta).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');
+    const change=paused?
+      /可以(?:继续)?(?:说话|聊|说了)|(?:继续|接着|恢复|重新开始)(?:聊天|聊吧|搭话|说吧)|我忙完了|もう話していい|youcantalknow/u:
+      /(?:先别|不要|暂时别|别再|别)(?:主动)?(?:搭话|说话|打扰我|跟我说话)|(?:^|先|请|你|让(?:我|咱们))安静(?:一会|一下|点|陪我)|让我(?:先)?专心|暂停主动搭话|静かにして|pleasebequiet/u;
+    if(!change.test(words)){words=words.slice(-20);return false;}
+    clearWords();paused=!paused;cancel();return true;
+  }
   function configure(policy){
     if(configured||checks||!policy)return;
     configured=true;
@@ -46,11 +63,11 @@ window.AstraTopics=function({offer,withdraw,ready,now=()=>performance.now(),make
     }
   }
   function valid(id){
-    return enabled&&!!pending&&pending.id===id&&ready()&&now()<pending.until;
+    return available()&&!!pending&&pending.id===id&&ready()&&now()<pending.until;
   }
   function tick(busy=false,mic=false,changed=false,stable=true){
     const t=now();
-    if(!enabled||!ready()){cancel();return;}
+    if(!available()||!ready()){cancel();return;}
     // Silence can be a deliberate pass. Don't ping Live again just to expire it.
     if(pending&&t>=pending.until)pending=null;
     // A settled change may arrive before the quiet/interval gates open.
@@ -85,9 +102,9 @@ window.AstraTopics=function({offer,withdraw,ready,now=()=>performance.now(),make
       },()=>{if(pending?.id===id)cancel();});
     }catch{cancel();}
   }
-  return {configure,cancel,caller,speaking,finished,tick,valid,
-    toggle(){enabled=!enabled;cancel();return enabled;},
-    get enabled(){return enabled;}};
+  return {configure,cancel,caller,hear,clearWords,speaking,finished,tick,valid,
+    toggle(){enabled=!available();clearWords();paused=false;cancel();return enabled;},
+    get paused(){return paused;},get enabled(){return available();}};
 };
 
 // Read a short live level locally, without recording, sending, or monitoring

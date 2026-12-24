@@ -78,7 +78,7 @@ export function mandarinLine(text){
 }
 
 export function conversation({voice,delegate,signal,language='ja',remember=false,settleMs=620,frameMs=2400,waitMs=9500,now=Date.now,
-  duration,topics=topicPolicy({},duration)}){
+  duration,topics=topicPolicy({},duration),topicContext}){
   if(!['ja','zh'].includes(language))throw new Error('unsupported language');
   const chinese=language==='zh';
   const history=[],seen=new Set(),feed=voiceFeed(waitMs),gate=speechGate(language);
@@ -197,7 +197,11 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
     discard();publish({type:'idle'});resetQuiet();
   }
   function offerTopic(d){
-    if(!begun||!camera||camera!==d.version||typeof d.id!=='string'||!/^[a-f0-9]{48}$/.test(d.id))return false;
+    // The revision also advances when video *stops*. An old audio cue must
+    // never reopen after a camera -> voice round trip or bypass scene pacing.
+    const audioOnly=d.audioOnly===true;
+    if(!begun||highest!==d.version||audioOnly!==(camera===0)||(audioOnly&&d.scene===true)||
+        typeof d.id!=='string'||!/^[a-f0-9]{48}$/.test(d.id))return false;
     if(topic?.id===d.id)return true;
     const t=now(),scene=d.scene===true;
     // An early check can skip only the unanswered delay. Never skip the
@@ -212,13 +216,13 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
     clearFrame();
     const job=turn=new AbortController();
     const slot=topic={id:d.id,timer:setTimeout(dropTopic,14000)};
-    const alive=()=>!ended&&topic===slot&&camera===d.version&&!job.signal.aborted;
+    const alive=()=>!ended&&topic===slot&&highest===d.version&&!job.signal.aborted;
     void (async()=>{
-      const frame=await requestFrame();
-      if(!frame||!alive())return;
+      const frame=audioOnly?null:await requestFrame();
+      if(!alive()||(!audioOnly&&!frame))return;
       clearFrame();
-      const result=await delegate({proactive:true,hybrid:true,language,history:history.slice(-4),scene,unanswered:streak>0,
-        previousTopic,frame,screen,signal:job.signal,alive});
+      const result=await delegate({proactive:true,hybrid:true,language,history:history.slice(-6),scene,unanswered:streak>0,
+        audioOnly,topicContext:scene?undefined:topicContext,previousTopic,frame,screen,signal:job.signal,alive});
       if(!alive()||!validText(result?.out,100)||result.searchQuery)return;
       const line=chinese?mandarinLine(result.out):result.ja;
       if(!validText(line,95)||!(chinese?/[\p{L}\p{N}]/u:/[ぁ-んァ-ヿ]/u).test(line))return;
@@ -271,7 +275,7 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
     if(ended)return false;
     if(d.action==='topic')return offerTopic(d);
     if(d.action==='skipTopic'){
-      if(!topic||topic.id!==d.id||d.version!==camera)return false;
+      if(!topic||topic.id!==d.id||d.version!==highest)return false;
       dropTopic();return true;
     }
     if(d.action==='camera'&&highest>0&&d.version===highest&&d.on===!!camera)return screen===(d.on&&d.screen===true);

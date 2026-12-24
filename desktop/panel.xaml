@@ -845,9 +845,9 @@
               <Grid>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                   <TextBlock Style="{StaticResource Label}" Text="主动搭话" VerticalAlignment="Center"/>
-                  <TextBlock Name="TopicHint" Style="{StaticResource Small}" Margin="17,0,0,0" VerticalAlignment="Center" Text="你没接话时她会慢下来，看到新鲜事也可以提前聊一句。" ToolTip="连续没接话时，通常等 30 秒、90 秒、3 分钟再考虑。出现新画面时每分钟最多提前判断一次。"/>
+                  <TextBlock Name="TopicHint" Style="{StaticResource Small}" Margin="17,0,0,0" VerticalAlignment="Center" Text="不开镜头也能接着聊，你没接话时她会慢下来。" ToolTip="语音、视频和共享屏幕都能顺着聊天内容搭话。连续没接话时，通常等 30 秒、90 秒、3 分钟再考虑。出现新画面时每分钟最多提前判断一次。"/>
                 </StackPanel>
-                <CheckBox Name="TopicsEnabled" Style="{StaticResource Switch}" HorizontalAlignment="Right" ToolTip="控制下次通话的初始状态。通话中仍可随时开关。" AutomationProperties.Name="视频通话默认允许主动搭话"/>
+                <CheckBox Name="TopicsEnabled" Style="{StaticResource Switch}" HorizontalAlignment="Right" ToolTip="控制下次通话的初始状态。通话中仍可随时开关。" AutomationProperties.Name="语音和视频通话默认允许主动搭话"/>
               </Grid>
               <Grid Margin="0,11,0,0">
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
