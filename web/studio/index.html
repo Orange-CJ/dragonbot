@@ -68,12 +68,32 @@
             <p class="note" id="shotHelp">近景和全身分别保存。通话时可以临时切换。</p>
           </section>
           <section id="assign" hidden>
-            <div class="sectionTitle"><h2 id="assignTitle"></h2><button class="text" id="resetMap"><svg><use href="#back"/></svg>恢复默认</button></div>
+            <div class="sectionTitle">
+              <h2 id="assignTitle"></h2>
+              <button class="text" id="resetMap" title="只重置预设的绑定和条件，保留自定义项"><svg><use href="#back"/></svg>重置预设</button>
+              <button class="secondary" id="addCue"><svg><use href="#add"/></svg><span></span></button>
+            </div>
             <div id="cues"></div>
-            <label class="field" for="action">触发时使用</label>
-            <select id="action"></select>
+            <div id="ruleSummary" hidden>
+              <div class="sectionTitle">
+                <strong id="ruleWho"></strong>
+                <button id="ruleEnabled" role="switch" aria-checked="true">已启用</button>
+              </div>
+              <p id="ruleText" dir="auto"></p>
+            </div>
+            <div id="targetRow">
+              <label class="field" for="action">触发时使用</label>
+              <select id="action"></select>
+            </div>
             <div id="valueBox" hidden></div>
-            <div class="playrow"><button id="try" class="secondary"><svg><use href="#play"/></svg>播放预览</button></div>
+            <div class="fieldRow" id="patternBox" hidden>
+              <label for="pattern">动作方式</label>
+              <select id="pattern"><option value="pulse">轻动一下</option><option value="swing">来回摆动</option></select>
+            </div>
+            <div class="playrow">
+              <button class="text" id="editRule"><svg><use href="#tune"/></svg><span>设置触发条件</span></button>
+              <button id="try" class="secondary"><svg><use href="#play"/></svg>播放预览</button>
+            </div>
             <p class="note" id="mapHelp"></p>
           </section>
           <section id="parameters" hidden>
@@ -86,6 +106,43 @@
       <p class="foot">设置保存在本机。保存后，下一通电脑或手机通话将使用所选形象。</p>
     </div>
   </main>
+  <dialog id="ruleDialog" aria-labelledby="ruleTitle">
+    <form id="ruleForm" autocomplete="off">
+      <h2 id="ruleTitle"></h2>
+      <div id="nameBox">
+        <label class="field" for="ruleName">名称</label>
+        <input id="ruleName" type="text" spellcheck="false" dir="auto" required>
+      </div>
+      <fieldset class="direction">
+        <legend class="field">听谁说话时判断</legend>
+        <div class="segments">
+          <label><input type="radio" name="side" value="both" checked>双方</label>
+          <label><input type="radio" name="side" value="input">你说话时</label>
+          <label><input type="radio" name="side" value="output">她说话时</label>
+        </div>
+      </fieldset>
+      <div class="sectionTitle"><label class="field" for="ruleWhen">触发条件</label><span id="ruleCount"></span></div>
+      <textarea id="ruleWhen" rows="3" required dir="auto" aria-describedby="rulePrivacy"></textarea>
+      <div id="ruleTargetBox">
+        <label class="field" for="ruleTarget">触发时使用</label>
+        <select id="ruleTarget" required></select>
+      </div>
+      <p class="small" id="rulePrivacy">开启「随对话做表情」后，名称和条件会随转写交给 OpenAI Decisions 判断。请勿填写隐私信息。</p>
+      <p id="ruleError" role="alert" hidden></p>
+      <div class="buttons">
+        <button type="button" class="text" id="deleteCue">删除</button>
+        <button type="button" class="secondary" id="cancelRule">取消</button>
+        <button type="submit" class="primary" id="applyRule">添加并预览</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="confirmCue" aria-labelledby="confirmTitle">
+    <form method="dialog">
+      <h2 id="confirmTitle"></h2>
+      <p id="confirmBody"></p>
+      <div class="buttons"><button class="secondary" value="cancel" autofocus>取消</button><button id="confirmAction" class="primary" value="ok">删除</button></div>
+    </form>
+  </dialog>
   <dialog id="picker" aria-labelledby="pickTitle"><form method="dialog">
     <h2 id="pickTitle">导入模型</h2>
     <p id="fileHelp">选择解压后的模型文件夹，支持 Cubism 和 LangCore。</p>

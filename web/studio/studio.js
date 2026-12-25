@@ -1,4 +1,4 @@
-import {profile,emotions,gestures,controls,specials} from '/avatar-options.js';
+import {profile,controls,specials,cueLimits,cueKeys,nextCue,customKey,ruleProblem} from '/avatar-options.js';
 
 const $=id=>document.getElementById(id);
 const each=(selector,fn)=>document.querySelectorAll(selector).forEach(fn);
@@ -186,45 +186,194 @@ function play(){
   mark=tab;gestureAt=performance.now();
   each('#cues button',b=>pressed(b,b.dataset.key===key));
 }
-function showAction(){
-  const choice=draft[tab][key],input=$('action'),face=tab==='expressions';
-  const kind=face?'expression':'motion',items=stage.details[face?'expressions':'motions'];
-  const special=!face&&Object.hasOwn(specials,key);
-  if(special)input.replaceChildren(new Option('不启用','auto'));
-  else input.replaceChildren(new Option('默认 · '+(face?emotions[key]:gestures[key]),'auto'),new Option('不触发','off'));
+const cueKind=()=>tab==='expressions'?'表情':'动作';
+const directions={input:'你说话时',output:'她说话时',both:'双方说话时'};
+const currentRules=()=>draft.rules[tab];
+const isCustom=id=>customKey(tab,id);
+const labelFor=id=>isCustom(id)?currentRules()[id].name:cueKeys[tab][id];
+function updateButtons(){
+  each('#cues button',b=>{
+    const id=b.dataset.key,rule=currentRules()[id];
+    b.toggleAttribute('data-mapped',!!draft[tab][id]||!!rule);
+    b.toggleAttribute('data-paused',rule?.enabled===false);
+    b.title=labelFor(id)+(rule?.enabled===false?'（已停用）':rule?' · '+directions[rule.side]+' · '+rule.when:'');
+  });
+}
+function buildCues(){
+  const rules=currentRules(),add=$('addCue');
+  add.querySelector('span').textContent='新建'+cueKind();
+  add.disabled=!nextCue(tab,rules);
+  add.title=add.disabled?'每个形象最多添加 '+cueLimits.count+' 个自定义'+cueKind():'';
+  $('cues').replaceChildren();
+  for(const id of [...Object.keys(rules).filter(isCustom).reverse(),...Object.keys(cueKeys[tab])]){
+    const b=document.createElement('button'),label=document.createElement('span');
+    label.textContent=labelFor(id);b.append(label);b.dataset.key=id;
+    if(Object.hasOwn(specials,id))b.dataset.special='';
+    if(isCustom(id))b.dataset.custom='';
+    b.onclick=()=>{stage.clear();key=id;showAction();play();};
+    $('cues').append(b);
+  }
+  const box=$('cues'),button=box.querySelector('button[data-key="'+key+'"]');
+  box.scrollTop=0;
+  if(button)box.scrollTop=Math.max(0,button.getBoundingClientRect().bottom-box.getBoundingClientRect().bottom+5);
+}
+const motionPattern=choice=>choice?.pattern||(key==='tail_wag'&&/sway|angle|swing|wag/i.test(choice?.id)?'swing':'pulse');
+function bindingValue(choice){
+  if(!choice)return 'auto';
+  if(choice.kind==='expression'||choice.kind==='motion')return 'item:'+choice.index;
+  if(choice.kind==='param'||choice.kind==='preset')return choice.kind+':'+choice.id;
+  return choice.kind;
+}
+function bindingFrom(value,previous){
+  if(previous&&value===bindingValue(previous))return previous;
+  if(value==='off')return {kind:'off'};
+  if(value.startsWith('item:'))return {kind:tab==='expressions'?'expression':'motion',index:Number(value.slice(5))};
+  if(value.startsWith('preset:'))return {kind:'preset',id:value.slice(7)};
+  if(value.startsWith('param:')){
+    const id=value.slice(6),p=stage.details.parameters.find(item=>item.id===id);
+    return {kind:'param',id,value:p?.initial??p?.max??1};
+  }
+}
+function fillTargets(input,id,choice){
+  const face=tab==='expressions',items=stage.details[face?'expressions':'motions'];
+  const special=!face&&Object.hasOwn(specials,id);
+  if(isCustom(id)){
+    input.replaceChildren();
+    if(!choice)input.add(new Option('选择'+cueKind()+'或指定参数',''));
+  }else if(special)input.replaceChildren(new Option('不启用','auto'));
+  else input.replaceChildren(new Option('默认 · '+labelFor(id),'auto'),new Option('不触发','off'));
   let suggested;
   if(special){
-    const match={tail_wag:/tail.*(sway|swing|wag)|尾巴|尾摆/i,spread_wings:/wing.*(open|spread)|展翅/i,bristle:/bristle|炸毛/i}[key];
+    const match={tail_wag:/tail.*(sway|swing|wag)|尾巴|尾摆/i,spread_wings:/wing.*(open|spread)|展翅/i,bristle:/bristle|炸毛/i}[id];
     suggested=stage.details.parameters.find(p=>match.test(paramName(p)));
     if(suggested)input.add(new Option('推荐 · '+paramName(suggested),'param:'+suggested.id));
   }
   group(input,face?'模型表情':'模型动作',items,x=>x.name,(_,i)=>'item:'+i);
+  if(isCustom(id)){
+    const presets=Object.keys(cueKeys[tab]).filter(k=>k!=='neutral'&&!Object.hasOwn(specials,k));
+    group(input,'基础'+cueKind(),presets,k=>cueKeys[tab][k],k=>'preset:'+k);
+  }
   group(input,'指定参数',stage.details.parameters.filter(p=>p!==suggested),paramName,p=>'param:'+p.id);
-  input.value=choice?.kind===kind?'item:'+choice.index:choice?.kind==='param'?'param:'+choice.id:choice?.kind||'auto';
+  input.value=isCustom(id)&&!choice?'':bindingValue(choice);
+}
+function showAction(){
+  const choice=draft[tab][key],face=tab==='expressions',special=Object.hasOwn(specials,key);
+  const rule=currentRules()[key],custom=isCustom(key);
+  fillTargets($('action'),key,choice);
   const area=$('valueBox');area.replaceChildren();area.hidden=choice?.kind!=='param';
   if(!area.hidden){
     const p=stage.details.parameters.find(x=>x.id===choice.id);
     const lo=p?.min??-1,hi=p?.max??1;
     slider(area,'目标值','value',lo,hi,choice.value,v=>{choice.value=v;play();},'',hi-lo>5 ? .1:.01);
   }
-  each('#cues button',b=>b.toggleAttribute('data-mapped',!!draft[tab][b.dataset.key]));
-  $('mapHelp').textContent=face?'选择表情即可预览。可以保留默认表情，或让她在这种情绪下使用模型自带的表情或指定参数。':
-    special?'特色动作默认关闭。选好动作或参数后，开启「随对话做表情」时，Decisions 才能选它。建议用全身预览。':
-    '选择动作即可预览。通话中，选中的动作会替代对应手势。模型里的声音不会播放。';
-}
-$('action').onchange=event=>{
-  const v=event.target.value;
-  if(v==='auto')delete draft[tab][key];
-  if(v==='off')draft[tab][key]={kind:'off'};
-  if(v.startsWith('item:'))draft[tab][key]={kind:tab==='expressions'?'expression':'motion',index:Number(v.slice(5))};
-  if(v.startsWith('param:')){
-    const id=v.slice(6),p=stage.details.parameters.find(item=>item.id===id);
-    draft[tab][key]={kind:'param',id,value:p?.max??1};
+  $('patternBox').hidden=face||area.hidden;
+  if(!$('patternBox').hidden)$('pattern').value=motionPattern(choice);
+  updateButtons();
+  const inactive=choice?.kind==='off'||special&&!choice;
+  $('ruleSummary').hidden=!rule;
+  $('ruleEnabled').hidden=!custom;
+  if(rule){
+    $('ruleWho').textContent=directions[rule.side]+' · 触发条件';
+    $('ruleText').textContent=rule.when;
+    $('ruleEnabled').setAttribute('aria-checked',String(rule.enabled));
+    $('ruleEnabled').setAttribute('aria-label','通话中启用'+rule.name);
+    $('ruleEnabled').textContent=rule.enabled?'已启用':'已停用';
   }
+  $('editRule').hidden=key==='neutral'||(!rule&&inactive);
+  $('editRule').querySelector('span').textContent=custom?'编辑'+cueKind():rule?'编辑触发条件':'设置触发条件';
+  const help=$('mapHelp');
+  help.textContent=inactive?'绑定模型素材或指定参数后，就可以设置触发条件。':
+    !draft.intensity?'当前动作幅度为零。请在「画面」里调高幅度。':
+    rule?(rule.enabled?'':'已暂停自动触发，仍可在这里预览。'):
+    key==='neutral'?'没有匹配的情绪时使用自然状态。':
+    face?'可选用基础表情、模型表情或指定参数。未设置条件时，沿用默认判断。':
+    special?'绑定后，开启「随对话做表情」即可自动触发。建议用全身预览。':
+    '选择动作即可预览。通话中，选中的动作会替代对应手势。模型里的声音不会播放。';
+  help.hidden=!help.textContent;
+}
+$('action').onchange=()=>{
+  const binding=bindingFrom($('action').value,draft[tab][key]);
+  if(binding)draft[tab][key]=binding;else delete draft[tab][key];
   stage.clear();showAction();play();controlsState();
 };
+$('pattern').onchange=()=>{
+  draft[tab][key].pattern=$('pattern').value;stage.clear();play();controlsState();
+};
 on('try',()=>{stage.clear();play();});
-on('resetMap',()=>{draft[tab]={};stage.clear();showAction();play();controlsState();});
+on('ruleEnabled',()=>{
+  const rule=currentRules()[key];rule.enabled=!rule.enabled;showAction();controlsState();
+});
+function confirmChange(title,detail,action){
+  const d=$('confirmCue');d.returnValue='';
+  $('confirmTitle').textContent=title;$('confirmBody').textContent=detail;$('confirmAction').textContent=action;
+  return new Promise(resolve=>{d.addEventListener('close',()=>resolve(d.returnValue==='ok'),{once:true});d.showModal();});
+}
+function refreshCues(){
+  stage.clear();buildCues();showAction();play();controlsState();
+}
+on('resetMap',async()=>{
+  const keys=Object.keys(cueKeys[tab]),rules=currentRules();
+  if(!keys.some(id=>rules[id]||draft[tab][id]))return;
+  if(!await confirmChange('重置预设'+cueKind()+'？','预设的绑定和触发条件将恢复默认。你新建的'+cueKind()+'会保留。','重置'))return;
+  for(const id of keys){delete draft[tab][id];delete rules[id];}
+  refreshCues();
+});
+let editingCue;
+function ruleMessage(text=''){
+  $('ruleError').textContent=text;$('ruleError').hidden=!text;
+}
+function countCondition(){
+  $('ruleCount').textContent=$('ruleWhen').value.length+' / '+cueLimits.when;
+  ruleMessage();
+}
+function editCue(create){
+  const id=create?nextCue(tab,currentRules()):key;
+  if(!id)return;
+  const custom=isCustom(id),rule=currentRules()[id],name=$('ruleName'),when=$('ruleWhen');
+  const face=tab==='expressions';
+  editingCue=id;
+  $('ruleTitle').textContent=custom?(create?'新建':'编辑')+cueKind():labelFor(id)+'的触发条件';
+  name.disabled=$('nameBox').hidden=!custom;name.value=rule?.name??'';
+  name.maxLength=cueLimits.name;name.placeholder=face?'例如，偷吃被抓包':'例如，心虚甩尾';
+  when.value=rule?.when??'';when.maxLength=cueLimits.when;
+  when.placeholder=face?'例如，对方拿出她偷吃点心的证据，她心虚地脸红。':'例如，被对方当场拆穿偷吃蛋糕时，心虚地甩两下尾巴。';
+  $('ruleForm').elements.namedItem('side').value=rule?.side??'both';
+  const target=$('ruleTarget');
+  target.disabled=$('ruleTargetBox').hidden=!custom;
+  if(custom)fillTargets(target,id,draft[tab][id]);
+  $('applyRule').textContent=create?'添加并预览':'应用并预览';
+  $('deleteCue').hidden=!rule;
+  $('deleteCue').textContent=custom?'删除'+cueKind():'恢复默认条件';
+  countCondition();$('ruleDialog').showModal();
+  (custom?name:when).focus();
+}
+on('addCue',()=>editCue(true));
+on('editRule',()=>editCue(false));
+on('cancelRule',()=>$('ruleDialog').close());
+$('ruleWhen').oninput=countCondition;
+$('ruleName').oninput=()=>ruleMessage();
+$('ruleForm').onsubmit=event=>{
+  event.preventDefault();
+  const id=editingCue,custom=isCustom(id),rules=currentRules();
+  const rule={name:custom?$('ruleName').value.trim():labelFor(id),when:$('ruleWhen').value.trim(),
+    side:$('ruleForm').elements.namedItem('side').value,enabled:rules[id]?.enabled??true};
+  const error=ruleProblem(tab,id,rule,rules);
+  if(error){ruleMessage(error);return;}
+  if(custom){
+    const binding=bindingFrom($('ruleTarget').value,draft[tab][id]);
+    if(!binding){ruleMessage('请选择触发时使用的'+cueKind()+'或参数');return;}
+    draft[tab][id]=binding;
+  }
+  rules[id]=rule;key=id;
+  $('ruleDialog').close();refreshCues();
+};
+on('deleteCue',async()=>{
+  const id=editingCue,custom=isCustom(id);
+  if(custom&&!await confirmChange('删除「'+labelFor(id)+'」？','此操作只移除当前形象的这条联动。原模型文件不会改变。','删除'))return;
+  delete currentRules()[id];
+  if(custom){delete draft[tab][id];key=tab==='expressions'?'happy':'nod';}
+  $('ruleDialog').close();refreshCues();
+});
 function buildLinks(){
   const box=$('links'),params=stage.details.parameters;
   box.replaceChildren();
@@ -248,15 +397,11 @@ function showTab(name){
   if(name==='frame')buildFrame();
   else if(name==='parameters')buildLinks();
   else{
-    const face=name==='expressions',keys=face?emotions:gestures;
-    $('assignTitle').textContent=face?'表情联动':'动作联动';
-    key=face?'happy':'nod';$('cues').replaceChildren();
-    for(const [id,label] of Object.entries(keys)){
-      const b=document.createElement('button');b.dataset.key=id;b.textContent=label;
-      if(Object.hasOwn(specials,id)){b.dataset.special='';b.title='特色动作，需要绑定';}
-      b.onclick=()=>{stage.clear();key=id;showAction();play();};$('cues').append(b);
-    }
-    showAction();play();
+    const face=name==='expressions';
+    $('assignTitle').textContent=cueKind()+'联动';
+    key=face?'happy':'nod';
+    buildCues();showAction();play();
+
   }
 }
 each('[data-tab]',b=>b.onclick=()=>{if(stage&&!busy)showTab(b.dataset.tab);});

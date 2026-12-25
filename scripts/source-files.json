@@ -74,6 +74,7 @@
   "src/search/exa.mjs",
   "src/search/web.mjs",
   "tests/bilibili/bili.test.mjs",
+  "tests/calls/avatar-cues.test.mjs",
   "tests/calls/avatar-library.test.mjs",
   "tests/calls/call-skill.test.mjs",
   "tests/calls/irodori_style_test.py",

@@ -6,7 +6,7 @@ import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {once} from 'node:events';
 import {connectLive} from './live-model.mjs';
 import {loadAvatar} from './avatar.mjs';
-import {enabledSpecials} from '../../web/call/avatar-options.js';
+import {activeRules,enabledSpecials,renderProfile} from '../../web/call/avatar-options.js';
 import {isStockVoice,voiceName} from './voice-settings.mjs';
 import {canSpeak,openSpeech} from './live-speech.mjs';
 import {conversation,exchange} from './live-hybrid.mjs';
@@ -319,7 +319,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     }
     if(path==='/api/check')return end(res,200,{remaining:c.deadline-now(),duration:c.duration,topics:c.topics,video:c.video,...(c.desktop?{desktop:true}:{}),
       ...(c.avatar?{avatar:{decisions:c.avatar.decisions===true,...(c.avatar.settings?{
-        kind:c.avatar.kind??'langcore',custom:c.avatar.custom===true,settings:c.avatar.settings,specials:enabledSpecials(c.avatar.settings)}: {})}}:{}),
+        kind:c.avatar.kind??'langcore',custom:c.avatar.custom===true,settings:renderProfile(c.avatar.settings),specials:enabledSpecials(c.avatar.settings)}: {})}}:{}),
       autoRecord:suggestedRecording(),stopOnHide:c.stopOnHide,autoCamera:settings(c).autoCamera,
       hybrid:supports(c,'ja'),chinese:supports(c,'zh'),...(supports(c,'vc')?conversionInfo(previewVoice()):{}),
       preferred:c.preferred,revision:c.warmRevision});
@@ -357,6 +357,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     const customAvatar=!!avatarMode&&c.avatar?.custom===true;
     const reactions=c.avatar?.decisions===true&&data.reactions===true;
     const specials=avatarMode==='full'&&reactions?enabledSpecials(c.avatar.settings):[];
+    const cueRules=reactions?activeRules(c.avatar.settings,avatarMode):undefined;
     c.avatar=null;
     try{
       const context=await readContext();
@@ -373,7 +374,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
             duration:c.duration,topics:c.topics,topicContext:context});
       }
       c.socket=await provider({key,sdp:data.sdp,context,remember,signal:c.abort.signal,delegate,hybrid:c.hybrid,
-        topicQuietMs:c.topics.quietMs,topicIdeas:c.topics.ideas,avatarMode,customAvatar,reactions,specials,
+        topicQuietMs:c.topics.quietMs,topicIdeas:c.topics.ideas,avatarMode,customAvatar,reactions,specials,cueRules,
         getConversion:()=>c.conversion,
         onClosed:({graceful,turns})=>{
           if(active(c))stop(graceful?'ended':'failed');
@@ -396,6 +397,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       // negotiated WebRTC track. Let the browser keep this native call.
       end(res,201,{sdp:c.socket.sdp,remaining:c.duration,...(language&&c.box?{pub:c.box.publicKey,realtime:converted||direct}:{}),
         ...(reactions?{reactions:c.socket.reactions===true}:{}),
+        ...(reactions&&c.socket.reactions&&c.socket.cueIds?{cueIds:c.socket.cueIds}:{}),
         ...(converted&&c.conversion?conversionInfo(context.nativeVoice):{}),
         ...(camera?{autoCamera:true}:{}),
         ...(confirmed?{autoRecord:requested}:{})});

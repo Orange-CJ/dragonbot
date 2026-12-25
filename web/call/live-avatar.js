@@ -175,10 +175,11 @@
       const model=await bind(bytes,lib,renderer,signal,header),box=bounds(model);
       const physics=new lib.Physics();physics.reset();
       const params=lib.defaults(),step=animate(params,reduced);
-      const names=Object.keys(params).filter(id=>Number.isFinite(params[id]));
+      const parameters=Object.keys(params).filter(id=>Number.isFinite(params[id])).map(options.langParameter);
+      const ranges=new Map(parameters.map(p=>[p.id,p]));
       const expressions=header.expressions??[];
       const blinks=reduced?{...sim,enabled:false,breathEnabled:false}:sim;
-      return {details:{parameters:names.map(id=>({id})),expressions,motions:[],layers:model.parts.length},
+      return {details:{parameters,expressions,motions:[],layers:model.parts.length},
         dispose:()=>renderer.dispose(),clear:()=>physics.reset(),
         paint(dt,state,source,screen,settings){
           const view=frame(canvas,model,box,settings,options.placement);
@@ -193,8 +194,8 @@
           // Tail, hair and clothing values are outputs of the simulator.
           // An explicitly bound cue must blend after physics to be visible.
           options.overrides(reduced?{...state,gesture:'none'}:state,settings,expressions,(key,value,power)=>{
-            const max=/TailSway|Ahoge/.test(key)?1.2:/Angle[XYZ]$/.test(key)?30:1;
-            if(Object.hasOwn(result,key))result[key]=options.blend(result[key],clamp(value,-max,max),power);
+            const range=ranges.get(key);
+            if(range&&Object.hasOwn(result,key))result[key]=options.blend(result[key],clamp(value,range.min,range.max),power);
           });
           if(voiced)result[settings.links.ParamMouthOpenY||'ParamMouthOpenY']=params.ParamMouthOpenY;
           renderer.render(result,view);
@@ -207,7 +208,7 @@
     const canvas=$('dragon'),button=$('appearance'),dialog=$('appearanceSheet');
     if(typeof dialog?.showModal!=='function')return null;
     const dynamic=$('dynamicFace'),react=$('reactFace'),stop=new AbortController();
-    const cues=window.AstraReactions({specials:appearance.specials});
+    const cues=window.AstraReactions({specials:appearance.specials,bindings:appearance.settings});
     let stage,settings,raf,last=0,ready=false,disposed=false,active=false;
     let previousVoice=false;
     const shot=$('changeShot');
@@ -294,7 +295,7 @@
     return {
       get visible(){return visible();},
       get metered(){return visible()&&decisions&&react.checked;},
-      connect(enabled){active=true;cues.enable(enabled===true);},
+      connect(enabled,ids){active=true;cues.enable(enabled===true,ids);},
       event(e,route){if(active&&visible())cues.event(e,route);},
       speak(m){if(active&&visible())cues.start(m);},
       phase(name){if(active&&visible())cues.phase(name);},

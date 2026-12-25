@@ -11,14 +11,14 @@
   const cue=(expression,gesture='none',power=.68)=>({expression,gesture,power});
   function unpack(event,allowed){
     const answers=event?.decision?.answers;
-    if(event?.type!=='decision.completed'||!Array.isArray(answers)||answers.length>8)return;
+    if(!allowed||event?.type!=='decision.completed'||!Array.isArray(answers)||answers.length>8)return;
     const read=name=>{
       const a=answers.find(x=>x?.type==='choice'&&x.name===name);
       return typeof a?.choice==='string'?a.choice:'';
     };
     const expression=read('expression'),gesture=read('gesture'),intensity=read('intensity');
-    if(expressions.includes(expression)&&allowed.includes(gesture)&&Object.hasOwn(strengths,intensity))
-      return cue(expression,gesture,strengths[intensity]);
+    if(allowed.expression.has(expression)&&allowed.gesture.has(gesture)&&Object.hasOwn(strengths,intensity))
+      return cue(expression==='rest'?'neutral':expression,gesture==='rest'?'none':gesture,strengths[intensity]);
   }
   function local(text,hearing,tone){
     if(/难过|难受|生病|委屈|别怕|心疼|好累|糟了|つらい|苦し|悲し|心配|痛い|疲れ|lost my|hurt|exhausted/i.test(text))return cue('concerned','lean');
@@ -37,8 +37,24 @@
     map.set(key,value);
   }
 
-  window.AstraReactions=function({now=()=>performance.now(),specials=[]}={}){
-    const allowed=gestures.concat(['tail_wag','spread_wings','bristle'].filter(id=>Array.isArray(specials)&&specials.includes(id)));
+  window.AstraReactions=function({now=()=>performance.now(),specials=[],bindings}={}){
+    const motions=gestures.concat(['tail_wag','spread_wings','bristle'].filter(id=>Array.isArray(specials)&&specials.includes(id)));
+    const base={expression:new Set(expressions),gesture:new Set(motions)};
+    const allowed=new Map();
+    function enable(value,ids){
+      live=value===true;
+      allowed.clear();
+      if(!live)return;
+      for(const side of [input,output]){
+        if(!ids){allowed.set(side,base);continue;}
+        const options=ids[side];
+        if(!Array.isArray(options?.expression)||!Array.isArray(options?.gesture))continue;
+        const keys=(name,pattern,map)=>new Set(options[name].slice(0,255).filter(k=>
+          base[name].has(k)||k==='rest'||typeof k==='string'&&pattern.test(k)&&Object.hasOwn(map??{},k)));
+        allowed.set(side,{expression:keys('expression',/^face_[1-9]\d{0,2}$/,bindings?.expressions),
+          gesture:keys('gesture',/^move_[1-9]\d{0,2}$/,bindings?.gestures)});
+      }
+    }
     const sources=new Map(),early=new Map(),latest=new Map(),tails=new Map();
     const waiting=new Map(),lastLocal=new Map();
     let live=false,serial=0,visible=null,gesture=null,lastMotion=-Infinity,lastGesture='';
@@ -46,13 +62,18 @@
     function show(value,side,origin,at){
       if(!value)return;
       if(side===input&&(spokenIds||at-speaking<240))return;
+      if(origin==='local'&&live&&allowed.has(side)){
+        const options=allowed.get(side);
+        value=cue(options.expression.has(value.expression)?value.expression:'neutral',
+          options.gesture.has(value.gesture)?value.gesture:'none',value.power);
+      }
       // A fresh online decision can correct a timeout, including back to
       // neutral. Keep smoothing between successive online expressions.
       if(visible&&visible.expression!=='neutral'&&!(visible.origin==='local'&&origin==='live')){
         const age=at-visible.at,same=visible.expression===value.expression;
         if(visible.origin==='live'&&age<1100&&origin!=='live'&&side===visible.side)return;
         if(value.expression==='neutral'&&age<1050&&value.gesture==='none')return;
-        if(!same&&age<420&&side===visible.side)return;
+        if(!same&&age<420&&side===visible.side&&!value.expression.startsWith('face_')&&!value.gesture.startsWith('move_'))return;
       }
       visible={...value,origin,side,at};
       if(origin==='live'&&gesture?.origin==='local'&&gesture.side===side&&at-gesture.at<1280){
@@ -117,15 +138,19 @@
         return;
       }
       source.choice=choice;
+      // Local TTS can batch the actual line with a trailing punctuation
+      // delta. Its neutral result must not displace the reaction to the words.
+      source.filler=source.punctuation&&choice.expression==='neutral'&&choice.gesture==='none';
       waiting.delete(source);
       // Compare source time, not completion time. Simultaneous input and
       // output have independent timelines. A rejected stale cue never fires.
       if(!current(source,at))return;
+      if(source.filler&&visible?.side===output&&visible.origin==='live')return;
       if(source.queued&&clipFallback){
         clipFallback=null;
         if(visible?.side===output)visible=null;
       }
-      latest.set(source.side,source);
+      if(!source.filler)latest.set(source.side,source);
       show(choice,source.side,'live',at);
     }
     function event(e,route='native'){
@@ -133,7 +158,7 @@
       const at=now();
       if(e.type==='decision.event'){
         if(!live||![input,output].includes(e.source_event_type)||!idOK(e.source_event_id))return;
-        const choice=unpack(e.event,allowed);
+        const choice=unpack(e.event,allowed.get(e.source_event_type));
         if(!choice&&e.event?.type!=='decision.failed')return;
         const src=sources.get(e.source_event_id);
         if(src){
@@ -148,7 +173,8 @@
       if(typeof e.delta!=='string'||!e.delta||e.delta.length>1800)return;
       const id=idOK(e.event_id)?e.event_id:null;
       if(id&&sources.has(id))return;
-      const src={side,id,at,queued,ms:Number.isFinite(e.end_ms)?e.end_ms:at,order:++serial};
+      const src={side,id,at,queued,punctuation:queued&&/^[\s\p{P}]+$/u.test(e.delta),
+        ms:Number.isFinite(e.end_ms)?e.end_ms:at,order:++serial};
       const tracked=live&&id;
       if(tracked)bounded(sources,id,src,128);
       let nod=false;
@@ -175,16 +201,19 @@
       const at=now();
       thinking=-Infinity;speaking=at;clipFallback=null;
       spokenIds=new Set(Array.isArray(m?.cues)?m.cues.slice(-24).filter(idOK):[]);
-      let best;
+      let best,padding;
       for(const id of spokenIds){
         const src=sources.get(id);
-        if(src?.queued&&src.choice&&at-src.at<30000&&(!best||best.order<src.order))best=src;
+        if(!src?.queued||!src.choice||at-src.at>=30000)continue;
+        if(src.filler)padding=src;
+        else if(!best||best.order<src.order)best=src;
       }
+      best??=padding;
       // A fresh audio clip owns its first expression, even when two short
       // replies are closer together than the per-fragment smoothing window.
       if(best){
         if(visible?.side===output)visible=null;
-        latest.set(output,best);
+        if(!best.filler)latest.set(output,best);
         show(best.choice,output,'live',at);
       }else{
         clipFallback={start:at,text:typeof m?.zh==='string'?m.zh.slice(0,240):'',tone:m?.tone};
@@ -220,8 +249,8 @@
         gesture:gesture?.name??'none',progress:gesture?(at-gesture.at)/1280:0,strength:gesture?.power??0,
         listen,think,talking};
     }
-    return {event,start,phase,sample,enable(value){live=value===true;},clear(){
-      sources.clear();early.clear();latest.clear();tails.clear();lastLocal.clear();waiting.clear();
+    return {event,start,phase,sample,enable,clear(){
+      allowed.clear();sources.clear();early.clear();latest.clear();tails.clear();lastLocal.clear();waiting.clear();
       visible=gesture=spokenIds=clipFallback=null;
       lastMotion=heard=speaking=thinking=-Infinity;lastGesture='';live=false;
     }};

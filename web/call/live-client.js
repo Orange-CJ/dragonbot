@@ -1023,7 +1023,7 @@ async function dial(){
     const result=await post('session',request,30500);
     if(own!==serial)return;
     liveLocal=hybrid&&result.realtime===true;
-    actor?.connect(result.reactions);
+    actor?.connect(result.reactions,result.cueIds);
     if(result.autoCamera!==true)joinWithVideo=false;
     if(result.autoRecord!==pendingRecording)pendingRecording='off';
     deadline=Date.now()+result.remaining;

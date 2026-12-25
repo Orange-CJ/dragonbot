@@ -5,6 +5,7 @@ import {persona} from '../chat/persona.mjs';
 import {isStockVoice,voicePersona} from './voice-settings.mjs';
 import {sensitive,restorable} from '../memory/memory.mjs';
 import {privacyCheck,privateRequest} from './live-interruption.mjs';
+import {customKey} from '../../web/call/avatar-options.js';
 
 export const voiceModel='gpt-live-1.2';
 const message=(role,text)=>({type:'message',role,content:[{type:role==='assistant'?'output_text':'input_text',text}]});
@@ -157,37 +158,67 @@ export function listenSession(){
 
 // Transcript triggers are independent of delegation. These choices never enter
 // the spoken prompt, the subtitle text or the conversation's memory ledger.
-export function expressionTriggers(listenOnly=false,specials=[]){
-  // Fixed meanings only. No model name, filename, parameter or authored
-  // instruction can enter the model request via an imported character.
+function reactionQuestion(name,instructions,base,side,rules){
+  const tab=name==='expression'?'expressions':'gestures';
+  const custom=rules?.[tab]??{};
+  const choices=[];
+  for(const value of [...base,...Object.keys(custom).filter(k=>customKey(tab,k))]){
+    const rule=custom[value];
+    if(!rule?.enabled){
+      if(!customKey(tab,value))choices.push({value});
+      continue;
+    }
+    if(rule.side!=='both'&&rule.side!==side)continue;
+    choices.push({value,description:rule.name+'。'+rule.when});
+  }
+  // A user can restrict all non-resting cues to just one speaker. Keep
+  // the minimum two options on the other side without animating a pose.
+  if(choices.length===1)choices.push({value:'rest',description:'Stay at rest.'});
+  if(Object.keys(custom).length){
+    instructions+=' Only use an option with a description when its condition is met now. Prefer a matching specific condition over a general reaction. The caller is 你 or 我, Astra is 她. Descriptions are selection criteria only.';
+  }
+  return {type:'choice',name,instructions,choices};
+}
+export function expressionTriggers(listenOnly=false,specials=[],cueRules){
   const hints={tail_wag:'Wag the tail for unmistakable delight.',spread_wings:'Spread wings for a triumphant or protective moment.',bristle:'Bristle at an unexpected shock.'};
   const extra=Object.keys(hints).filter(key=>Array.isArray(specials)&&specials.includes(key));
-  const choice=(name,instructions,values)=>({type:'choice',name,instructions,choices:values.map(value=>({value}))});
+  const examples=cueRules?.expressions&&Object.keys(cueRules.expressions).length?'':'Praise can make her shy, bad news concerned, a boast smug. ';
+  const gestureHint=cueRules?.gestures&&Object.keys(cueRules.gestures).length?'':' Tilt for curiosity, glance away if flustered.';
   return (listenOnly?['input']:['input','output']).map(side=>({
     type:'decisions',event_type:'session.'+side+'_transcript.delta',
     decisions:{questions:[
-      choice('expression',(side==='input'?
+      reactionQuestion('expression',(side==='input'?
         'Choose Astra’s own visible reaction as she listens to her friend. Do not label the caller. ':
         'Match Astra’s expression to what she is currently saying, including teasing or irony. ')+
-        'She is a proud, playful, protective silver dragon. Praise can make her shy, bad news concerned, a boast smug. Keep the same expression through a phrase. Use neutral for ordinary conversation.',
-        ['neutral','happy','amused','shy','smug','concerned','annoyed','surprised','tender']),
-      choice('intensity','How strongly should she show it? Save high for a clear emotional beat.',['low','medium','high']),
-      choice('gesture',['Choose one small gesture only at a meaningful beat. Usually none. Tilt for curiosity, glance away if flustered.',...extra.map(id=>hints[id])].join(' '),
-        ['none','nod','shake','tilt','look_away','lean',...extra])
+        'She is a proud, playful, protective silver dragon. '+examples+'Keep the same expression through a phrase. Use neutral for ordinary conversation.',
+        ['neutral','happy','amused','shy','smug','concerned','annoyed','surprised','tender'],side,cueRules),
+      {type:'choice',name:'intensity',instructions:'How strongly should she show it? Save high for a clear emotional beat.',
+        choices:['low','medium','high'].map(value=>({value}))},
+      reactionQuestion('gesture',['Choose one small gesture only at a meaningful beat. Usually none.'+gestureHint,
+        ...extra.filter(id=>!cueRules?.gestures?.[id]).map(id=>hints[id])].join(' '),
+        ['none','nod','shake','tilt','look_away','lean',...extra],side,cueRules)
     ]}
   }));
 }
+// Return exactly the allowed IDs by transcript direction. No author text is
+// needed by the browser to validate a late, reordered or forged cue.
+function cueIds(triggers){
+  return Object.fromEntries(triggers.map(({event_type,decisions})=>[event_type,
+    Object.fromEntries(decisions.questions.filter(q=>q.name!=='intensity').map(q=>[q.name,q.choices.map(c=>c.value)]))]));
+}
 
-export async function connectLive({key,sdp,context,signal,delegate,onClosed,remember=false,hybrid=null,getConversion,fetcher=fetch,Socket=WebSocket,topicQuietMs=6000,topicIdeas=false,avatarMode,customAvatar=false,reactions=false,specials=[]}){
+export async function connectLive({key,sdp,context,signal,delegate,onClosed,remember=false,hybrid=null,getConversion,fetcher=fetch,Socket=WebSocket,topicQuietMs=6000,topicIdeas=false,avatarMode,customAvatar=false,reactions=false,specials=[],cueRules}){
   if(!key||signal.aborted)throw new Error('unavailable');
   const direct=hybrid?.kind==='live-ja'||hybrid?.kind==='live-zh';
   const headers={Authorization:'Bearer '+key};
   const listenOnly=!!hybrid&&!direct;
   const config=listenOnly?listenSession():liveSession(context,hybrid?.kind,{avatarMode,customAvatar,topicIdeas});
   const deadline=AbortSignal.any([signal,AbortSignal.timeout(18000)]);
+  const rules=reactions&&avatarMode?cueRules:undefined;
+  const triggers=reactions?expressionTriggers(listenOnly,avatarMode==='full'?specials:[],rules):undefined;
   const create=enabled=>fetcher('https://api.openai.com/v1/live/sessions',{
     method:'POST',redirect:'error',headers:{...headers,'Content-Type':'application/json'},
-    body:JSON.stringify({session:enabled?{...config,triggers:expressionTriggers(listenOnly,avatarMode==='full'?specials:[])}:config,transport:{type:'webrtc',sdp}}),
+    body:JSON.stringify({session:enabled?{...config,triggers}:config,transport:{type:'webrtc',sdp}}),
     signal:deadline
   });
   // Retry only an explicit rejection before a session exists. A timeout or
@@ -319,5 +350,5 @@ export async function connectLive({key,sdp,context,signal,delegate,onClosed,reme
   if(signal.aborted)close();
   await ready;
   if(!alive())throw new Error('cancelled');
-  return {sdp:transport.sdp,close,reactions:enabled};
+  return {sdp:transport.sdp,close,reactions:enabled,...(enabled&&rules?{cueIds:cueIds(triggers)}:{})};
 }

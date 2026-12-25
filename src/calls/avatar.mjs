@@ -2,7 +2,7 @@ import {createHash,randomBytes} from 'node:crypto';
 import {lstatSync,readFileSync,existsSync,mkdirSync,writeFileSync,renameSync,unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {localRoot} from '../paths.mjs';
-import {profile} from '../../web/call/avatar-options.js';
+import {profile,savedProfile} from '../../web/call/avatar-options.js';
 import {cubismRuntime} from './cubism-runtime.mjs';
 import {digest,maxBundle,title} from './avatar-package.mjs';
 
@@ -32,6 +32,7 @@ function silver(root){
 
 const customId=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 const libraryName='characters.json';
+const libraryLimit=16*1024*1024;
 const defaultId='silver';
 const dataDir=root=>join(root,'avatar','characters');
 const checkedDir=path=>{if(!lstatSync(path).isDirectory())throw Error('形象目录不可用');};
@@ -67,7 +68,7 @@ function catalog(root){
   const file=join(dataDir(root),libraryName);
   if(!existsSync(file))return {revision:0,active:defaultId,models:[]};
   checkedDir(join(root,'avatar'));checkedDir(dataDir(root));
-  const raw=JSON.parse(bounded(file,2*1024*1024));
+  const raw=JSON.parse(bounded(file,libraryLimit));
   if(!Number.isSafeInteger(raw.revision)||!Array.isArray(raw.models)||raw.models.length>64)throw Error('形象清单损坏');
   const models=raw.models.map(m=>{
     if(m.id!==defaultId&&(!customId(m.id)||!['langcore','cubism'].includes(m.kind)))throw Error('无效形象');
@@ -108,19 +109,21 @@ export function saveCharacter(root,{id,label,settings,revision,activate},pending
   const kind=incoming?pending.kind:existing.kind;
   if(!avatarRuntimes(root).has(kind==='cubism'?'/cubism-core.js':'/dragon-runtime.js'))throw Error('请先安装对应的渲染组件');
   if(!incoming&&!readCharacter(root,id))throw Error('形象文件不存在');
-  const entry={id,kind,label:id===defaultId?baseModel.label:title(label,existing?.label??pending?.label),settings:profile(settings)};
+  const entry={id,kind,label:id===defaultId?baseModel.label:title(label,existing?.label??pending?.label),settings:savedProfile(settings)};
   if(at<0){
     if(list.models.length>=64)throw Error('最多保存 64 个形象');
     list.models.push(entry);
   }else list.models[at]=entry;
   if(activate===true)list.active=id;
   list.revision++;
+  const contents=JSON.stringify(list);
+  if(Buffer.byteLength(contents)>libraryLimit)throw Error('形象配置过大，请精简触发条件');
   const base=join(root,'avatar'),dir=dataDir(root);
   checkedDir(base);
   if(!existsSync(dir))mkdirSync(dir);
   checkedDir(dir);
   if(incoming)atomic(join(dir,id+'.bin'),pending.bytes);
-  atomic(join(dir,libraryName),JSON.stringify(list));
+  atomic(join(dir,libraryName),contents);
   return avatarLibrary(root);
 }
 

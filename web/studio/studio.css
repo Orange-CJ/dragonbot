@@ -3,12 +3,12 @@
 html{min-width:320px;background:#f6f6fa}
 body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 15% 94%,#eae9f7,transparent 55%)}
 [hidden],.symbols{display:none!important}
-button,select,input{font:inherit;color:inherit}
+button,select,input,textarea{font:inherit;color:inherit}
 button,select{cursor:pointer}
 button{display:inline-flex;align-items:center;justify-content:center;gap:7px;border:0;background:none;padding:0;font-size:14px;line-height:1.4;transition:background-color .18s,border-color .18s,box-shadow .18s}
 button:disabled,select:disabled{cursor:default;opacity:.58}
 button:enabled:hover{filter:brightness(.95)}
-button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #ac9cff;outline-offset:3px}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #ac9cff;outline-offset:3px}
 button:active:enabled{transform:translateY(1px)}
 svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
 header,.side,.brand,.sectionTitle,.choice,.eyebrow,nav,.shots,.showTop,.tests,.live,.buttons,.playrow,.fieldRow{display:flex;align-items:center}
@@ -88,13 +88,33 @@ input[type=range]{width:100%;accent-color:#7963c6;cursor:pointer;margin:0;paddin
 .note{margin-top:15px}
 #shotHelp{border-top:1px solid var(--line);padding-top:15px}
 .foot{text-align:center;font-size:12px;padding:0 10px}
-#cues{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin:17px 0}
-#cues button{padding:8px;color:#565871;background:#f6f6fb;border-radius:10px;border:1px solid transparent}
+#assign{min-width:0}
+#assignTitle{margin-right:auto}
+#addCue{height:34px;font-size:13px;padding:0 12px;gap:5px;margin-left:9px}
+#addCue svg{width:16px}
+#cues{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0;padding:4px 0;max-height:183px;overflow-y:auto;scrollbar-width:thin;scroll-padding:4px}
+#cues button:focus-visible{outline-offset:-3px}
+#cues button{padding:8px;min-width:0;color:#565871;background:#f6f6fb;border-radius:10px;border:1px solid transparent;gap:6px}
+#cues button span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#cues button[data-custom]{background:#fff;border-color:#e3dcfa;color:#6554a2}
+#cues button[data-paused]{color:#77768b;border-style:dashed}
 #cues button[aria-pressed=true]{background:var(--pale);border-color:#c9bdf4;color:#644db9;font-weight:550}
-#cues button[data-mapped]:after{content:"";display:block;width:5px;height:5px;border-radius:50%;background:#967cdf}
+#cues button[data-mapped]:after{content:"";display:block;width:5px;height:5px;border-radius:50%;background:#967cdf;flex:none}
+#cues button[data-paused]:after{background:#bcbaca}
+#ruleSummary{border-radius:12px;background:#f7f5fd;padding:11px 14px 12px;margin-bottom:13px;font-size:13px;line-height:1.55}
+#ruleWho{font-size:13px;color:#6454a3;font-weight:570}
+#ruleText{margin-top:4px;color:#4c4c69;max-height:4.8em;overflow:auto;overflow-wrap:anywhere;scrollbar-width:thin}
+#ruleEnabled{gap:6px;font-size:12px;color:#6656a9;min-height:22px}
+#ruleEnabled:after{content:"";width:29px;height:17px;border-radius:12px;background:radial-gradient(circle at 20px 50%,white 6px,transparent 6.5px),#7963c6}
+#ruleEnabled[aria-checked=false]{color:var(--muted)}
+#ruleEnabled[aria-checked=false]:after{background:radial-gradient(circle at 9px 50%,white 6px,transparent 6.5px),#abaabd}
 .field{display:block;color:#585973;font-size:13px;margin:10px 0 6px}
 #action,#links select{font-size:14px}
 .playrow{margin-top:16px;justify-content:flex-end}
+#editRule{margin-right:auto}
+#patternBox{gap:15px;color:#4e506e;font-size:14px}
+#patternBox label{flex:none;width:74px}
+#patternBox select{padding-block:6px}
 #links{display:grid;gap:9px;overflow:auto;scrollbar-width:thin;max-height:clamp(205px,100dvh - 510px,436px);margin-top:14px;padding:4px 10px 4px 3px}
 #links label{display:grid;grid-template-columns:80px minmax(0,1fr);align-items:center;gap:8px;font-size:14px}
 dialog{padding:0;border-radius:20px;width:min(420px,90vw);border:1px solid var(--line);box-shadow:0 25px 90px #19193b3d;color:var(--ink)}
@@ -103,11 +123,35 @@ form{padding:27px}
 form h2{font-size:20px}
 form p,form select{margin-top:13px;overflow-wrap:anywhere}
 form .buttons{margin-top:26px;justify-content:flex-end;gap:12px}
+#ruleDialog{width:min(446px,94vw);max-height:94dvh;scrollbar-width:thin}
+#ruleForm .field{font-size:14px;font-weight:550;margin:15px 0 7px}
+#ruleForm input[type=text],#ruleForm textarea,#ruleForm select{display:block;margin:0;width:100%;padding:10px 12px;border:1px solid #dcdde8;border-radius:11px;background:#fff;font-size:14px}
+#ruleForm textarea{resize:vertical;min-height:76px;max-height:23vh;line-height:1.55}
+#ruleForm ::placeholder{color:#9696a8}
+#ruleForm .direction{margin:15px 0 0;padding:0;border:0;min-width:0}
+#ruleForm legend.field{padding:0;margin:0 0 7px}
+.segments{display:flex;align-items:center;gap:3px;border-radius:12px;background:#f1f1f7;padding:4px}
+.segments label{position:relative;flex:1;cursor:pointer;color:#666780;padding:7px 0;text-align:center;font-size:14px;border-radius:9px}
+.segments label:has(:checked){background:#fff;color:var(--violet);box-shadow:0 1px 5px #41406c15;font-weight:550}
+.segments input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%;margin:0}
+.segments label:has(:focus-visible){outline:3px solid #ac9cff}
+#ruleCount{font-size:12px;color:var(--muted);margin-top:9px;font-variant-numeric:tabular-nums}
+#rulePrivacy{font-size:12px;margin-top:14px}
+#ruleError,#deleteCue{color:#aa3655;font-size:13px}
+#deleteCue{margin-right:auto;min-height:34px}
+#ruleForm .buttons{margin-top:20px}
 body.solo .show{position:fixed;inset:10px;z-index:4;min-height:0;box-shadow:0 0 0 20px #171932}
 body.solo .orbit{width:min(72%,76vh)}
 body.solo .stage{width:min(100%,96vh);margin:auto}
 body.solo{overflow:hidden}
 body.loading .pane{opacity:.48;pointer-events:none}
+@media(min-width:871px){
+  body:not(.solo) .show{position:sticky;top:12px;max-height:max(520px,100dvh - 30px)}
+  #assign:has(#ruleSummary:not([hidden])) #targetRow{display:grid;grid-template-columns:74px minmax(0,1fr);gap:15px;align-items:center}
+  #targetRow .field{font-size:14px;color:#4e506e}
+  #assign:has(#ruleSummary:not([hidden])) #targetRow .field{margin:0}
+  #assign:has(#ruleSummary:not([hidden])) #cues{max-height:clamp(88px,100dvh - 700px,186px)}
+}
 @media(min-width:930px) and (min-height:790px){main{min-height:min(calc(100dvh - 80px),930px)}}
 @media(max-height:790px) and (min-width:871px){
   header{height:65px}
@@ -121,8 +165,23 @@ body.loading .pane{opacity:.48;pointer-events:none}
   .slider{min-height:41px}
   .shots{margin:11px 0}
   #shotHelp{padding-top:12px}
+  #cues{margin-block:7px;gap:6px}
+  #cues button{padding-block:6px}
+  #ruleSummary{padding:7px 11px 8px;margin-bottom:10px}
+  #assign .slider{min-height:37px}
+  #assign .playrow{margin-top:9px}
+  #try{height:36px}
+  #action{padding-block:6px}
+}
+@media(max-height:680px){
+  #ruleForm{padding-block:16px 0}
+  #ruleForm .field,#ruleForm .direction{margin-top:10px}
+  #ruleForm .buttons{position:sticky;bottom:0;background:white;padding:11px 0 14px;margin-top:11px;border-top:1px solid var(--line)}
 }
 @media(max-width:1050px){main{gap:16px;grid-template-columns:1fr 426px}.pane,.choice{padding-inline:21px}.slider{gap:9px}}
+@media(min-width:871px) and (max-width:1050px){
+  #patternBox,#assign:has(#ruleSummary:not([hidden])) #targetRow{gap:9px}
+}
 @media(max-width:870px){
   :root{--frame:min(94vw,660px)}
   header{height:66px}
@@ -139,6 +198,17 @@ body.loading .pane{opacity:.48;pointer-events:none}
   .show .orbit{width:min(62%,37vh)}
 }
 @media(max-width:480px){
+  #ruleForm{padding-inline:18px}
+  #ruleForm .buttons{gap:8px;flex-wrap:wrap}
+  #ruleForm .buttons button{font-size:13px}
+  #ruleForm .buttons :is(.primary,.secondary){padding-inline:11px}
+  #addCue{margin-left:0;padding-inline:8px}
+  #resetMap svg{display:none}
+  #cues button{padding-inline:5px}
+  #cues{gap:6px}
+  #patternBox{gap:9px}
+  #patternBox label{width:66px}
+  #assignTitle{font-size:15px}
   header .primary svg,nav button svg{display:none}
   .slider{grid-template-columns:66px 1fr 48px;gap:8px}
   .pane{padding:19px 17px}
