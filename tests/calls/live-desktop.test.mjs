@@ -1,8 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
+import {readFileSync} from 'node:fs';
 import {setTimeout as wait} from 'node:timers/promises';
 import {once} from 'node:events';
+import {runInNewContext} from 'node:vm';
 import http from 'node:http';
 import {createCalls,hasCallLink,invitationMs} from '../../src/calls/live.mjs';
 import {createDialogue} from '../../src/chat/dialogue.mjs';
@@ -33,6 +35,37 @@ function client(url){
   return {origin,hostname,port,token,post,check};
 }
 
+test('fullscreen is opt-in for desktop calls and hangup only exits the session the call opened',async()=>{
+  const code=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
+  const block=code.slice(code.indexOf('let callFullscreen='),code.indexOf('function setMode('));
+  const button={setAttribute(k,v){this[k]=v;}};
+  let phase='ready',exits=0,notice='';
+  const document={
+    fullscreenEnabled:true,fullscreenElement:null,
+    documentElement:{async requestFullscreen(){document.fullscreenElement=this;}},
+    async exitFullscreen(){exits++;this.fullscreenElement=null;},
+    addEventListener(name,fn){this[name]=fn;}
+  };
+  const view={document,desktop:false,$:()=>button,show:(_,on)=>button.hidden=!on,
+    mode:()=>phase,statusLine:text=>notice=text};
+  const {sync,leave}=runInNewContext(block+'\n({sync:syncFullscreen,leave:leaveFullscreen})',view);
+  sync();assert(button.hidden);
+  phase='active';sync();assert(button.hidden);
+  view.desktop=true;document.fullscreenEnabled=false;sync();assert(button.hidden);
+  document.fullscreenEnabled=true;sync();assert(!button.hidden);
+  assert.equal(document.fullscreenElement,null);
+  await button.onclick();assert.equal(button['aria-pressed'],'true');
+  document.fullscreenElement=null;document.fullscreenchange(); // User pressed Escape.
+  assert.equal(button['aria-label'],'进入全屏');
+  document.fullscreenElement=document.documentElement;document.fullscreenchange();
+  leave();assert.equal(exits,0);
+  document.fullscreenElement=null;document.fullscreenchange();
+  await button.onclick();leave();assert.equal(exits,1);
+  document.documentElement.requestFullscreen=async()=>{throw Error('unsupported');};
+  await button.onclick();assert.match(notice,/F11/);
+  phase='ended';sync();assert(button.hidden);
+});
+
 for(const video of [false,true])test('desktop '+(video?'video':'voice')+' overrides phone defaults, skips public transport, redeems once',async t=>{
   const {calls,log}=setup(t,{recordingDefault:()=>'video',callDefaults:()=>({cameraMode:video?'off':'on'})});
   const url=await calls.invite({desktop:true,video});
@@ -51,6 +84,12 @@ for(const video of [false,true])test('desktop '+(video?'video':'voice')+' overri
   assert.match(html.headers.get('content-security-policy'),/frame-ancestors 'none'/);
   const page=await html.text();
   assert.match(page,/id="shareScreen"[^>]*hidden disabled/);
+  assert.match(page,/id="fullScreen"[^>]*aria-pressed="false"[^>]*hidden/);
+  assert.match(page,/rel="stylesheet" href="\/wide.css"/);
+  const wide=await fetch(origin+'/wide.css');
+  assert.equal(wide.status,200);
+  assert.match(wide.headers.get('content-type'),/^text\/css/);
+  assert.match(await wide.text(),/body\[data-device=desktop\]\[data-mode=active\] #callView/);
   assert.doesNotMatch(page,new RegExp(token+'|secret-for-test-only|never-in-html'));
   const prefs=await (await check()).json();
   assert.equal(prefs.desktop,true);

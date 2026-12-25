@@ -42,6 +42,7 @@ const files=new Map([
   ['/phone.css',['live.css','text/css; charset=utf-8']],
   ['/phone.js',['live-client.js','text/javascript; charset=utf-8']],
   ['/avatar.css',['live-avatar.css','text/css; charset=utf-8']],
+  ['/wide.css',['live-wide.css','text/css; charset=utf-8']],
   ['/captions.js',['live-captions.js','text/javascript; charset=utf-8']],
   ['/preview.js',['live-preview.js','text/javascript; charset=utf-8']],
   ['/avatar.js',['live-avatar.js','text/javascript; charset=utf-8']],

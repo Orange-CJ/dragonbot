@@ -7,20 +7,43 @@ window.AstraCaptions=function(){
   const shell=el('captions'),scroll=el('captionScroll'),list=el('captionText');
   const latest=el('captionLatest'),expand=el('captionExpand');
   const seen=new Set(),segments=new Map();
-  let following=true,tail=null,previous=null;
+  let following=true,tail=null,previous=null,reading=null;
   const bottom=()=>scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop<=3;
   function follow(on){
     following=on;
     latest.hidden=on;
-    if(on)delete latest.dataset.new;
+    if(on){reading=null;delete latest.dataset.new;}
   }
   function pin(){
     if(!shell.hidden&&following)scroll.scrollTop=scroll.scrollHeight;
   }
+  // A wide sidebar and the compact strip wrap the same rows very differently.
+  // Bookmark the first visible row, including the fraction already read.
+  function bookmark(){
+    if(!scroll.scrollTop||!list.childElementCount)return null;
+    const rows=list.children,top=scroll.getBoundingClientRect().top;
+    let lo=0,hi=rows.length-1;
+    while(lo<hi){
+      const mid=(lo+hi)>>>1;
+      if(rows[mid].getBoundingClientRect().bottom<=top+1)lo=mid+1;
+      else hi=mid;
+    }
+    const row=rows[lo],rect=row.getBoundingClientRect();
+    return {row,fraction:Math.max(0,top-rect.top)/Math.max(1,rect.height),
+      width:scroll.clientWidth,height:scroll.clientHeight};
+  }
   function sync(){
     if(shell.hidden)return;
+    // A scroll event can precede ResizeObserver when the old offset was
+    // clamped. Restore here before deciding whether to resume following.
+    if(reading?.row.parentNode===list&&
+        (reading.width!==scroll.clientWidth||reading.height!==scroll.clientHeight)){
+      const rect=reading.row.getBoundingClientRect();
+      scroll.scrollTop+=rect.top-scroll.getBoundingClientRect().top+reading.fraction*rect.height;
+    }
     scroll.toggleAttribute('data-scrolled',scroll.scrollTop>4);
     follow(bottom());
+    if(!following)reading=bookmark();
   }
   function enlarge(on){
     shell.toggleAttribute('data-expanded',on);

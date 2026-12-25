@@ -9,6 +9,7 @@
   <link rel="icon" href="/favicon.ico">
   <link rel="stylesheet" href="/phone.css">
   <link rel="stylesheet" href="/avatar.css">
+  <link rel="stylesheet" href="/wide.css">
   <script defer src="/reactions.js"></script>
   <script defer src="/avatar.js"></script>
   <script defer src="/captions.js"></script>
@@ -37,9 +38,9 @@
     <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12.5" height="13" rx="3"/><path d="M5 16a2 2 0 0 1-2-2V6a3 3 0 0 1 3-3h8a2 2 0 0 1 2 2"/></symbol>
   </defs></svg>
   <div class="night" aria-hidden="true"><div id="stars"></div></div>
-  <main>
+  <main id="callView">
     <header>
-      <div class="wordmark"><svg aria-hidden="true"><use href="#spark"/></svg><span id="callKind">通话邀请</span></div>
+      <div class="wordmark"><svg aria-hidden="true"><use href="#spark"/></svg><span class="callName">Astra</span><span id="callKind">通话邀请</span></div>
       <button id="changeShot" type="button" aria-label="展示全身" aria-pressed="false" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4H9M15 4H20V9M20 15V20H15M9 20H4V15" stroke-linejoin="round"/><circle cx="12" cy="9" r="2.1"/><path d="M8.8 16c.4-3.7 6-3.7 6.4 0"/></svg><span id="shotLabel">全身</span>
       </button>
@@ -48,28 +49,34 @@
       </button>
       <button id="record" type="button" aria-haspopup="dialog" hidden><i aria-hidden="true"></i><span id="recordLabel">录制</span></button>
       <div class="time" id="clockBox" hidden><svg><use href="#clock"/></svg><span id="clockText"></span></div>
+      <button id="fullScreen" type="button" aria-label="进入全屏" title="进入全屏" aria-pressed="false" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h5V4m6 0v5h5m0 6h-5v5m-6 0v-5H4"/></svg>
+      </button>
     </header>
     <section class="sky">
-      <div class="dragonStage" aria-hidden="true">
-        <div class="halo"><svg><use href="#spark"/></svg><svg><use href="#spark"/></svg></div>
-        <canvas id="dragon" width="1" height="1"></canvas>
-      </div>
-      <div class="portrait" aria-hidden="true">
-        <div class="orbit"><svg class="glint"><use href="#spark"/></svg></div>
-        <div class="orbit secondary"></div>
-        <div class="ring"></div>
-        <div class="image"><svg><use href="#spark"/></svg><img id="avatar" hidden alt=""></div>
-        <svg class="glint near"><use href="#spark"/></svg>
-      </div>
-      <div id="viewfinder" hidden>
-        <video id="preview" playsinline muted autoplay aria-label="你正在分享的镜头"></video>
-        <canvas id="previewStill" width="1" height="1" aria-label="共享画面的单帧预览" hidden></canvas>
-        <span id="sharing" role="status">正在分享</span>
-        <button id="screenPreview" type="button" aria-controls="preview previewStill" aria-expanded="false" hidden>预览一帧</button>
-        <button id="topics" type="button" role="switch" aria-checked="true" aria-label="主动搭话" title="允许 Astra 在安静时主动聊一句">
-          <svg aria-hidden="true"><use href="#spark"/></svg><span id="topicsLabel">主动搭话</span><i aria-hidden="true"></i>
-        </button>
-        <button id="flip" aria-label="切换前后摄像头" title="切换镜头"><svg><use href="#flipGlyph"/></svg></button>
+      <div id="callPicture">
+        <div class="dragonStage" aria-hidden="true">
+          <div class="halo"><svg><use href="#spark"/></svg><svg><use href="#spark"/></svg></div>
+          <canvas id="dragon" width="1" height="1"></canvas>
+        </div>
+        <div class="portrait" aria-hidden="true">
+          <div class="orbit"><svg class="glint"><use href="#spark"/></svg></div>
+          <div class="orbit secondary"></div>
+          <div class="ring"></div>
+          <div class="image"><svg><use href="#spark"/></svg><img id="avatar" hidden alt=""></div>
+          <svg class="glint near"><use href="#spark"/></svg>
+        </div>
+        <div id="viewfinder" hidden>
+          <video id="preview" playsinline muted autoplay aria-label="你正在分享的镜头"></video>
+          <canvas id="previewStill" width="1" height="1" aria-label="共享画面的单帧预览" hidden></canvas>
+          <span id="sharing" role="status">正在分享</span>
+          <button id="screenPreview" type="button" aria-controls="preview previewStill" aria-expanded="false" hidden>预览一帧</button>
+          <button id="topics" type="button" role="switch" aria-checked="true" aria-label="主动搭话" title="允许 Astra 在安静时主动聊一句">
+            <svg aria-hidden="true"><use href="#spark"/></svg><span id="topicsLabel">主动搭话</span><i aria-hidden="true"></i>
+          </button>
+          <button id="flip" aria-label="切换前后摄像头" title="切换镜头"><svg><use href="#flipGlyph"/></svg></button>
+        </div>
       </div>
       <h1>Astra</h1>
       <div class="decor" aria-hidden="true"><i></i><svg><use href="#spark"/></svg><i></i></div>
@@ -77,6 +84,7 @@
       <div id="wave" aria-hidden="true"></div>
       <div id="captions" hidden>
         <div class="captionPanel">
+          <div class="captionHeading" aria-hidden="true"><svg><use href="#cc"/></svg>实时字幕</div>
           <div id="captionScroll" tabindex="0" role="log" aria-live="off" aria-label="本次通话字幕">
             <div id="captionText"></div>
           </div>

@@ -98,8 +98,9 @@ body[data-avatar] #viewfinder[data-source=camera] #preview{object-fit:contain}
     --stage:clamp(138px,100dvh - 320px - var(--rail-space) - var(--vc-space,0px),700px)}
   body[data-avatar][data-device=desktop][data-mode=active] #viewfinder[data-source=camera]{width:clamp(160px,20vw,268px);aspect-ratio:16/10;top:6%}
   body[data-avatar][data-device=desktop][data-mode=active] #viewfinder[data-source=camera] #sharing{font-size:12px;gap:6px;padding:4px 9px}
-  body[data-avatar][data-device=desktop]:has(#viewfinder[data-source=screen]:not([data-folded])) main{width:min(100%,1512px);padding-inline:3vw}
-  body[data-avatar][data-device=desktop] .sky:has(#viewfinder[data-source=screen]:not([data-folded])){
+  /* Let the wide call layout own the outer grid when its sidebar is available. */
+  body[data-avatar][data-device=desktop]:has(:where(#viewfinder)[data-source=screen]:not([data-folded])) main{width:min(100%,1512px);padding-inline:3vw}
+  body[data-avatar][data-device=desktop] .sky:has(:where(#viewfinder)[data-source=screen]:not([data-folded])){
     --side-height:clamp(192px,100dvh - 348px - var(--vc-space,0px),550px);
     --side-width:clamp(184px,24vw,358px);
     display:grid;justify-content:center;grid-template-columns:min(calc(100% - var(--side-width) - 14px),calc(var(--side-height)*16/9)) var(--side-width);
@@ -111,7 +112,7 @@ body[data-avatar] #viewfinder[data-source=camera] #preview{object-fit:contain}
   body[data-avatar][data-device=desktop] #viewfinder[data-source=screen]:not([data-folded]){grid-area:1/1;justify-self:end;width:100%}
   body[data-avatar][data-device=desktop]:has(#viewfinder[data-source=screen]:not([data-folded])) #recordNotice{
     top:auto;bottom:16px;left:auto;right:16px;transform:none;max-width:min(260px,18vw)}
-  body[data-avatar][data-device=desktop] .sky:has(#viewfinder[data-source=screen]:not([data-folded])) :is(#status,#captions,#play){grid-column:1/-1}
+  body[data-avatar][data-device=desktop] .sky:has(:where(#viewfinder)[data-source=screen]:not([data-folded])) :is(#status,#captions,#play){grid-column:1/-1}
 }
 @media(max-width:759px){
   body[data-avatar][data-device=desktop][data-mode=ready] .dragonStage{--stage:clamp(116px,100dvh - 540px,380px)}

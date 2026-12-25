@@ -20,21 +20,47 @@ function page(){
   const latest=el('captionLatest'),expand=el('captionExpand');
   shell.hidden=true;
   el('clockText').textContent='01:22';
-  let top=0;
+  let top=0,line=20,resize;
+  scroll.getBoundingClientRect=()=>({top:0});
   Object.defineProperties(scroll,{
+    clientWidth:{get:()=>line===20?600:340},
     clientHeight:{get:()=>shell.hasAttribute('data-expanded')?100:40},
-    scrollHeight:{get:()=>Math.max(scroll.clientHeight,list.children.length*20)},
+    scrollHeight:{get:()=>Math.max(scroll.clientHeight,list.children.length*line)},
     scrollTop:{get:()=>top,set:y=>{top=Math.max(0,Math.min(y,scroll.scrollHeight-scroll.clientHeight));}}
   });
-  const window={},document={getElementById:el,createElement:element};
+  const window={ResizeObserver:class{
+    constructor(fn){resize=fn;}
+    observe(target){assert.equal(target,scroll);}
+  }};
+  const document={getElementById:el,createElement(tag){
+    const node=element();
+    if(tag==='p')node.getBoundingClientRect=()=>{
+      const y=list.children.indexOf(node)*line-top;
+      return {top:y,bottom:y+line,height:line};
+    };
+    return node;
+  }};
   runInNewContext(readFileSync(new URL('../../web/call/live-captions.js',import.meta.url),'utf8'),{window,document});
   const cc=window.AstraCaptions();
   const send=(input,text,n,id=String(n))=>cc.fragment({type:'session.'+(input?'input':'output')+'_transcript.delta',
     delta:text,event_id:id,start_ms:n,end_ms:n+100});
   const rows=()=>list.children.map(p=>p.children.map(k=>k.textContent));
   cc.visible(true);
-  return {cc,send,scroll,latest,expand,shell,rows};
+  return {cc,send,scroll,latest,expand,shell,rows,reflow(height){line=height;resize();}};
 }
+test('moving captions between the bottom and sidebar preserves the sentence being read or follows live',()=>{
+  const {scroll,send,latest,reflow}=page();
+  for(let i=0;i<40;i++)send(i%2===0,'句'+i,i*300);
+  reflow(80);assert.equal(scroll.scrollTop,3160);
+  scroll.scrollTop=1700;scroll.onscroll(); // a quarter of the way through row 22
+  assert(!latest.hidden);
+  reflow(20);assert.equal(scroll.scrollTop,425);
+  send(true,'新的一句',13000);
+  reflow(80);assert.equal(scroll.scrollTop,1700);
+  assert(!latest.hidden);
+  latest.onclick();reflow(20);
+  assert(latest.hidden);assert.equal(scroll.scrollTop,780);
+});
 test('live fragments keep the beginning of a long turn, deduplicate events and correct delayed punctuation',()=>{
   const {cc,send,rows}=page();
   const initial='之前说到'.repeat(38);

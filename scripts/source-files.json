@@ -134,6 +134,7 @@
   "web/call/live-scene.js",
   "web/call/live-topics.js",
   "web/call/live-vc-client.js",
+  "web/call/live-wide.css",
   "web/call/live.css",
   "web/call/live.html",
   "web/studio/index.html",

@@ -613,8 +613,42 @@ for(let i=0;i<25;i++){
   bar.style.setProperty('--height',(4+(1-Math.abs(i-12)/12)*(6+10*Math.abs(Math.cos(i*.84))))+'px');
   $('wave').append(bar);bars.push(bar);
 }
+// Fullscreen belongs to the caller. Leave browser-level F11 and any
+// fullscreen session started outside this control alone on hangup.
+let callFullscreen=false;
+function syncFullscreen(){
+  const button=$('fullScreen'),on=document.fullscreenElement===document.documentElement;
+  if(!on)callFullscreen=false;
+  button.title=on?'退出全屏':'进入全屏';
+  button.setAttribute('aria-label',button.title);
+  button.setAttribute('aria-pressed',String(on));
+  show('fullScreen',desktop&&mode()==='active'&&document.fullscreenEnabled&&
+    typeof document.documentElement.requestFullscreen==='function');
+}
+function leaveFullscreen(){
+  if(callFullscreen&&document.fullscreenElement===document.documentElement)
+    document.exitFullscreen().catch(()=>{});
+  callFullscreen=false;
+}
+$('fullScreen').onclick=async()=>{
+  if(!desktop||mode()!=='active')return;
+  try{
+    if(document.fullscreenElement)await document.exitFullscreen();
+    else{
+      await document.documentElement.requestFullscreen();
+      callFullscreen=true;
+      if(mode()!=='active')leaveFullscreen();
+    }
+  }catch{
+    if(mode()==='active')statusLine('请按 F11 切换全屏');
+  }
+  syncFullscreen();
+};
+document.addEventListener('fullscreenchange',syncFullscreen);
+
 function setMode(m,msg){
   document.body.dataset.mode=m;
+  syncFullscreen();
   if(m==='ready'||m==='dialing'){
     const video=m==='ready'?cameraDefault:joinWithVideo;
     say('callKind',video?'视频通话':'语音通话');
@@ -665,6 +699,7 @@ function notifyStop(){
   fetch('/api/end',{method:'POST',headers:{'Content-Type':'application/json'},body,keepalive:true}).catch(()=>{});
 }
 function release(){
+  leaveFullscreen();
   pendingRecording='off';
   const recording=recorder?.end();
   ++serial;pendingRead?.abort();pendingRead=null;
