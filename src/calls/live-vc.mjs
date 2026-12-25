@@ -91,12 +91,14 @@ function needsTranslation(text){
 export function liveSubtitles({send,translate,signal,settle=1450,duration}){
   const maxCaptions=sessionBudget(300,duration);
   let group=0,pending='',last=-1,lastUser=-1,timer,minute=Date.now(),count=0,total=0;
-  let rows=[],running=0,ended=false;
+  let rows=[],running=0,ended=false,segment=0;
   const ids=new Set();
-  function paint(){
+  // Send a stable phrase ID so the call page can update translations in
+  // place, even after a long reply has left the short translation window.
+  function paint(row){
     if(ended||signal.aborted)return;
-    const text=rows.map(v=>v.zh||v.source).join('').slice(-122);
-    if(text)send({type:'subtitle',group,text});
+    const text=row.zh||row.source;
+    if(text)send({type:'subtitle',group,segment:row.id,text,revision:!!row.zh});
   }
   function flush(){
     clearTimeout(timer);
@@ -111,7 +113,7 @@ export function liveSubtitles({send,translate,signal,settle=1450,duration}){
     running++;
     Promise.resolve().then(()=>translate(raw,{signal,needJapanese:false,vcSubtitle:true})).then(r=>{
       if(ended||signal.aborted||!rows.includes(row)||typeof r?.out!=='string'||!r.out.trim()||r.out.length>240||sensitive(r.out))return;
-      row.zh=r.out.trim();paint();
+      row.zh=r.out.trim();paint(row);
     }).catch(()=>{}).finally(()=>running--);
   }
   function input(e){
@@ -129,11 +131,11 @@ export function liveSubtitles({send,translate,signal,settle=1450,duration}){
     }
     last=Math.max(last,e.end_ms);
     if(!pending){
-      rows.push({source:'',done:false});if(rows.length>3)rows.shift();
+      rows.push({id:++segment,source:'',done:false});if(rows.length>3)rows.shift();
     }
     pending+=e.delta.replace(/[\r\n\t]/g,' ');
     rows.at(-1).source=pending;
-    paint();clearTimeout(timer);
+    paint(rows.at(-1));clearTimeout(timer);
     // Live can stream "3." and "14" separately. Keep decimal points and
     // partial words together when preparing a translation in spaced scripts.
     const boundary=/[。！？!?]\s*$|[^\d]\.\s*$/u.test(pending);

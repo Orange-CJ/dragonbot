@@ -11,6 +11,8 @@
   <link rel="stylesheet" href="/avatar.css">
   <script defer src="/reactions.js"></script>
   <script defer src="/avatar.js"></script>
+  <script defer src="/captions.js"></script>
+  <script defer src="/preview.js"></script>
   <script defer src="/film.js"></script>
   <script defer src="/record.js"></script>
   <script defer src="/scene.js"></script>
@@ -61,7 +63,9 @@
       </div>
       <div id="viewfinder" hidden>
         <video id="preview" playsinline muted autoplay aria-label="你正在分享的镜头"></video>
+        <canvas id="previewStill" width="1" height="1" aria-label="共享画面的单帧预览" hidden></canvas>
         <span id="sharing" role="status">正在分享</span>
+        <button id="screenPreview" type="button" aria-controls="preview previewStill" aria-expanded="false" hidden>预览一帧</button>
         <button id="topics" type="button" role="switch" aria-checked="true" aria-label="主动搭话" title="允许 Astra 在安静时主动聊一句">
           <svg aria-hidden="true"><use href="#spark"/></svg><span id="topicsLabel">主动搭话</span><i aria-hidden="true"></i>
         </button>
@@ -71,7 +75,22 @@
       <div class="decor" aria-hidden="true"><i></i><svg><use href="#spark"/></svg><i></i></div>
       <p id="status" role="status">正在确认邀请…</p>
       <div id="wave" aria-hidden="true"></div>
-      <div id="captions" aria-live="off" hidden><p id="captionText"></p></div>
+      <div id="captions" hidden>
+        <div class="captionPanel">
+          <div id="captionScroll" tabindex="0" role="log" aria-live="off" aria-label="本次通话字幕">
+            <div id="captionText"></div>
+          </div>
+          <div class="captionTools">
+            <button id="captionExpand" type="button" aria-expanded="false" aria-controls="captionScroll" title="展开字幕" aria-label="展开字幕">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6m0-6-7 7M10 20H4v-6m0 6 7-7"/></svg>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10h-6V4m0 6 7-7M4 14h6v6m0-6-7 7"/></svg>
+            </button>
+            <button id="captionLatest" type="button" aria-controls="captionScroll" title="回到最新字幕" aria-label="回到最新字幕" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15m-6-6 6 6 6-6"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
       <button id="play" class="light" hidden>点这里播放声音</button>
     </section>
     <section class="controls">
@@ -118,7 +137,7 @@
           <button id="camera" class="round" aria-pressed="false" disabled><span><svg><use href="#cam"/></svg></span><b id="camText">开镜头</b></button>
           <button id="hangup" class="round"><span><svg><use href="#phone"/></svg></span><b id="endText">挂断</b></button>
           <button id="shareScreen" type="button" class="round" aria-pressed="false" aria-description="选择标签页、窗口或整个屏幕，不分享系统声音。共享画面不录入通话视频。" hidden disabled><span><svg aria-hidden="true"><use id="screenIcon" href="#displayGlyph"/></svg></span><b id="screenText">共享屏幕</b></button>
-          <button id="ccButton" class="round" aria-pressed="false"><span><svg><use href="#cc"/></svg></span><b>字幕</b></button>
+          <button id="ccButton" class="round" aria-pressed="false" aria-controls="captions"><span><svg><use href="#cc"/></svg></span><b>字幕</b></button>
         </div>
         <p id="liveNote" class="note"></p>
       </div>

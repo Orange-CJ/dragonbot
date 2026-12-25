@@ -51,8 +51,40 @@ h1{font:400 clamp(44px,6.7svh,63px)/1.07 Georgia,"Times New Roman",serif;letter-
 #wave i{display:block;width:3px;background:linear-gradient(#e7ebff,#b0abfc);height:4px;opacity:.76;border-radius:4px;transition:height 75ms ease}
 body:not([data-mode=active]) #wave i{animation:listen 3s ease-in-out infinite alternate;animation-delay:var(--delay)}
 @keyframes listen{from{height:3px;opacity:.35}to{height:var(--height);opacity:.96}}
-#captions{margin:9px 0 2px;max-width:356px;padding:13px 18px;text-align:left;width:100%;max-height:114px;overflow:auto;font-size:15px;line-height:1.65;background:#0d102773;border:1px solid #d0ccff24;border-radius:19px;overflow-wrap:anywhere}
-#captionText{white-space:pre-line}#captionText:empty:after{content:"开口说话，字幕就会出现";color:var(--dim)}
+/* The rail has a stable footprint. An expanded transcript opens upwards
+   over the picture without shifting the call controls or the camera track. */
+body{--cc-line:26px;--cc-rows:3;--cc-pad:6px;--cc-height:calc(var(--cc-line)*var(--cc-rows) + 2*var(--cc-pad) + 2px)}
+#captions{position:relative;flex:none;margin:9px 0 2px;width:min(100%,400px);height:var(--cc-height);text-align:left;font-size:15px;line-height:var(--cc-line)}
+.captionPanel{position:absolute;inset:auto 0 0;display:grid;grid-template-columns:minmax(0,1fr) 40px;
+  height:100%;padding:var(--cc-pad) 4px var(--cc-pad) 0;background:#0d102785;border:1px solid #d0ccff29;border-radius:18px}
+#captions[data-expanded]{z-index:6}
+#captions[data-expanded] .captionPanel{height:min(46dvh,454px);background:linear-gradient(157deg,#282a4dfc,#11132afc);
+  box-shadow:0 14px 68px #05051f6b;border-color:#d0ccff45}
+#captionScroll{min-height:0;overflow-y:auto;overscroll-behavior-y:contain;touch-action:pan-y pinch-zoom;
+  scrollbar-width:thin;scrollbar-color:#cdc8fc52 transparent;scrollbar-gutter:stable;border-radius:13px 3px 3px 13px}
+#captionScroll:focus-visible,.captionTools button:focus-visible{outline:2px solid #c9c9ff;outline-offset:-2px}
+#captions[data-expanded] #captionScroll{mask-image:linear-gradient(var(--cc-top,#000),#000 14px,#000 calc(100% - 14px),var(--cc-bottom,#000))}
+#captionScroll[data-scrolled]{--cc-top:transparent}
+#captions:has(#captionLatest:not([hidden])){--cc-bottom:transparent}
+#captionText{min-height:100%;display:flex;flex-direction:column;justify-content:center;padding:0 8px 0 13px}
+#captionText:empty:after{content:"开口说话，字幕就会出现";color:var(--dim);font-size:14px;text-align:center}
+#captionText p{display:grid;grid-template-columns:2.4em minmax(0,1fr);column-gap:8px;align-items:baseline;flex:none}
+#captionText b{font-size:.85em;line-height:1.25;font-weight:600;text-align:right;color:#c7beff}
+#captionText [data-speaker=user] b{color:#92e4d5}
+#captionText span{white-space:pre-wrap;overflow-wrap:anywhere}
+#captionText time{display:none;color:var(--dim);font-size:12px;line-height:1.25;font-variant-numeric:tabular-nums}
+.captionTools{display:flex;flex-direction:column;align-items:center;justify-content:space-between;min-height:0}
+.captionTools button{display:grid;place-items:center;position:relative;color:#d3d3ef;width:34px;height:34px;min-height:0;border-radius:12px}
+.captionTools button:hover{background:#ffffff12;color:#fff}
+.captionTools svg{width:17px;height:17px}
+#captionExpand[aria-expanded=false] svg+svg,#captionExpand[aria-expanded=true] svg:first-child{display:none}
+#captionLatest{background:#c5bdff22;color:#e6e6ff}
+#captionLatest[data-new]:after{position:absolute;right:4px;top:3px;content:"";width:6px;height:6px;border-radius:50%;background:#a1f4e7}
+@media(min-width:760px) and (min-height:581px){
+  body[data-device=desktop] #captionText p{grid-template-columns:2.6em minmax(0,1fr) auto;column-gap:13px}
+  body[data-device=desktop] #captionText time{display:block}
+  body[data-device=desktop] #captionText{padding-inline:17px 12px}
+}
 .controls{margin:0 auto;width:min(100%,348px);padding:7px 0}
 .preference,.setting{display:flex;align-items:center}
 .preference{justify-content:space-between;padding:0 5px;min-height:56px}
@@ -80,13 +112,13 @@ input:checked+.toggle{background:#8978eb}input:checked+.toggle:after{transform:t
 body[data-mode=ended] .ring{animation:none}
 body[data-mode=ended] #advice{text-wrap:balance;font-size:14px;line-height:1.7}
 @media (max-height:720px){:root{--portrait:min(43vw,23svh)}main{padding-top:max(12px,env(safe-area-inset-top));padding-bottom:max(13px,env(safe-area-inset-bottom))}.sky{padding:34px 0 6px}h1{font-size:40px;margin-top:33px}#wave{margin-top:3px;height:33px}.primary{min-height:54px;margin-top:14px}.decor{margin:1px 0 3px}.note{margin-top:10px}}
-@media (max-height:580px) and (orientation:landscape){:root{--portrait:min(34svh,174px)}main{width:min(900px,100%);display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr;gap:0 24px}header{grid-column:1/3}.sky{padding:18px 0 0}.decor{display:none}h1{font-size:35px;margin:22px 0 5px}.controls{align-self:center}.row{gap:6%}#captions{font-size:13px;max-height:65px}.glint{height:14px;width:14px}}
+@media (max-height:580px) and (orientation:landscape){:root{--portrait:min(34svh,174px)}main{width:min(900px,100%);display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto 1fr;gap:0 24px}header{grid-column:1/3}.sky{padding:18px 0 0}.decor{display:none}h1{font-size:35px;margin:22px 0 5px}.controls{align-self:center}.row{gap:6%}#captions{font-size:13px}.glint{height:14px;width:14px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}}
 body[data-mode=active]{--portrait:clamp(130px,min(50vw,23svh),230px)}
 body[data-mode=active] .sky{padding-top:clamp(34px,6svh,64px);padding-bottom:8px}
 body[data-mode=active] h1{margin-top:clamp(29px,4.7svh,54px)}
-@media (max-height:720px){body[data-mode=active]{--portrait:min(35vw,19svh)}body[data-mode=active] .sky{padding-top:29px}#captions{padding:8px 12px;max-height:78px;font-size:14px}}
-@media (max-height:610px){.sky{padding-top:27px}h1{font-size:33px;margin-top:26px}.note{margin-top:6px}#captions{max-height:58px}#during .round span{height:54px;width:54px}#during #hangup span{height:62px;width:62px}.decor{display:none}#status{padding-top:6px}}
+@media (max-height:720px){body{--cc-line:22px;--cc-pad:5px}body[data-mode=active]{--portrait:min(35vw,19svh)}body[data-mode=active] .sky{padding-top:29px}#captions{font-size:14px}}
+@media (max-height:610px){.sky{padding-top:27px}h1{font-size:33px;margin-top:26px}.note{margin-top:6px}body{--cc-line:25px;--cc-rows:2;--cc-pad:3px}#during .round span{height:54px;width:54px}#during #hangup span{height:62px;width:62px}.decor{display:none}#status{padding-top:6px}}
 @media (max-height:580px) and (orientation:landscape){body[data-mode=active]{--portrait:min(31svh,155px)}body[data-mode=active] .sky{padding-top:14px}body[data-mode=active] h1{margin-top:19px}}
 /* Call controls stay reachable even when the browser toolbar is expanded. */
 .language{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:3px;padding:4px;width:100%;border-radius:26px;background:#080b2370;border:1px solid #ffffff24}
@@ -133,8 +165,9 @@ body[data-device=desktop] #during .round:focus-visible{outline:2px solid #cbc8ff
 body[data-video=on] .portrait,body[data-video=on] .decor,body[data-video=on] h1,body[data-video=on] #wave{display:none}
 body[data-video=on] #status{margin-top:14px;font-size:15px}
 body[data-video=on] .sky{padding-top:12px}
-#captions{min-height:54px;scrollbar-width:none}
-#captionText{line-height:1.6}
+@media(max-height:610px){
+  .captionTools button{width:30px}
+}
 #liveNote{font-size:12px;letter-spacing:0}
 #play{background:#e0dfff17;border:1px solid #dddfff42;border-radius:20px;width:auto;margin-top:10px;padding:6px 20px}
 @media(max-height:760px){
@@ -180,7 +213,7 @@ body[data-mode=ready] h1{font-size:28px;margin-top:28px}
   body[data-mode=active] h1{font-size:28px;margin:23px 0 0}
   body[data-mode=active] #status{font-size:14px;padding-top:2px}
   body[data-mode=active] #wave{display:none}
-  #captions{margin-top:5px;padding:7px 11px}
+  #captions{margin-top:5px}
   #viewfinder{height:39svh}
 }
 
@@ -277,12 +310,19 @@ body[data-device=desktop] #status:empty{min-height:0}
   body[data-device=desktop] #recordPreference{margin:0}
   body[data-device=desktop] .primary{min-height:54px;margin-top:23px;font-size:17px}
   body[data-device=desktop] .controls{width:min(100%,420px)}
-  body[data-device=desktop] #captions{width:min(100%,680px);max-width:none;text-align:center;font-size:16px;max-height:clamp(68px,12vh,122px)}
+  body[data-device=desktop]{--cc-line:24px}
+  body[data-device=desktop] #captions{width:min(100%,680px);font-size:16px}
   body[data-device=desktop] #cameraNote{max-width:none;font-size:14px}
   body[data-device=desktop] .sky{min-width:0}
   body[data-device=desktop][data-video=on] .sky{padding:14px 0 10px}
   body[data-device=desktop] #viewfinder{height:clamp(216px - var(--vc-space,0px),100dvh - 390px - var(--vc-space,0px),660px);max-width:100%;width:auto;aspect-ratio:16/9}
   body[data-device=desktop][data-video=on] #status{margin-top:12px}
+}
+@media(min-width:760px) and (min-height:760px){
+  body[data-device=desktop]{--cc-line:28px}
+}
+@media(min-width:760px) and (min-height:940px){
+  body[data-device=desktop]{--cc-rows:4}
 }
 @media(min-width:760px) and (max-height:580px){
   body[data-device=desktop][data-mode=ready] main{padding-block:12px}
@@ -301,20 +341,40 @@ body[data-device=desktop] #status:empty{min-height:0}
 /* Put screen controls in a separate row so they never cover the shared text. */
 body[data-device=desktop] #viewfinder[data-source=screen]{
   --share-height:clamp(192px - var(--vc-space,0px),100dvh - 346px - var(--vc-space,0px),550px);
-  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:44px auto;align-items:center;
+  display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-rows:44px auto;align-items:center;
   width:min(100%,calc(var(--share-height)*16/9));height:auto;aspect-ratio:auto;flex-shrink:0;
   border-radius:18px;background:linear-gradient(110deg,#161e37,#282843)
 }
-body[data-device=desktop] .sky:has(#captions:not([hidden])) #viewfinder[data-source=screen]{--share-height:clamp(177px - var(--vc-space,0px),100dvh - 414px - var(--vc-space,0px),550px)}
-#viewfinder[data-source=screen] #preview{grid-area:2/1/3/3;min-width:0;min-height:0;aspect-ratio:16/9;width:100%;height:auto;transform:none;background:#080b16}
+body[data-device=desktop] .sky:has(#captions:not([hidden])) #viewfinder[data-source=screen]{--share-height:clamp(150px,100dvh - 344px - var(--cc-height) - var(--vc-space,0px),550px)}
+#viewfinder[data-source=screen] :is(#preview,#previewStill){grid-area:2/1/3/-1;min-width:0;min-height:0;aspect-ratio:16/9;width:100%;height:auto;object-fit:contain;transform:none;background:#080b16}
+/* Keep the source decoding even when it is not painted into the shared page. */
+#viewfinder[data-source=screen]:is([data-folded],[data-still]) #preview{
+  position:absolute;inset:0;grid-area:auto;opacity:0;pointer-events:none;width:2px;height:2px}
+body[data-device=desktop] #viewfinder[data-source=screen][data-folded]{
+  grid-template-rows:44px;width:min(100%,420px);border-radius:24px;background:#141630a1}
+body[data-device=desktop]:not([data-avatar]) .sky:has(#viewfinder[data-folded]) .portrait{
+  display:block;margin:3vh 0 5vh}
+#viewfinder[data-still]:after{content:"单帧预览";grid-area:2/1/3/-1;align-self:end;justify-self:end;z-index:1;
+  color:#f2f2ff;background:#13152cdc;border:1px solid #ffffff30;border-radius:15px;margin:9px;padding:4px 11px;font-size:12px}
+#screenPreview{grid-area:1/2;min-height:32px;padding:0 10px;color:#e2dfff;background:#a19bed1e;border-radius:18px;white-space:nowrap;font-size:13px}
+#screenPreview:hover{background:#c2bdff33}
+#screenPreview:focus-visible{outline-offset:0}
 #viewfinder[data-source=screen] #sharing,#viewfinder[data-source=screen] #topics{position:static;border:none;background:none;backdrop-filter:none;white-space:nowrap}
 #viewfinder[data-source=screen] #sharing{grid-area:1/1;justify-self:start;padding-left:15px;color:#d5fff5;font-size:13px}
-#viewfinder[data-source=screen] #topics{grid-area:1/2;padding:0 14px;height:36px;font-size:13px;color:#e6e6ff}
+#viewfinder[data-source=screen] #topics{grid-area:1/3;padding:0 14px;height:36px;font-size:13px;color:#e6e6ff}
 #viewfinder[data-source=screen] #topics:hover{background:#e1e1ff10}
 #viewfinder[data-source=screen] #topics:focus-visible{outline-offset:-4px}
-@media(max-width:374px){
-  #viewfinder[data-source=screen] #sharing,#viewfinder[data-source=screen] #topics{font-size:12px;padding-inline:10px}
+#viewfinder[data-source=screen]{container-type:inline-size}
+@container (max-width:350px){
+  #viewfinder[data-source=screen] :is(#sharing,#topics,#screenPreview){font-size:12px;padding-inline:7px;gap:5px}
   #viewfinder[data-source=screen] #topics svg{display:none}
+}
+@container (max-width:280px){
+  #viewfinder[data-source=screen] #sharing{font-size:0;gap:0;padding-inline:8px 2px}
+}
+@container (max-width:185px){
+  #viewfinder[data-source=screen] #topics span{display:none}
+  #viewfinder[data-source=screen] #topics svg{display:block;width:14px}
 }
 
 /* The native voice switch moves above the in-call controls on pickup. */

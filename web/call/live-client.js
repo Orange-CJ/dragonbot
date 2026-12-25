@@ -14,7 +14,7 @@ let token=location.hash.slice(1),control='',localStream,pc,events,ctx,source,ana
 let expiry=0,deadline=0,started=0,beat=0,countdown,timeout,beatTimer,redeemed=false;
 let serial=0,muted=false,captions=false,imageUrl='';
 let actor=null;
-const subtitles=new Map();
+const subtitles=window.AstraCaptions();
 
 // Only the device and this one call's local worker hold the media relay key.
 const curve={name:'ECDH',namedCurve:'P-256'};
@@ -33,11 +33,11 @@ async function derive(own,pub){
   const remote=await crypto.subtle.importKey('raw',bytes64(pub),curve,false,[]);
   return crypto.subtle.deriveKey({name:'ECDH',public:remote},own.privateKey,{name:'AES-GCM',length:256},false,['encrypt','decrypt']);
 }
-let hybrid=false,liveLocal=false,captionId='',warming,warmReady=false,relayKey,rx=0,lastHeard=-1,acceptedEnd=-1,localAudio,localPending,pendingRead;
+let hybrid=false,liveLocal=false,warming,warmReady=false,relayKey,rx=0,lastHeard=-1,acceptedEnd=-1,localAudio,localPending,pendingRead;
 let cameraSlot,camTrack,camRequest=0,camEpoch=0,lens='user',camBusy='',sharing=false;
-let videoSource='',pendingVideo=null;
+let videoSource='',pendingVideo=null,sharePreview;
 let cameraDefault=false,joinWithVideo=false;
-let phaseHint='',camProblem='',userCaption='',replyCaption='',lastInput=0,playingId='';
+let phaseHint='',camProblem='',playingId='';
 let topicClock,micLevel,remoteLevel,topicBusy=false,liveCue=null;
 let converted=false,vcStream=null,vcVoice='',vcOriginal=true,vcAvailable=false,vcLoading=null,vcPub='';
 let nativeTrack,captionChoice=false,vcProblem=false;
@@ -176,7 +176,7 @@ $('topics').onclick=()=>{
 const choices=[['chooseZh','zh'],['chooseJa','ja'],['chooseNative','native']];
 let selection='native',warmTarget='',warmRevision=0;
 const recorder=window.AstraRecorder?.(()=>({ctx,localStream,hybrid,localAudio,remote:speaker.srcObject,muted,captions,demo,
-  actor,
+  actor,liveCaption:subtitles.liveText,
   track:demo?camTrack:null,
   sharing:(videoSource==='camera'||demo&&videoSource==='screen')&&sharing&&camTrack?.readyState==='live'&&!camTrack.muted}));
 let offeredRecording='off',pendingRecording='off',canRecordVideo=false;
@@ -317,6 +317,7 @@ function retire(track){
   track.stop();
 }
 function clearPreview(){
+  sharePreview?.clear();
   retire(camTrack);camTrack=null;videoSource='';
   const v=$('preview');
   v.pause();v.srcObject=null;delete v.dataset.facing;
@@ -344,6 +345,7 @@ function videoEnded(track){
 }
 function videoMuted(track){
   if(track!==camTrack)return;
+  sharePreview?.update();
   recorder?.sourceChanged();
   if(videoSource==='camera'&&!demo){
     if(document.visibilityState==='hidden')stopCamera('',false,camBusy==='screen');
@@ -400,7 +402,9 @@ async function openVideo(kind,desired=lens,flip=false){
     view.setAttribute('aria-label',screen?'你正在共享的屏幕':'你正在分享的镜头');
     view.muted=true;view.srcObject=new MediaStream([track]);
     sharing=true;camBusy='';camProblem='';document.body.dataset.video='on';
-    $('viewfinder').dataset.source=kind;show('viewfinder',true);
+    $('viewfinder').dataset.source=kind;
+    sharePreview?.use(screen?track:null);
+    show('viewfinder',true);
     recorder?.sourceChanged();
     if(desktop)document.title=screen?'正在共享屏幕 · Astra':'Astra · 视频通话';
     reportSharing(!screen||!track.muted);note();voiceStatus();
@@ -473,14 +477,9 @@ async function sendFrame(event,own){
   if(live())await post('frame',{control,ticket:event.ticket,version,packet},4500).catch(()=>{});
 }
 
-function localCaptions(){
-  if(!hybrid||!captions)return;
-  say('captionText',[userCaption&&'你　'+userCaption,replyCaption&&'Astra　'+replyCaption].filter(Boolean).join('\n'));
-  $('captions').scrollTop=$('captions').scrollHeight;
-}
 function stopReply(){
   actor?.phase('stop');
-  playingId=captionId='';localPending=null;
+  playingId='';localPending=null;
   if(localAudio){
     localAudio.onended=null;
     try{localAudio.stop();localAudio.disconnect();}catch{}
@@ -494,22 +493,18 @@ function caller(e){
     // reply subtitle arrives. Keep both sides of an overlap visible.
     if(!Number.isFinite(e.end_ms)||!Number.isFinite(e.start_ms)||e.end_ms<lastHeard||
       typeof e.delta!=='string'||!e.delta||e.delta.length>500)return;
-    if(lastHeard<0||e.start_ms-lastHeard>1700||Date.now()-lastInput>2300)userCaption=replyCaption='';
-    lastHeard=e.end_ms;lastInput=Date.now();
-    userCaption=(userCaption+e.delta).trimStart().slice(-110);
-    localCaptions();if(!playingId)voiceStatus('在听呢');
+    lastHeard=e.end_ms;
+    subtitles.fragment(e);if(!playingId)voiceStatus('在听呢');
     return;
   }
   if(!hybrid||!e.delta||!Number.isFinite(e.end_ms))return;
   // Raw WebRTC transcripts can include acknowledgments, speaker bleed and
   // noise. During playback only the confirmed sideband event can take over.
   if(playingId||localPending||e.end_ms<=acceptedEnd||e.end_ms<lastHeard-1100)return;
+  subtitles.fragment(e);
   if(!/[\p{L}\p{N}]/u.test(e.delta))return;
-  captionId='';
-  if(replyCaption||e.start_ms-lastHeard>1700||Date.now()-lastInput>2300)userCaption='';
-  lastHeard=Math.max(lastHeard,e.end_ms);lastInput=Date.now();
-  replyCaption='';userCaption=(userCaption+e.delta).slice(-110);
-  localCaptions();voiceStatus('在听呢');
+  lastHeard=Math.max(lastHeard,e.end_ms);
+  voiceStatus('在听呢');
 }
 async function speakLocal(m){
   const own=serial;
@@ -543,7 +538,7 @@ async function speakLocal(m){
       actor?.phase('stop');
       void action({action:'played',id:m.id});
     };
-    node.start();liveCue=null;topics.speaking();captionId=m.id;replyCaption=m.zh;localCaptions();voiceStatus('正在说话');
+    node.start();liveCue=null;topics.speaking();subtitles.phrase(m.id,m.zh);voiceStatus('正在说话');
     actor?.speak(m);
     void action({action:'began',id:m.id});
   }catch{
@@ -559,7 +554,7 @@ function handleLocal(m,own){
   switch(m.type){
     case 'frame':if(!liveLocal){void sendFrame(m,own);if(!m.topic)voiceStatus('让我看看…');}break;
     case 'subtitle':
-      if(liveLocal&&captionId&&captionId===m.id){replyCaption=m.zh;localCaptions();}
+      if(liveLocal)subtitles.phrase(m.id,m.zh,true);
       break;
     case 'speak':
       // A Live transcript can arrive well before local TTS. Keep the offer
@@ -573,9 +568,8 @@ function handleLocal(m,own){
       if(typeof m.heard==='string'&&Number.isFinite(m.end)){
         acceptedEnd=Math.max(acceptedEnd,m.end);
         if(overlap||m.end>=lastHeard){
-          lastHeard=m.end;lastInput=Date.now();userCaption=m.heard;
+          lastHeard=m.end;subtitles.confirm(m.heard,m.end,overlap);
         }
-        replyCaption='';localCaptions();
       }
       voiceStatus('在听呢');break;
     }
@@ -628,7 +622,7 @@ function setMode(m,msg){
   say('liveNote','');
   show('before',m==='ready');show('during',m==='dialing'||m==='active');
   show('after',m==='ended');show('clockBox',m==='ready'||m==='active');
-  show('captions',m==='active'&&captions);show('copyLink',!desktop&&m==='ready'&&embedded);
+  subtitles.visible(m==='active'&&captions);show('copyLink',!desktop&&m==='ready'&&embedded);
   $('mute').disabled=$('ccButton').disabled=m!=='active';
   $('camera').disabled=true;show('shareScreen',false);$('shareScreen').disabled=true;show('cameraNote',false);
   say('endText',m==='active'?'挂断':'取消');
@@ -676,7 +670,7 @@ function release(){
   ++serial;pendingRead?.abort();pendingRead=null;
   vcLoading=null;vcPub='';nativeTrack=null;
   if(vcStream){vcStream.close();vcStream=null;localAudio=null;}
-  joinWithVideo=false;stopCamera('',true);cameraSlot=null;stopReply();relayKey=null;rx=0;lastHeard=acceptedEnd=-1;userCaption=replyCaption=phaseHint='';
+  joinWithVideo=false;stopCamera('',true);cameraSlot=null;stopReply();relayKey=null;rx=0;lastHeard=acceptedEnd=-1;phaseHint='';
   clearTimeout(timeout);clearTimeout(beatTimer);cancelAnimationFrame(raf);
   localStream?.getTracks().forEach(t=>t.stop());localStream=null;
   if(events)events.onmessage=events.onclose=null;
@@ -690,7 +684,7 @@ function release(){
   // finish before closing the audio clock. Never wait to release the mic.
   if(audio)Promise.resolve(recording).then(()=>audio.close()).catch(()=>{});
   wake?.release().catch(()=>{});wake=null;
-  show('play',false);subtitles.clear();say('captionText','');
+  show('play',false);subtitles.clear();
   document.body.style.removeProperty('--level');
   bars.forEach(b=>b.style.removeProperty('height'));
 }
@@ -812,8 +806,8 @@ function restoreNative(problem=false){
   converted=hybrid=liveLocal=false;
   localAudio=null;relayKey=null;
   if(wasLocal){
-    playingId=phaseHint=replyCaption=userCaption='';
-    subtitles.clear();say('captionText','');show('play',false);
+    playingId=phaseHint='';
+    subtitles.resetStream();show('play',false);
     if(nativeTrack?.readyState==='live')remote({track:nativeTrack});
     if(mode()==='active')watchQuiet();
   }
@@ -830,7 +824,7 @@ async function connectConverter(own,keys,result){
   showSourceVoice(result.conversionVoice);
   const relay=vcStream=window.AstraVoiceStream({ctx,key,control,desktop,
     onSource:(original,busy)=>{if(own===serial&&relay===vcStream)updateOutput(original,busy);},
-    subtitle:text=>{if(own===serial&&relay===vcStream){replyCaption=text;localCaptions();}},
+    subtitle:(text,id,revision)=>{if(own===serial&&relay===vcStream)subtitles.phrase(id,text,revision);},
     activity:talking=>{
       if(own!==serial||relay!==vcStream)return;
       playingId=talking?'vc':'';
@@ -853,8 +847,8 @@ async function connectConverter(own,keys,result){
     show('play',false);
     if(!captionChoice)captions=true;
     $('ccButton').setAttribute('aria-pressed',String(captions));
-    show('captions',captions);
-    localCaptions();watchQuiet();updateOutput();
+    subtitles.resetStream();subtitles.visible(captions);
+    watchQuiet();updateOutput();
   }
 }
 async function startConversion(){
@@ -916,15 +910,7 @@ function onEvent({data}){
     if(converted&&!playingId&&typeof e.delta==='string'&&/[\p{L}\p{N}]/u.test(e.delta))topics.caller();
     caller(e);
   }}
-  else if(captions&&['session.input_transcript.delta','session.output_transcript.delta'].includes(e.type)&&typeof e.delta==='string'){
-    const who=e.type==='session.input_transcript.delta'?'你':'Astra';
-    const last=subtitles.get(who);
-    const old=last&&e.start_ms-last.end<1700?last.text:'';
-    subtitles.set(who,{end:e.end_ms,text:(old+e.delta).slice(-95)});
-    say('captionText',[...subtitles].filter(([,s])=>e.end_ms-s.end<4800)
-      .map(([person,s])=>person+'　'+s.text.trim()).join('\n'));
-    $('captions').scrollTop=$('captions').scrollHeight;
-  }
+  else if(captions)subtitles.fragment(e);
 }
 async function ice(peer){
   await peer.setLocalDescription(await peer.createOffer());
@@ -1080,9 +1066,8 @@ $('mute').onclick=()=>{
 $('ccButton').onclick=()=>{
   captionChoice=true;
   captions=!captions;
-  subtitles.clear();say('captionText','');
   $('ccButton').setAttribute('aria-pressed',String(captions));
-  show('captions',captions);localCaptions();
+  subtitles.visible(captions);
 };
 $('copyLink').onclick=async()=>{
   if(desktop||redeemed||!token)return;
@@ -1114,6 +1099,7 @@ document.addEventListener('visibilitychange',()=>{
 window.addEventListener('pageshow',tick);
 function desktopLayout(lifetime){
   desktop=true;
+  sharePreview=window.AstraSharePreview();
   document.body.dataset.device='desktop';
   document.title=cameraDefault?'Astra · 视频通话':'Astra · 语音通话';
   fallback='想再聊，回到 Astra 的「通话中心」就好。';

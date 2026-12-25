@@ -108,6 +108,19 @@ test('late subtitle translations never replace a more recent reply and a duplica
   const len=sent.length;ctrl.abort();cc.output(sentence('おはよう。',1600,2400));cc.close();
   assert.equal(sent.length,len);
 });
+test('a late translated VC clause carries the original segment ID, including after the next line starts',async()=>{
+  const seen=[];
+  let finish;
+  const cc=liveSubtitles({signal:new AbortController().signal,send:p=>seen.push(p),
+    translate:()=>new Promise(resolve=>{finish=resolve;})});
+  cc.output(sentence('おは',0,100));cc.output(sentence('よう。',110,300));
+  cc.output(sentence('第二句。',310,530));
+  await tick();finish({out:'早上好。'});await tick();
+  assert.deepEqual(seen.map(p=>[p.segment,p.text,p.revision]),[
+    [1,'おは',false],[1,'おはよう。',false],[2,'第二句。',false],[1,'早上好。',true]
+  ]);
+  cc.close();
+});
 test('a single VC call shows Chinese directly and translates other languages without pinning a source',async()=>{
   const translations=[],shown=[];
   const cc=liveSubtitles({signal:new AbortController().signal,send:m=>shown.push(m.text),

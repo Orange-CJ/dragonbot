@@ -80,35 +80,42 @@ body[data-avatar] #viewfinder[data-source=camera] #flip svg{width:20px}
 body[data-avatar] #viewfinder[data-source=camera] #preview{object-fit:contain}
 @media(min-width:760px){
   body[data-avatar] #record:not([hidden]){margin-right:9px}
-  body[data-avatar][data-full-body][data-device=desktop][data-mode=active] .sky:not(:has(#viewfinder[data-source=screen])) .dragonStage{
+  body[data-avatar][data-full-body][data-device=desktop][data-mode=active] .sky:not(:has(#viewfinder[data-source=screen]:not([data-folded]))) .dragonStage{
     --stage:clamp(184px,100dvh - 375px - var(--vc-space,0px),758px)}
-  body[data-avatar][data-full-body][data-device=desktop][data-mode=active] .sky:not(:has(#viewfinder[data-source=screen])):has(#captions:not([hidden])) .dragonStage{
+  body[data-avatar][data-full-body][data-device=desktop][data-mode=active] .sky:not(:has(#viewfinder[data-source=screen]:not([data-folded]))):has(#captions:not([hidden])) .dragonStage{
     --stage:clamp(157px,100dvh - 469px - var(--vc-space,0px),680px)}
   body[data-avatar][data-device=desktop][data-mode=ready] .sky{padding-block:0}
   body[data-avatar][data-device=desktop][data-mode=ready] .dragonStage{--stage:clamp(250px,min(65dvh,47vw),610px)}
   body[data-avatar][data-device=desktop][data-mode=ready] h1{margin-top:-.55em;font-size:clamp(43px,min(5.2vw,7.1vh),74px)}
   body[data-avatar][data-device=desktop][data-mode=active] .dragonStage{--stage:clamp(210px,100dvh - 347px,780px)}
-  body[data-avatar][data-device=desktop][data-mode=active] .sky:has(#captions:not([hidden])) .dragonStage{--stage:clamp(186px,100dvh - 448px,700px)}
+  body[data-avatar][data-device=desktop][data-mode=active] .sky:has(#captions:not([hidden])) .dragonStage{
+    --stage:clamp(150px,min(100dvh - 448px,100dvh - 305px - var(--cc-height) - var(--vc-space,0px)),700px)}
+  body[data-avatar][data-device=desktop][data-mode=active] .sky:has(#viewfinder[data-folded]){
+    --rail-space:0px}
+  body[data-avatar][data-device=desktop][data-mode=active] .sky:has(#viewfinder[data-folded]):has(#captions:not([hidden])){
+    --rail-space:calc(var(--cc-height) + 12px)}
+  body[data-avatar][data-device=desktop][data-mode=active] .sky:has(#viewfinder[data-folded]) .dragonStage{
+    --stage:clamp(138px,100dvh - 320px - var(--rail-space) - var(--vc-space,0px),700px)}
   body[data-avatar][data-device=desktop][data-mode=active] #viewfinder[data-source=camera]{width:clamp(160px,20vw,268px);aspect-ratio:16/10;top:6%}
   body[data-avatar][data-device=desktop][data-mode=active] #viewfinder[data-source=camera] #sharing{font-size:12px;gap:6px;padding:4px 9px}
-  body[data-avatar][data-device=desktop]:has(#viewfinder[data-source=screen]) main{width:min(100%,1512px);padding-inline:3vw}
-  body[data-avatar][data-device=desktop] .sky:has(#viewfinder[data-source=screen]){
+  body[data-avatar][data-device=desktop]:has(#viewfinder[data-source=screen]:not([data-folded])) main{width:min(100%,1512px);padding-inline:3vw}
+  body[data-avatar][data-device=desktop] .sky:has(#viewfinder[data-source=screen]:not([data-folded])){
     --side-height:clamp(192px,100dvh - 348px - var(--vc-space,0px),550px);
     --side-width:clamp(184px,24vw,358px);
     display:grid;justify-content:center;grid-template-columns:min(calc(100% - var(--side-width) - 14px),calc(var(--side-height)*16/9)) var(--side-width);
     align-content:center;justify-items:center;column-gap:14px}
-  body[data-avatar][data-device=desktop] .sky:has(#viewfinder[data-source=screen]):has(#captions:not([hidden])){
-    --side-height:clamp(174px,100dvh - 422px - var(--vc-space,0px),550px)}
-  body[data-avatar][data-device=desktop] .sky:has(#viewfinder[data-source=screen]) .dragonStage{
-    --stage:clamp(160px,min(28vw,100dvh - 352px),450px);grid-area:1/2;width:100%}
-  body[data-avatar][data-device=desktop] #viewfinder[data-source=screen]{grid-area:1/1;justify-self:end;width:100%}
-  body[data-avatar][data-device=desktop]:has(#viewfinder[data-source=screen]) #recordNotice{
+  body[data-avatar][data-device=desktop] .sky:has(#viewfinder[data-source=screen]:not([data-folded])):has(#captions:not([hidden])){
+    --side-height:clamp(146px,100dvh - 350px - var(--cc-height) - var(--vc-space,0px),550px)}
+  body[data-avatar][data-device=desktop] .sky:has(#viewfinder[data-source=screen]:not([data-folded])) .dragonStage{
+    --stage:clamp(150px,min(28vw,var(--side-height) + 40px),450px);grid-area:1/2;width:100%}
+  body[data-avatar][data-device=desktop] #viewfinder[data-source=screen]:not([data-folded]){grid-area:1/1;justify-self:end;width:100%}
+  body[data-avatar][data-device=desktop]:has(#viewfinder[data-source=screen]:not([data-folded])) #recordNotice{
     top:auto;bottom:16px;left:auto;right:16px;transform:none;max-width:min(260px,18vw)}
-  body[data-avatar][data-device=desktop] .sky:has(#viewfinder[data-source=screen]) :is(#status,#captions,#play){grid-column:1/-1}
+  body[data-avatar][data-device=desktop] .sky:has(#viewfinder[data-source=screen]:not([data-folded])) :is(#status,#captions,#play){grid-column:1/-1}
 }
 @media(max-width:759px){
   body[data-avatar][data-device=desktop][data-mode=ready] .dragonStage{--stage:clamp(116px,100dvh - 540px,380px)}
-  body[data-avatar][data-mode=active] .sky:has(#viewfinder[data-source=screen]) .dragonStage{--stage:clamp(115px,100dvh - 660px,250px)}
+  body[data-avatar][data-mode=active] .sky:has(#viewfinder[data-source=screen]:not([data-folded])) .dragonStage{--stage:clamp(115px,100dvh - 660px,250px)}
   body[data-avatar][data-mode=active][data-video=on] .sky:has(#viewfinder[data-source=camera]) .dragonStage{margin-left:-12%}
   body[data-avatar][data-mode=ready] .dragonStage{--stage:clamp(141px,100dvh - 436px,410px)}
   body[data-avatar][data-mode=ready]:has(#vcOutput:not([hidden])) .dragonStage{--stage:clamp(135px,100dvh - 492px,380px)}
@@ -117,5 +124,7 @@ body[data-avatar] #viewfinder[data-source=camera] #preview{object-fit:contain}
 @media(max-height:580px) and (orientation:landscape){
   body[data-avatar] .sky .dragonStage{--stage:clamp(90px,100dvh - 160px,385px)!important}
   body[data-avatar][data-mode=active] .sky:has(#captions:not([hidden])) .dragonStage{--stage:clamp(90px,100dvh - 241px,330px)!important}
+  body[data-avatar][data-mode=active] .sky:has(#viewfinder[data-folded]) .dragonStage{--stage:clamp(90px,100dvh - 258px,330px)!important}
+  body[data-avatar][data-device=desktop] .sky:has(#viewfinder[data-source=screen]:not([data-folded])){--side-width:clamp(100px,14vw,180px)}
 }
 @media(max-width:360px){#appearance{font-size:13px;padding-inline:8px;gap:3px;margin-right:6px}#appearance svg{display:none}}

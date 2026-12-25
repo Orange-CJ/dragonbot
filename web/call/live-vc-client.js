@@ -106,7 +106,8 @@ window.AstraVoiceStream=function({ctx,key,control,desktop,subtitle,activity,bloc
     }
     if(msg.type==='pcm')schedule(msg.pcm,msg.original===true);
     else if(msg.type==='source'&&typeof msg.original==='boolean')confirm(msg.original);
-    else if(msg.type==='subtitle'&&typeof msg.text==='string')subtitle(msg.text);
+    else if(msg.type==='subtitle'&&typeof msg.text==='string'&&Number.isSafeInteger(msg.segment))
+      subtitle(msg.text,msg.segment,msg.revision===true);
   }
   function connect(){
     if(closed)return;

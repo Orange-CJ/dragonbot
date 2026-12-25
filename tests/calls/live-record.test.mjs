@@ -135,6 +135,21 @@ function recorderPage(source={},device='desktop'){
     }};
 }
 
+test('the recording follows the live caption while earlier lines are on screen and respects the caption switch',async()=>{
+  let words='你　刚才那句话呢？';
+  const source={captions:true,liveCaption:()=>words};
+  const page=recorderPage(source);
+  page.ui.captions={hidden:false};
+  page.ui.captionText={textContent:'正在回看的旧字幕'};
+  await page.start('film');
+  assert.equal(page.frame.caption,words);
+  words='Astra　往上翻就能看见。';
+  page.recorder.sourceChanged();assert.equal(page.frame.caption,words);
+  source.captions=false;page.recorder.sourceChanged();assert.equal(page.frame.caption,'');
+  source.captions=true;page.ui.captions.hidden=true;page.recorder.sourceChanged();assert.equal(page.frame.caption,'');
+  await page.recorder.end();
+});
+
 test('a fast native pickup still uses the preloading audio worklet for automatic recording',async()=>{
   const page=recorderPage({hybrid:false});
   let ready;

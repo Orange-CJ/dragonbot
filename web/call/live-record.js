@@ -274,7 +274,7 @@ window.AstraRecorder=function(read){
         const showing=s.sharing&&(job.demo||document.visibilityState==='visible')&&!el('viewfinder').hidden;
         return {sharing:showing,frame:showing?job.frame:null,dragon:s.actor?.film()??null,
           elapsed:(performance.now()-job.at)/1000,clock:el('clockText').textContent,muted:s.muted,level:job.level(),
-          caption:s.captions&&!el('captions').hidden?el('captionText').textContent:''};
+          caption:s.captions&&!el('captions').hidden?s.liveCaption?.()||'':''};
       }});
     let sink,recorder,closed=false,stopped=false,complete;
     const chunks=[];
