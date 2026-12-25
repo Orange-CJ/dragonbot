@@ -3,6 +3,8 @@
 $script:profileSync=$false
 $script:profileDraft=$null
 $script:profileLookup=$null
+$script:catalogDue=$null
+$script:chatCount=0
 $script:profileModels=@()
 $script:profileAvatars=@()
 function Set-CompanionMessage([string]$text,[bool]$problem=$false){
@@ -18,6 +20,7 @@ function Confirm-OtherWork {
     return [Windows.MessageBox]::Show($window,'其他伙伴还有通话或任务正在进行。退出会一起中断，确定退出吗？','伙伴管理','YesNo','Question','No') -eq 'Yes'
 }
 function Stop-CompanionLookup {
+    $script:catalogDue=$null
     $proc=$script:profileLookup.process
     $script:profileLookup=$null
     if($proc){
@@ -25,7 +28,7 @@ function Stop-CompanionLookup {
         $proc.Dispose()
     }
     $uiCompanionFetch.IsEnabled=$true
-    $uiCompanionFetch.Content='读取模型'
+    $uiCompanionFetch.Content=if($uiCompanionProtocol.SelectedItem.Tag -eq 'openai'){'刷新列表'}else{'读取模型'}
 }
 function Start-CompanionHelper($request){
     $exe=Find-Runtime
@@ -66,6 +69,10 @@ function Invoke-LocalCompanionCheck($request){
     }
 }
 function Complete-CompanionLookup {
+    if($script:catalogDue -and [datetime]::UtcNow -ge $script:catalogDue){
+        $script:catalogDue=$null
+        Request-CompanionModels $true
+    }
     $job=$script:profileLookup
     if(!$job){return}
     if(!$job.task.IsCompleted -and [datetime]::UtcNow -lt $job.until){return}
@@ -73,15 +80,19 @@ function Complete-CompanionLookup {
         if(!$job.task.IsCompleted -or !$job.task.Result){throw 'timeout'}
         $result=$job.task.Result|ConvertFrom-Json
         if($result.error -eq 'auth'){
-            Set-CompanionMessage '服务拒绝了密钥。请检查密钥及其模型列表权限。' $true
+            $uiCompanionCatalogHint.Text='请检查密钥和列表权限，也可以直接填写模型 ID。'
         }elseif(!$result.ids){
-            Set-CompanionMessage '未能读取列表。请检查地址和接口，也可以手填模型 ID。' $true
+            $uiCompanionCatalogHint.Text='未读到模型，请检查接口或直接填写模型 ID。'
         }else{
             $script:profileModels=@($result.ids)
-            Show-CompanionModels
-            Set-CompanionMessage "读到 $($script:profileModels.Count) 个模型。请选择支持聊天的模型。"
+            $script:chatCount=[int]$result.chatCount
+            $uiCompanionCatalogHint.Text=if($script:chatCount -and $script:chatCount -lt $script:profileModels.Count){
+                "共 $($script:profileModels.Count) 个模型，优先显示 $($script:chatCount) 个聊天候选。可直接填写模型 ID。"
+            }else{"共 $($script:profileModels.Count) 个模型。请选择支持聊天的模型，或直接填写 ID。"}
+            if($job.expand){Show-CompanionModels}
+            elseif($uiCompanionModelChoices.Visibility -eq 'Visible'){Update-CompanionModels}
         }
-    }catch{Set-CompanionMessage '读取模型超时或失败。仍可手填模型 ID。' $true}
+    }catch{$uiCompanionCatalogHint.Text='读取列表超时或失败，仍可直接填写模型 ID。'}
     finally{Stop-CompanionLookup}
 }
 function Get-CompanionEndpoint {
@@ -106,33 +117,67 @@ function Get-CompanionSecret([bool]$custom){
     if($uiCompanionOpenKey.Password){return $uiCompanionOpenKey.Password.Trim()}
     return [string]$script:profileDraft.openaiKey
 }
-function Show-CompanionModels {
+function Update-CompanionModels {
+    $term=$uiCompanionSearch.Text.Trim()
+    $uiCompanionSearchHint.Visibility=if($term){'Collapsed'}else{'Visible'}
+    $count=$script:profileModels.Count
+    $group=$script:chatCount -gt 0 -and $script:chatCount -lt $count
+    $uiCompanionAllModels.Visibility=if($group){'Visible'}else{'Collapsed'}
+    $uiCompanionAllModels.IsEnabled=!$term
+    if($group -and !$uiCompanionAllModels.IsChecked -and !$term){$count=$script:chatCount}
     $uiCompanionModels.Items.Clear()
-    foreach($model in $script:profileModels){[void]$uiCompanionModels.Items.Add($model)}
-    if(!$uiCompanionModels.Items.Count){
-        Set-CompanionMessage '填写接口地址后点「读取模型」，也可直接填写模型 ID。'
+    for($i=0;$i -lt $count;$i++){
+        $model=$script:profileModels[$i]
+        if(!$term -or $model.IndexOf($term,[StringComparison]::OrdinalIgnoreCase) -ge 0){
+            [void]$uiCompanionModels.Items.Add($model)
+        }
+    }
+    $uiCompanionNoModels.Visibility=if($uiCompanionModels.Items.Count){'Collapsed'}else{'Visible'}
+}
+function Show-CompanionModels {
+    if(!$script:profileModels.Count){
+        Request-CompanionModels
         return
     }
-    $uiCompanionModels.Visibility='Visible'
-    $uiCompanionModels.BringIntoView()
+    $uiCompanionModelChoices.Visibility='Collapsed'
+    Set-MemoryField $uiCompanionSearch ''
+    $uiCompanionAllModels.IsChecked=$false
+    Update-CompanionModels
+    $uiCompanionModelChoices.Visibility='Visible'
+    $uiCompanionModelChoices.UpdateLayout()
+    $uiCompanionModelChoices.BringIntoView()
+    [void]$uiCompanionSearch.Focus()
 }
-function Request-CompanionModels {
-    if($script:profileLookup){return}
-    $protocol=[string]$uiCompanionProtocol.SelectedValue
+function Request-CompanionModels([bool]$automatic=$false){
+    $script:catalogDue=$null
+    if(!$script:profileDraft -or $script:bookFault -or !$uiCompanionApi.IsChecked){return}
+    if($script:profileLookup){
+        if(!$automatic){$script:profileLookup.expand=$true}
+        return
+    }
+    $protocol=[string]$uiCompanionProtocol.SelectedItem.Tag
     $custom=$protocol -ne 'openai'
+    if($automatic -and ($custom -or $script:profileModels.Count)){return}
     $url=''
     if($custom){
         try{$url=Get-CompanionEndpoint}catch{Set-CompanionMessage '请输入服务地址。远程地址用 HTTPS，本机可用 http://127.0.0.1:端口/v1。' $true;return}
     }
     $credential=Get-CompanionSecret $custom
     if(!$custom -and !$credential -and $uiCompanionUseEnv.IsChecked){$credential=[Environment]::GetEnvironmentVariable('OPENAI_API_KEY','User')}
-    if(!$custom -and !$credential){Set-CompanionMessage '读取官方模型列表需要 OpenAI 密钥。' $true;return}
+    if(!$custom -and !$credential){
+        $uiCompanionCatalogHint.Text='填入 OpenAI 密钥后自动加载，也可以直接填写模型 ID。'
+        return
+    }
+    # Do not submit individual keystrokes, partial pasted text or another
+    # service's credential. A deliberate refresh is available for any key format.
+    if($automatic -and $uiCompanionOpenKey.SecurePassword.Length -and $credential -cnotmatch '^sk-[A-Za-z0-9_-]{20,}$'){return}
     try{
         $script:profileLookup=Start-CompanionHelper @{action='models';protocol=$protocol;endpoint=$url;credential=$credential}
+        $script:profileLookup.expand=!$automatic
         $uiCompanionFetch.IsEnabled=$false
         $uiCompanionFetch.Content='读取中…'
-        Set-CompanionMessage '正在请求模型列表，只发送该接口的凭据。'
-    }catch{Set-CompanionMessage '暂时无法读取模型，可以直接填写模型 ID。' $true}
+        $uiCompanionCatalogHint.Text='正在读取模型列表，可以继续填写。'
+    }catch{$uiCompanionCatalogHint.Text='暂时无法读取模型，可以直接填写模型 ID。'}
 }
 function Update-CompanionAvatars([string]$chosen){
     $before=$script:profileSync
@@ -158,6 +203,12 @@ function Set-CompanionSection([bool]$api){
     $uiCompanionIdentityForm.Visibility=if($api){'Collapsed'}else{'Visible'}
     $uiCompanionApiForm.Visibility=if($api){'Visible'}else{'Collapsed'}
     $uiCompanionScroll.ScrollToTop()
+    if($api){Request-CompanionModels $true}
+    else{
+        if($script:profileLookup){$uiCompanionCatalogHint.Text='可直接填写模型 ID。'}
+        Stop-CompanionLookup
+        $uiCompanionModelChoices.Visibility='Collapsed'
+    }
 }
 
 function Update-ProfileHints {
@@ -167,7 +218,7 @@ function Update-ProfileHints {
     $uiCompanionEditTarget.Text=if(!$who){'新伙伴'}elseif($script:profileNew){'新建 · '+$who}else{$who}
     $uiCompanionEditTarget.ToolTip=$uiCompanionEditTarget.Text
     $default=$entry.id -eq 'astra' -and $uiCompanionName.Text -ceq 'Astra'
-    $custom=$uiCompanionProtocol.SelectedValue -ne 'openai'
+    $custom=$uiCompanionProtocol.SelectedItem.Tag -ne 'openai'
     $uiCompanionFile.Visibility=if($entry.id -eq 'astra'){'Visible'}else{'Collapsed'}
     $uiCompanionVoiceFile.Visibility=$uiCompanionFile.Visibility
     $uiCompanionPersonaTip.Text=if($default){'留空时使用原来的「人格设定.md」。在这里输入可以单独覆盖，不会改动原文件。'}else{'写下她的身份、性格和说话习惯。留空时使用通用的伙伴设定。'}
@@ -194,9 +245,7 @@ function Update-ProfileHints {
         elseif($entry.customKey){'地址已更改，请重新填写或留空'}
         else{'本地服务无需密钥时请留空'}
     $uiCompanionSave.IsEnabled=!$script:bookFault -and ($script:profileDirty -or $script:profileNew)
-    $uiCompanionSave.Content=if(!$uiCompanionEnabled.IsChecked){'保存并暂停'}
-        elseif($script:profileNew -or ![IO.File]::Exists((Get-CompanionLoginPath $entry.id))){'保存并扫码'}
-        else{'保存并应用'}
+    $uiCompanionSave.Content=if(!$uiCompanionEnabled.IsChecked){'保存并暂停'}else{'保存并应用'}
     $uiCompanionCancel.Content=if($script:profileNew){'取消'}else{'还原'}
     $uiCompanionCancel.IsEnabled=$script:profileNew -or $script:profileDirty
     $uiCompanionUse.Visibility=if($script:profileNew){'Collapsed'}else{'Visible'}
@@ -209,8 +258,8 @@ function Set-CompanionDirty {
         Write-State $script:state
     }
     Update-ProfileHints
-    if($script:profileNew){Set-CompanionMessage '新伙伴需要独立的 QQ 机器人。保存后扫码绑定。'}
-    else{Set-CompanionMessage '保存后只重新连接这位伙伴，其他伙伴继续在线。'}
+    if($script:profileNew){Set-CompanionMessage '保存后即可使用。想在 QQ 私聊，稍后在「概览」绑定。'}
+    else{Set-CompanionMessage '保存后只重启这位伙伴，其他伙伴继续运行。'}
 }
 function Clear-CompanionEditor {
     $script:profileSync=$true
@@ -220,9 +269,7 @@ function Clear-CompanionEditor {
         $script:profileDraft=$null
         $script:profileDirty=$false
         $script:profileNew=$false
-        $script:profileModels=@()
-        $uiCompanionModels.Items.Clear()
-        $uiCompanionModels.Visibility='Collapsed'
+        Reset-ProviderModels
         $uiCompanionOpenKey.Clear()
         $uiCompanionCustomKey.Clear()
         foreach($field in @($uiCompanionName,$uiCompanionPersona,$uiCompanionVoiceStyle,$uiCompanionModel,$uiCompanionEndpoint,$uiCompanionWindow)){
@@ -245,8 +292,6 @@ function Open-CompanionEditor([string]$id,[bool]$api=$false){
         $script:profileDraft=$entry
         $script:profileDirty=$false
         Update-CompanionList
-        $uiCompanionModels.Items.Clear()
-        $uiCompanionModels.Visibility='Collapsed'
         $uiCompanionOpenKey.Clear()
         $uiCompanionCustomKey.Clear()
         $uiCompanionOpenClear.IsChecked=$false
@@ -254,7 +299,7 @@ function Open-CompanionEditor([string]$id,[bool]$api=$false){
         $uiCompanionUseEnv.IsChecked=[bool]$entry.useEnv
         $uiCompanionEnabled.IsChecked=[bool]$entry.enabled
         $uiCompanionProtocol.SelectedValue=$entry.protocol
-        $script:profileModels=if($entry.protocol -eq 'openai'){@('gpt-6.3-astra','gpt-6-luna')}else{@()}
+        Reset-ProviderModels
         Set-MemoryField $uiCompanionName $entry.name
         Set-MemoryField $uiCompanionPersona $entry.personality
         Set-MemoryField $uiCompanionVoiceStyle $entry.voiceStyle
@@ -266,8 +311,8 @@ function Open-CompanionEditor([string]$id,[bool]$api=$false){
         Set-CompanionSection $api
         Update-ProfileHints
         if($script:bookFault){Set-CompanionMessage '无法解密伙伴配置。已停止保存，请用原 Windows 账户打开。' $true}
-        elseif($script:profileNew){Set-CompanionMessage '每位伙伴需要独立的 QQ 机器人。绑定和记忆分别加密保存。'}
-        else{Set-CompanionMessage '切换面板不会断开其他伙伴。已启用并绑定的伙伴会一起上线。'}
+        elseif($script:profileNew){Set-CompanionMessage '每位伙伴都有独立记忆。QQ 可选，通话需要 OpenAI 密钥。'}
+        else{Set-CompanionMessage '切换面板不会中断其他伙伴。每位伙伴都可以单独绑定 QQ。'}
         Write-State $script:state
     }finally{$script:profileSync=$false}
 }
@@ -295,7 +340,7 @@ function Save-CompanionEditor {
     $next.avatar=[string]$uiCompanionAvatar.SelectedValue
     $next.personality=(Get-MemoryDraft $uiCompanionPersona.Text).Trim()
     $next.voiceStyle=(Get-MemoryDraft $uiCompanionVoiceStyle.Text).Trim()
-    $next.protocol=[string]$uiCompanionProtocol.SelectedValue
+    $next.protocol=[string]$uiCompanionProtocol.SelectedItem.Tag
     $next.model=$uiCompanionModel.Text.Trim()
     $next.useEnv=[bool]$uiCompanionUseEnv.IsChecked
     $next.openaiKey=Get-CompanionSecret $false
@@ -359,9 +404,13 @@ function Open-ActivePersona([bool]$voice){
 }
 function Reset-ProviderModels {
     Stop-CompanionLookup
+    $script:profileModels=@()
+    $script:chatCount=0
+    $uiCompanionModelChoices.Visibility='Collapsed'
+    Set-MemoryField $uiCompanionSearch ''
     $uiCompanionModels.Items.Clear()
-    $uiCompanionModels.Visibility='Collapsed'
-    $script:profileModels=if($uiCompanionProtocol.SelectedValue -eq 'openai'){@('gpt-6.3-astra','gpt-6-luna')}else{@()}
+    $uiCompanionCatalogHint.Text=if($uiCompanionProtocol.SelectedItem.Tag -eq 'openai'){'填入密钥后自动加载，也可直接填写模型 ID。'}
+        else{'可直接填写模型 ID，或点「读取模型」查询此服务。'}
 }
 $uiSetupCompanion.Add_Click({
     Show-View 'Companions'
@@ -400,8 +449,9 @@ $uiCompanionAvatar.Add_SelectionChanged({Set-CompanionDirty})
 $uiCompanionProtocol.Add_SelectionChanged({
     if($script:profileSync -or !$script:profileDraft){return}
     Reset-ProviderModels
-    if($uiCompanionProtocol.SelectedValue -eq 'openai'){
+    if($uiCompanionProtocol.SelectedItem.Tag -eq 'openai'){
         if(!$uiCompanionModel.Text){$uiCompanionModel.Text='gpt-6.3-astra'}
+        Request-CompanionModels $true
     }elseif($uiCompanionModel.Text -eq 'gpt-6.3-astra'){
         $uiCompanionModel.Clear()
     }
@@ -419,21 +469,33 @@ $uiCompanionEndpoint.Add_TextChanged({
 foreach($field in @($uiCompanionName,$uiCompanionPersona,$uiCompanionVoiceStyle,$uiCompanionModel,$uiCompanionWindow)){
     $field.Add_TextChanged({Set-CompanionDirty})
 }
+function Update-CatalogCredential($field){
+    if($script:profileSync){return}
+    Set-CompanionDirty
+    $official=$uiCompanionProtocol.SelectedItem.Tag -eq 'openai'
+    if($official -ne ($field -in @($uiCompanionOpenKey,$uiCompanionUseEnv,$uiCompanionOpenClear))){return}
+    Reset-ProviderModels
+    if($official -and $uiCompanionApi.IsChecked){$script:catalogDue=[datetime]::UtcNow.AddMilliseconds(850)}
+}
 foreach($field in @($uiCompanionCustomKey,$uiCompanionOpenKey)){
-    $field.Add_PasswordChanged({if(!$script:profileSync){Reset-ProviderModels;Set-CompanionDirty}})
+    $field.Add_PasswordChanged({param($sender,$e) Update-CatalogCredential $sender})
 }
-foreach($field in @($uiCompanionEnabled,$uiCompanionUseEnv,$uiCompanionOpenClear,$uiCompanionCustomClear)){
-    $field.Add_Checked({Set-CompanionDirty})
-    $field.Add_Unchecked({Set-CompanionDirty})
+$uiCompanionEnabled.Add_Checked({Set-CompanionDirty})
+$uiCompanionEnabled.Add_Unchecked({Set-CompanionDirty})
+foreach($field in @($uiCompanionUseEnv,$uiCompanionOpenClear,$uiCompanionCustomClear)){
+    $field.Add_Checked({param($sender,$e) Update-CatalogCredential $sender})
+    $field.Add_Unchecked({param($sender,$e) Update-CatalogCredential $sender})
 }
+$uiCompanionSearch.Add_TextChanged({if($uiCompanionModelChoices.Visibility -eq 'Visible'){Update-CompanionModels}})
+$uiCompanionAllModels.Add_Click({Update-CompanionModels})
 $uiCompanionFetch.Add_Click({Request-CompanionModels})
 $uiCompanionPick.Add_Click({
-    if($uiCompanionModels.Visibility -eq 'Visible'){$uiCompanionModels.Visibility='Collapsed'}
+    if($uiCompanionModelChoices.Visibility -eq 'Visible'){$uiCompanionModelChoices.Visibility='Collapsed'}
     else{Show-CompanionModels}
 })
 $uiCompanionModels.Add_SelectionChanged({
     if($uiCompanionModels.SelectedItem){
         $uiCompanionModel.Text=[string]$uiCompanionModels.SelectedItem
-        $uiCompanionModels.Visibility='Collapsed'
+        $uiCompanionModelChoices.Visibility='Collapsed'
     }
 })

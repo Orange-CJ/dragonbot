@@ -14,6 +14,7 @@ const second=()=>botId==='second';
 class FakeBot extends EventEmitter{
   constructor({appId}){super();botId=appId;}
   async start(){
+    if(botId==='blocked')throw Object.assign(Error('denied'),{code:'GATEWAY_FATAL_CLOSE'});
     this.emit('ready');
     this.emit('message',{},{
       kind:'c2c',author:{id:'owner'},content:second()?'岛上下雪了':'你好呀',messageId:botId,
@@ -44,6 +45,7 @@ globalThis.testScan=({onSuccess})=>{
   return ()=>{};
 };
 registerHooks({resolve(specifier,context,next){
+  if(specifier.startsWith('@tencent-connect/'))writeFileSync(join(root,process.pid+'.sdk'),'loaded');
   if(specifier==='@tencent-connect/qqbot-nodejs')return {
     shortCircuit:true,url:'data:text/javascript,export const QQBot=globalThis.testBot,MediaFileType={}'};
   if(specifier==='@tencent-connect/qqbot-connector')return {

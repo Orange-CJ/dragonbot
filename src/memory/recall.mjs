@@ -9,17 +9,28 @@ const clean=s=>s.normalize('NFKC').toLowerCase().replace(/\s+/g,' ').trim();
 const compact=s=>clean(s).replace(/[^\p{L}\p{N}]+/gu,'');
 const words=new Intl.Segmenter('zh',{granularity:'word'});
 const ignore=new Set('你们 我们 我的 喜欢 用户 什么 记得 之前 这个 那个 现在 有没有 不是 时候 觉得 可以 帮我 还是 一下 平时 怎么 哪个 哪些 以前 今天 最近 叫做 关于 怎么样 请问 告诉 那些 一些 经常 我想 真的 还记得 知道'.split(' '));
+const turnFillers=new Set('上次 那次 那天 前天 前几天 当时 聊过 说过 提过 以前 聊天 记录 查查 查一下 回忆 想起 remember recall what that this was you our the about 覚え'.split(' '));
 const shortFollow=/^(那|它|这|还有|接着|继续|然后|之前|上次|后来|再说|刚刚|刚才|展开|他呢|她呢)/;
 const standing=/叫我|喊我|称呼我|称我为|叫作|称呼是|名字是|回复.{0,9}(短|长|中文|英文|日语|简洁|详细)|回答.{0,6}(简洁|详细|简短)|用.{0,6}称呼/;
 const general=/^(?:接着聊|继续|继续聊|聊聊我|你还记得我吗|你对我了解多少|你记得我什么|你还记得我什么|还记得我吗|你还记得什么|我是谁)$/;
 const greeting=/^(你好啊?|早安|晚安|嗨|哈+|嗯+|好[的啊吧]?|在吗|hello|hi|ok)$/;
 function tokens(s){
   const out=new Set();
+  let last='';
   for(const {segment,isWordLike} of words.segment(s)){
     if(isWordLike&&segment.length>1&&!ignore.has(segment))out.add(segment);
+    // Intl can split terms like 蓝伞 or 橘猫 into two single characters.
+    // Keep adjacent content characters together for the offline fallback.
+    const single=isWordLike&&/^\p{Script=Han}$/u.test(segment)&&
+      !/[我你他她它咱们的了是在吗嘛吧呀啊呢和就这那把给有又没还很都个只张架哪谁怎]/u.test(segment);
+    if(single&&last)out.add(last+segment);
+    last=single?segment:'';
   }
   for(const m of s.matchAll(/[a-z0-9][a-z0-9_+#.-]+/gi))out.add(m[0]);
   return [...out];
+}
+export function turnTerms(text){
+  return tokens(clean(text)).filter(t=>!turnFillers.has(t)).map(compact).filter(Boolean);
 }
 function pack(v){
   const peak=v.reduce((a,x)=>Math.max(a,Math.abs(x)),0);
@@ -55,6 +66,9 @@ function queryText(text,turns,mode,topic){
 export function createRecall({loadEncoder=async()=>(await import('./engine/encoder.mjs')).encode}={}){
   let encoder,loading,failed=false;
   const cached=new WeakMap();
+  // Unlike the long-term index, these vectors live only as long as their
+  // original turns. Never put a retrieved conversation in data.notes.
+  const turnVectors=new WeakMap();
   function cachedRow(note){
     let row=cached.get(note);
     if(!row||row.original!==note.text){
@@ -140,7 +154,56 @@ export function createRecall({loadEncoder=async()=>(await import('./engine/encod
     return [...fixed,...matches.filter(m=>m.lexical||m.score>=Math.min(0.59,best-0.075))
       .slice(0,6).map(m=>m.n)];
   }
-  return {search,sync,prune,warm,get mode(){return failed?'关键词':encoder?'本地向量 + 关键词':'待加载';}};
+  async function searchTurns(turns,text,{alive=()=>true}={}){
+    if(!turns.length||!alive())return [];
+    const question=queryText(text,[],'chat');
+    const terms=turnTerms(question);
+    const literal=compact(question);
+    if(!literal)return [];
+    // Scan all eligible text, including the end of long answers. Prefer rare
+    // topic words over the many occurrences of “上次” in a personal archive.
+    const freq=terms.map(()=>0);
+    const rows=turns.map((turn,i)=>{
+      const line=compact(turn.user+' '+turn.assistant);
+      const hits=[];
+      for(let j=0;j<terms.length;j++){
+        if(line.includes(terms[j])){hits.push(j);freq[j]++;}
+      }
+      return {turn,i,hits,exact:literal.length>=2&&line.includes(literal)};
+    });
+    for(const r of rows){
+      r.lexical=(r.exact?1:0)+r.hits.reduce((sum,j)=>sum+1/Math.sqrt(freq[j]),0);
+    }
+    rows.sort((a,b)=>b.lexical-a.lexical||b.i-a.i);
+    // Bound CPU work on long histories. The keyword pass above always covers
+    // the full archive, even if the optional local encoder isn't installed.
+    const best=rows.slice(0,160);
+    await warm();
+    if(encoder&&alive()){
+      try{
+        const [q]=await encoder(['为这个句子生成表示以用于检索相关文章：'+question]);
+        const unseen=best.filter(({turn})=>{
+          const row=turnVectors.get(turn);
+          return !row||row.user!==turn.user||row.assistant!==turn.assistant;
+        });
+        for(let i=0;i<unseen.length&&alive();i+=12){
+          const batch=unseen.slice(i,i+12);
+          const vectors=await encoder(batch.map(({turn:t})=>t.user.slice(0,135)+' '+t.assistant.slice(0,100)));
+          for(let j=0;j<batch.length;j++){
+            const t=batch[j].turn;
+            turnVectors.set(t,{user:t.user,assistant:t.assistant,v:vectors[j]});
+          }
+        }
+        if(!alive())return [];
+        for(const r of best)r.semantic=dot(q,turnVectors.get(r.turn).v);
+      }catch{/* A failed optional inference must not disable note retrieval. */}
+    }
+    if(!alive())return [];
+    for(const r of best)r.score=(r.semantic||0)+Math.min(1,r.lexical)*0.55+(r.lexical?0.2:0);
+    return best.filter(r=>r.lexical||r.semantic>=0.52)
+      .sort((a,b)=>b.score-a.score||b.i-a.i).slice(0,6).map(r=>r.turn);
+  }
+  return {search,searchTurns,sync,prune,warm,get mode(){return failed?'关键词':encoder?'本地向量 + 关键词':'待加载';}};
 }
 export function showNotes(notes){
   return notes.map(n=>n.ref+'. '+(n.pinned?'★ ':'')+n.text).join('\n');

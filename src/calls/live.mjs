@@ -142,8 +142,23 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     // Warm-up polling should not read and hash a WAV every second. The
     // worker revalidates the chosen file whenever it is actually opened.
     if(!c.checked.has(language))c.checked.set(language,
-      language==='vc'?converterAvailable(c.rvc):available(language,c.voices[language]));
+      language==='vc'?converterAvailable(c.rvc):!!c.voices[language]&&available(language,c.voices[language]));
     return c.checked.get(language);
+  }
+  // Calls already connected own their running TTS worker. Only refresh an
+  // unredeemed invitation in a language that lost its selected voice.
+  function refreshInvitation(removed,retainedLanguage){
+    const c=current;
+    if(!c||!['opening','ready'].includes(c.phase))return;
+    const prefs=callTuning();
+    for(const language of ['zh','ja']){
+      if(language===retainedLanguage||c.voices[language]!==removed)continue;
+      c.voices[language]=language==='ja'?prefs.ttsJa:prefs.ttsZh;
+      c.checked.delete(language);
+      if(c.voiceLanguage!==language)continue;
+      prepare(c,'native');
+      if(supports(c,language))prepare(c,language);
+    }
   }
   function conversionInfo(voice){
     // A preview needs no memory lookup. Only publish built-in voice labels.
@@ -522,6 +537,6 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       throw new Error('cancelled');
     }
   }
-  return {invite,stop,get inviteRemaining(){return current?.phase==='ready'?Math.max(0,current.deadline-now()):0;},
+  return {invite,stop,refreshInvitation,get inviteRemaining(){return current?.phase==='ready'?Math.max(0,current.deadline-now()):0;},
     get phase(){return current?.phase||'idle';},get busy(){return !!current;},get desktop(){return current?.desktop===true;}};
 }

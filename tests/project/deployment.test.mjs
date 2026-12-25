@@ -8,7 +8,7 @@ import {supervisorOptions} from '../../src/calls/live-tunnel.mjs';
 import {checkId, fingerprint, installedHome, launcherBytes, layout, locked, readEntry, receipt, setupFolders} from '../../scripts/releases/store.mjs';
 import {reusable, safeEnv, seedShared} from '../../scripts/releases/build.mjs';
 import {activate, destination} from '../../scripts/releases/switch.mjs';
-import {assertIdle, healthy} from '../../scripts/releases/windows.mjs';
+import {assertIdle, healthy, windowsHost} from '../../scripts/releases/windows.mjs';
 
 const quiet = () => {};
 test('Phone tunnel supervisor resolves the same private binary without inheriting credentials', () => {
@@ -217,10 +217,41 @@ test('A competing edit during startup is preserved and the trial is stopped', as
   assert.equal(host.state.release,a);
 });
 
+test('the release monitor reads local readiness from status.json without importing other counters',async t=>{
+  const root=mkdtempSync(join(tmpdir(),'local-profile-status-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true,maxRetries:4}));
+  const before=process.env.LOCALAPPDATA;
+  let host;
+  try{
+    process.env.LOCALAPPDATA=root;
+    host=windowsHost({});
+  }finally{
+    if(before===undefined)delete process.env.LOCALAPPDATA;
+    else process.env.LOCALAPPDATA=before;
+  }
+  mkdirSync(join(root,'AstraQQ'));
+  for(const qqState of ['paused','unbound','connecting']){
+    const status={release:'candidate',pid:process.pid,bridgePid:process.pid,phase:'local',counts:{qqState,notes:12}};
+    writeFileSync(join(root,'AstraQQ','status.json'),JSON.stringify(status));
+    const read=await host.read();
+    assert.deepEqual(read.counts,{qqState});
+    assert.equal(healthy(read,'candidate',process.pid),qqState!=='connecting');
+  }
+});
 test('Health requires a matching panel, release, bridge and authenticated state. One-shot flags never propagate', () => {
   const state = {pid:20,bridgePid:21,release:'candidate',phase:'online'};
   const live = pid => pid === 20 || pid === 21;
   assert(healthy(state,'candidate',20,true,live));
+  const local={...state,phase:'local'};
+  for(const qqState of ['paused','unbound']){
+    const ready={...local,counts:{qqState}};
+    assert(healthy(ready,'candidate',20,true,live));
+    assert(!healthy({...ready,bridgePid:0},'candidate',20,true,live));
+    assert(!healthy(ready,'other',20,true,live));
+  }
+  for(const qqState of [undefined,'connecting','retry','badLogin','blocked']){
+    assert(!healthy({...local,counts:{qqState}},'candidate',20,true,live));
+  }
   const offline={...state,bridgePid:0,phase:'paused',allPaused:true};
   assert(healthy(offline,'candidate',20,true,live));
   assert(!healthy(offline,'other',20,true,live));

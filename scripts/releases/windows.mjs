@@ -28,6 +28,10 @@ export function healthy(state, id, pid, bound = true, running = alive) {
     return state.release === id && state.allPaused === true;
   if (id !== 'legacy' && (state.release !== id || !running(state.bridgePid))) return false;
   if (id === 'legacy' && state.release && state.release !== 'legacy') return false;
+  // An intentionally local profile is healthy without a QQ gateway.
+  // When auto-connect is expected, keep checking the real QQ login.
+  if(id!=='legacy'&&state.phase==='local')
+    return ['unbound','paused'].includes(state.counts?.qqState);
   return connected.has(state.phase) || (!bound && ['qr', 'pair', 'chooseBot'].includes(state.phase));
 }
 
@@ -82,7 +86,8 @@ export function windowsHost(paths) {
         const s = json(status);
         if (!alive(s.pid) || s.phase === 'stopped') return null;
         const {pid,bridgePid,phase,callPhase,biliPhase,release,busy,updated} = s;
-        return {pid,bridgePid,phase,callPhase,biliPhase,release,busy,updated,allPaused:s.allPaused===true};
+        return {pid,bridgePid,phase,callPhase,biliPhase,release,busy,updated,allPaused:s.allPaused===true,
+          counts:{qqState:s.counts?.qqState}};
       } catch { await wait(80); }
     }
     throw Error('暂时读不到面板状态，未执行切换');
@@ -132,7 +137,7 @@ export function windowsHost(paths) {
       } else goodSince = 0;
       await wait(250);
     }
-    throw Error('等待面板与 QQ 后端就绪超时');
+    throw Error('等待伙伴启动或已启用的 QQ 连接就绪超时');
   }
   return {read, stop, start, check};
 }

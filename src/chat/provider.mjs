@@ -144,12 +144,29 @@ export function configureProvider(customKey){
 export function request(...args){
   return (transport??createProvider(companion))(...args);
 }
+// /models is an inventory, not a capabilities API. Put likely general chat
+// aliases first, without hiding new families, fine-tunes or dated snapshots.
+export function chatCandidate(id){
+  return /^(?:gpt-\d|chatgpt-|o\d)/i.test(id)&&
+    !/-(?:audio|codex|image|healthcare|realtime|search|transcribe|tts|deep-research|20\d\d-\d\d-\d\d)(?:-|$)/i.test(id);
+}
 export async function listModels(settings,credential,fetcher=fetch){
   const profile=parseCompanion({...settings,model:defaultModel});
-  const resp=await fetcher(profile.endpoint+'/models',{headers:headers(credential),
-    redirect:'error',signal:AbortSignal.timeout(12000)});
-  if(!resp.ok)fail(resp);
-  const {data}=await readJson(resp);
-  if(!Array.isArray(data))throw Error('models');
-  return [...new Set(data.map(m=>m?.id).filter(modelId))].sort().slice(0,1500);
+  const official=profile.protocol==='openai';
+  if(official&&!credential)throw Error('credential');
+  const ids=new Set(),cursors=new Set(),signal=AbortSignal.timeout(12000);
+  let query='';
+  for(;;){
+    const resp=await fetcher(profile.endpoint+'/models'+query,{headers:headers(credential),redirect:'error',signal});
+    if(!resp.ok)fail(resp);
+    const {data,has_more,last_id}=await readJson(resp);
+    if(!Array.isArray(data))throw Error('models');
+    for(const m of data)if(modelId(m?.id))ids.add(m.id);
+    if(!official)return [...ids].sort().slice(0,1500);
+    if(has_more!==true)break;
+    if(!modelId(last_id)||cursors.has(last_id)||cursors.size>=20)throw Error('models');
+    cursors.add(last_id);
+    query='?after='+encodeURIComponent(last_id);
+  }
+  return [...ids].sort((a,b)=>Number(chatCandidate(b))-Number(chatCandidate(a)));
 }

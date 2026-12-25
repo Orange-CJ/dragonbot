@@ -191,6 +191,10 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
     assert.equal(connections[0].context,seed);
     assert.equal(receivedContext,mode==='live'?undefined:seed);
     assert.doesNotMatch(JSON.stringify([answer,data]),/通话前的私密摘要|约好赏月/);
+    // Removing the selected voice must not switch an ongoing conversation.
+    calls.refreshInvitation('alto');
+    assert.deepEqual(spawned.at(-1),['zh','alto',true]);
+    assert.equal(spawned.length,4);
     // Keep the heartbeat current and check both sides of the selected deadline.
     for(let n=0;n<74;n++){
       time+=30000;
@@ -206,6 +210,20 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
     assert.equal(fresh.remaining,5*60000);
     assert(!Object.hasOwn(fresh,'stopOnHide'));
     assert.deepEqual(spawned.at(-1),['zh','iro',true]);
+    // Removing only Japanese does not restart the active Chinese warm-up.
+    const count=spawned.length;
+    saved={...saved,ttsJa:''};
+    calls.refreshInvitation('iro','zh');
+    assert.equal(spawned.length,count);
+    assert.equal((await second('check')).hybrid,false);
+    // An unclaimed invitation, however, must stop prewarming a removed WAV.
+    saved={...saved,ttsZh:'another',ttsJa:''};
+    calls.refreshInvitation('iro');
+    assert.deepEqual(spawned.at(-1),['zh','another',true]);
+    const updated=await second('check');
+    assert.equal(updated.hybrid,false);
+    assert.equal(updated.chinese,true);
+    assert.doesNotMatch(JSON.stringify(updated),/another|ttsZh|ttsJa/);
   });
 }
 

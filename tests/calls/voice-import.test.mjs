@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtempSync,rmSync,readdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,mkdtempSync,rmSync,readdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openReferenceLibrary,parseWav} from '../../src/calls/voice-import.mjs';
@@ -60,7 +60,9 @@ test('a preview writes nothing, has one target, cannot be replayed after a chang
   assert.deepEqual(readdirSync(a.dir),['声线.wav']);
   assert.equal(b.lib.ingest(action).result,'conflict');
   assert.equal(a.lib.ingest({...action,name:'../iro'}).result,'name');
-  assert.equal(a.lib.ingest({...action,name:'iro'},[{id:'iro',name:'Iro'}]).result,'sameName');
+  const shared=[{id:'iro',name:'Iro'}];
+  assert.equal(a.lib.ingest(action,shared).result,'conflict');
+  assert.equal(a.lib.ingest({...action,revision:a.lib.ingest(a.preview,shared).revision,name:'iro'},shared).result,'sameName');
   writeFileSync(a.file,wave({change:3}));
   assert.equal(a.lib.ingest(action).result,'conflict');
   assert.deepEqual(a.lib.catalog(),[]);
@@ -82,6 +84,139 @@ test('a preview writes nothing, has one target, cannot be replayed after a chang
   writeFileSync(catalog[0].file,wave({change:5}));
   assert.equal(a.lib.reference(done.id),null);
   assert.equal(a.lib.catalog().length,1);
+});
+
+test('shared imports keep the same ID and audio across rename, reject stale edits and remove only a verified copy',t=>{
+  const a=make(t),other=openReferenceLibrary(a.dir);
+  const {id}=a.lib.ingest(a.apply({language:'zh'}));
+  const before=other.resolve(id),source=readFileSync(a.file);
+  const edit=(lib,operation,name)=>({action:'apply',voiceId:id,revision:lib.menu().voiceRevision,operation,name});
+  const stale=edit(other,'remove');
+  const rename=edit(a.lib,'rename','晨雪');
+  assert.equal(other.edit(rename).result,'conflict');
+  assert.equal(a.lib.edit({...rename,name:'../../x'}).result,'name');
+  assert.equal(a.lib.edit({...rename,voiceId:'../../x'}).result,'conflict');
+  assert.equal(a.lib.edit(rename).result,'ok');
+  assert.deepEqual(other.resolve(id),{...before,name:'晨雪'});
+  assert.equal(other.menu().voices[0].language,'zh');
+  assert.equal(other.edit(stale).result,'conflict');
+  const remove=edit(other,'remove');
+  assert(existsSync(before.file));
+  assert.equal(other.edit({...remove,file:a.file}).result,'ok');
+  assert.equal(a.lib.resolve(id),null);
+  assert.deepEqual(a.lib.menu().voices,[]);
+  assert(!existsSync(before.file));
+  assert.deepEqual(readFileSync(a.file),source);
+  assert.equal(a.lib.ingest(a.apply()).id,id);
+  const retry=edit(other,'remove');
+  writeFileSync(before.file,wave({change:4}));
+  assert.equal(other.edit(retry).result,'conflict');
+  assert(existsSync(before.file));
+});
+
+test('editing a shared voice commits name and languages together, preserving the verified WAV and ID',t=>{
+  const a=make(t),{id}=a.lib.ingest(a.apply({language:'ja'}));
+  const {file,sha256}=a.lib.resolve(id);
+  const contents=readFileSync(file);
+  const peer=openReferenceLibrary(a.dir);
+  const edit=(language,name='冬雪')=>({action:'apply',operation:'update',voiceId:id,name,language,
+    revision:a.lib.menu().voiceRevision});
+  const stale=edit('zh');
+  for(const invalid of ['',undefined,null,'de','all',true,['zh'],{}]){
+    assert.equal(a.lib.edit(edit(invalid,'无效')).result,'language');
+  }
+  assert.equal(a.lib.menu().voiceRevision,stale.revision);
+  assert.equal(a.lib.edit(edit('both')).result,'ok');
+  assert.equal(a.lib.edit(stale).result,'conflict');
+  assert.equal(peer.resolve(id).language,undefined);
+  assert(acceptsCallOption('ttsZh',id,peer.menu().voices));
+  assert(acceptsCallOption('ttsJa',id,peer.menu().voices));
+  assert.equal(a.lib.edit(edit('zh','初雪')).result,'ok');
+  assert.equal(peer.resolve(id).name,'初雪');
+  assert.equal(peer.resolve(id).language,'zh');
+  assert(!acceptsCallOption('ttsJa',id,peer.menu().voices));
+  assert.equal(peer.resolve(id).sha256,sha256);
+  assert.deepEqual(readFileSync(file),contents);
+  assert.deepEqual(readFileSync(a.file),contents);
+  assert.equal(peer.menu().voices.length,1);
+});
+
+test('configured language overrides broaden support, survive hiding and follow the verified source only',t=>{
+  const a=make(t);
+  const shared=[{id:'iro',sha256:'c'.repeat(64),name:'Iro',language:'ja'}];
+  const edit=(operation,language,name='银龙')=>a.lib.edit({action:'apply',voiceId:'iro',operation,name,language,
+    revision:a.lib.menu(shared).voiceRevision},shared);
+  assert.equal(edit('update','both').result,'ok');
+  assert.equal(shared[0].language,'ja');
+  assert.equal(edit('remove').result,'ok');
+  const peer=openReferenceLibrary(a.dir);
+  assert.equal(peer.menu(shared).hiddenVoices[0].language,undefined);
+  assert.equal(edit('restore').result,'ok');
+  assert.equal(peer.resolve('iro',shared[0]).language,undefined);
+  assert.equal(peer.resolve('iro',shared[0]).name,'银龙');
+  assert.equal(edit('update','zh').result,'ok');
+  assert.equal(peer.resolve('iro',shared[0]).language,'zh');
+  assert.equal(peer.resolve('iro',{...shared[0],sha256:'b'.repeat(64)}).language,'ja');
+  assert.equal(edit('update','ja','Iro').result,'ok');
+  assert.deepEqual(JSON.parse(readFileSync(join(a.dir,'references','display.json'),'utf8')),[]);
+  assert.equal(peer.resolve('iro',shared[0]).language,'ja');
+});
+
+test('configured and earlier per-companion WAVs share display names, removal and restore without changing the source',t=>{
+  const a=make(t);
+  const legacyDir=join(a.dir,'companions','a'.repeat(32));
+  mkdirSync(legacyDir,{recursive:true});
+  const legacy=openReferenceLibrary(legacyDir);
+  const {id}=legacy.ingest({...a.apply(),revision:legacy.ingest(a.preview).revision,language:'ja'});
+  const shared=[{id:'iro',sha256:'c'.repeat(64),name:'Iro',file:'not a path to write'}];
+  const edit=(voiceId,operation,name)=>a.lib.edit({action:'apply',voiceId,operation,name,revision:a.lib.menu(shared).voiceRevision},shared);
+  assert.deepEqual(a.lib.menu(shared).voices.map(v=>v.id),['iro',id]);
+  assert.equal(edit(id,'rename','ＩＲＯ').result,'sameName');
+  assert.equal(edit(id,'rename','月夜').result,'ok');
+  assert.equal(a.lib.resolve(id).name,'月夜');
+  assert.equal(legacy.reference(id).name,'冬雪');
+  assert.equal(edit('iro','rename','银龙').result,'ok');
+  assert.equal(a.lib.resolve('iro',shared[0]).name,'银龙');
+  assert.equal(edit('iro','remove').result,'ok');
+  assert(!a.lib.resolve('iro',shared[0]));
+  assert.equal(shared[0].name,'Iro');
+  const current=openReferenceLibrary(a.dir).menu(shared);
+  assert.equal(current.hiddenVoices[0].name,'银龙');
+  assert.equal(current.voices.length,1);
+  assert.equal(edit('iro','restore').result,'ok');
+  assert.equal(edit(id,'remove').result,'ok');
+  assert.equal(a.lib.ingest(a.preview,shared).result,'hidden');
+  assert(!a.lib.resolve(id));
+  assert(existsSync(legacy.reference(id).file));
+  assert.equal(edit(id,'restore').result,'ok');
+  assert.equal(a.lib.resolve(id).name,'月夜');
+  const change={action:'apply',voiceId:id,operation:'update',name:'银龙',language:'both',revision:a.lib.menu(shared).voiceRevision};
+  assert.equal(a.lib.edit(change,shared).result,'sameName');
+  assert.equal(a.lib.resolve(id).language,'ja');
+  assert.equal(a.lib.edit({...change,name:'月夜'},shared).result,'ok');
+  assert.equal(a.lib.resolve(id).language,undefined);
+  assert.equal(legacy.reference(id).language,'ja');
+  assert.equal(a.lib.menu(shared).voices.length,2);
+});
+
+test('a WAV previously imported by two profiles appears once and preserves both language selections',t=>{
+  const a=make(t);
+  const {id}=a.lib.ingest(a.apply({language:'zh'}));
+  const dir=join(a.dir,'companions','b'.repeat(32));
+  mkdirSync(dir,{recursive:true});
+  const second=openReferenceLibrary(dir);
+  const other=second.ingest({...a.preview,action:'apply',revision:second.ingest(a.preview).revision,
+    name:'旧名字',language:'ja'});
+  assert.equal(other.id,id);
+  const menu=a.lib.menu();
+  assert.equal(menu.voices.length,1);
+  assert.equal(menu.voices[0].language,undefined);
+  assert.equal(a.lib.resolve(id).language,undefined);
+  assert(acceptsCallOption('ttsZh',id,menu.voices)&&acceptsCallOption('ttsJa',id,menu.voices));
+  assert.equal(a.lib.edit({action:'apply',voiceId:id,operation:'remove',revision:menu.voiceRevision}).result,'ok');
+  assert(!a.lib.resolve(id));
+  assert.equal(a.lib.menu().voices.length,0);
+  assert(a.lib.reference(id)&&second.reference(id));
 });
 
 test('the runtime resolves only its own registered WAVs and refuses modified indexes',t=>{

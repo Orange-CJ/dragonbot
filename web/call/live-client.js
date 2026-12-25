@@ -1124,7 +1124,6 @@ $('copyLink').onclick=async()=>{
     statusLine('已复制，去 Safari 或 Chrome 粘贴打开');
   }catch{statusLine('点右上角菜单，选择在浏览器打开');}
 };
-$('remember').checked=false;
 window.addEventListener('pagehide',()=>{if(desktop||redeemed||mode()==='dialing')finish();});
 document.addEventListener('visibilitychange',()=>{
   if(document.visibilityState==='visible'){

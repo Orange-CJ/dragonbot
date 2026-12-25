@@ -2,7 +2,7 @@ import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {copyFileSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, isAbsolute, join, resolve} from 'node:path';
-import {projectRoot, tunnelSha256} from '../../src/paths.mjs';
+import {ffmpegSha256, projectRoot, tunnelSha256} from '../../src/paths.mjs';
 import {readVoicePaths} from '../../src/calls/voice-paths.mjs';
 import {collect, gitExecutable} from '../source.mjs';
 import {fingerprint, inside, json, readEntry, receipt, regular, releaseId, replaceFile, sha} from './store.mjs';
@@ -13,7 +13,7 @@ const modelFiles = ['LICENSE', 'model_quantized.onnx', 'tokenizer.json', 'tokeni
 const overlay = [
   'prompts/人格设定.md', 'prompts/语音人格.md', 'assets/astra-ns.jpg',
   ...['marin','silver','sugar','frost','harema','bailin'].map(name => 'assets/voice-' + name + '.wav'),
-  'bin/cloudflared.exe', 'bin/cloudflared-LICENSE.txt'
+  'bin/cloudflared.exe', 'bin/cloudflared-LICENSE.txt', 'bin/ffmpeg.exe', 'bin/ffmpeg-LICENSE.txt'
 ];
 
 function copyLocal(root, destination, name) {
@@ -85,6 +85,8 @@ export function validateShared(paths) {
   }
   const exe = join(root, 'bin/cloudflared.exe');
   if (existsSync(exe) && sha(readFileSync(regular(exe))) !== tunnelSha256) throw Error('cloudflared 校验失败');
+  const ffmpeg = join(root,'bin/ffmpeg.exe');
+  if (existsSync(ffmpeg) && sha(readFileSync(regular(ffmpeg))) !== ffmpegSha256) throw Error('便携 FFmpeg 校验失败');
   return {node, withMemory: existsSync(join(root, model))};
 }
 

@@ -29,7 +29,7 @@ function Sync-QQVoicePicker {
     $source=if($zh){$uiTtsZh}else{$uiTtsJa}
     $key=if($zh){'qqTtsZh'}else{'qqTtsJa'}
     $selected=$script:stats[$key]
-    if(!$selected){$selected='@call'}
+    if($null -eq $selected){$selected='@call'}
     $label=if($source.SelectedItem){'跟随通话 · '+$source.SelectedItem.Content}else{'跟随通话 · 未配置'}
     $options=@([pscustomobject]@{Tag='@call';Content=$label})+@($source.Items)
     $script:syncQQPicker=$true
@@ -56,7 +56,7 @@ $uiQQVoicePicker.Add_SelectionChanged({
     Stop-VoiceSample
     Send-Preference $sender.Tag $sender.SelectedItem.Tag
 })
-$uiQQVoiceImport.Add_Click({Open-FileImport 'voice'})
+$uiQQVoiceImport.Add_Click({Open-VoiceEditor $script:stats.qqVoiceId})
 function Sync-CallCenter([bool]$busy){
     if($script:centerSync){return}
     $script:centerSync=$true
@@ -144,7 +144,7 @@ foreach($box in $uiCenterVoice,$uiCenterRvc){
     })
 }
 $uiCenterListen.Add_Click({Invoke-VoiceSample $uiCenterVoice.Tag})
-$uiCenterImport.Add_Click({Open-FileImport 'voice'})
+$uiCenterImport.Add_Click({Open-VoiceEditor $uiCenterVoice.SelectedValue})
 $uiCenterRvcSettings.Add_Click({Show-CallSection $uiRvcSection})
 
 $script:auditionSerial=0

@@ -104,9 +104,12 @@ test('preview, replay protection, private artwork and strict application surface
   assert.doesNotMatch(doc,/id="chooseVc"|声音对比/);
   assert.equal((doc.match(/<button id="start\w*"/g)||[]).length,1);
   assert.doesNotMatch(doc,/实时日语|实时中文|普通话原声|只接语音|startVideo|chooseLive/);
-  assert.match(doc,/id="remember" type="checkbox" role="switch"/);
+  assert.match(doc,/<input id="remember" type="checkbox" role="switch"[^>]*\schecked\b[^>]*aria-label="保留通话记忆"/);
+  assert.match(doc,/id="rememberHint"[^>]*>.*长期记忆.*待跟进事项.*本次不保存/);
   assert.doesNotMatch(doc,/Irodori|普通话 · Live|id="(?:privacy|videoHint|cost|styleHint)"/);
   const script=await (await fetch(g.origin+'/phone.js')).text();
+  assert.doesNotMatch(script,/\$\('remember'\)\.checked\s*=/);
+  assert.match(script,/remember:\$\('remember'\)\.checked/);
   assert.doesNotMatch(script,/日语加速版|已就绪|唤醒日语声线|本机预热|视频直连|通过 WebRTC|视频费率/);
   assert.ok(!doc.includes(g.token)&&!doc.includes('private note')&&!doc.includes('this-should-never-leave'));
   for(const p of ['/panel.ps1','/memory.mjs','/../bridge.mjs','/astro-ns.jpg','/astra-ns.jpg','/api/session','/status.json','/live.html','/%2e%2e/%2fvault.mjs'])
@@ -151,6 +154,17 @@ test('invite expires unopened, never spins up OpenAI and closes the connector',a
   assert.equal(g.calls.phase,'idle');
   assert.equal(g.events.at(-1),'expired');
   assert.equal(g.aborted,1);assert.equal(g.issued,0);
+});
+test('call memory uses the current switch value and does not infer consent from an absent or malformed field',async t=>{
+  for(const choice of [true,false,undefined,'true']){
+    const g=await server(t);
+    assert.equal((await g.start({remember:choice})).status,201);
+    assert.equal(g.live.remember,choice===true);
+    assert.equal((await g.post('ping',{control})).status,200);
+    g.calls.stop('ended');
+    assert.equal(g.closed,1);
+    assert.equal(g.commits.length,choice===true?1:0);
+  }
 });
 test('no heartbeat, duration cap and owner hangup all tear down the call',async t=>{
   for(const [opts,n] of [[{},38001],[{maxDuration:8000},8001],[{},0]]){
@@ -351,7 +365,7 @@ test('a link rejection can only reply with QR directions to the same anchor',asy
   await b.bot.inviteOwnerOnce();await b.bot.inviteOwnerOnce();assert.equal(b.count,1);
   assert.equal(b.events.filter(e=>e.event==='liveDelivery').length,1);
 });
-test('opt-in pairs resume QQ, reject sensitive material and never resurrect cleared history',async()=>{
+test('retained pairs resume QQ, reject sensitive material and never resurrect cleared history',async()=>{
   const a=chat();
   await a.send('把望远镜收好了');
   const ctx=await a.hooks.readContext();

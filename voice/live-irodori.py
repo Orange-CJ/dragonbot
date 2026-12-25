@@ -36,6 +36,22 @@ def emit(**values):
     protocol.write(json.dumps(values,ensure_ascii=True,separators=(',',':')).encode('ascii')+b'\n')
     protocol.flush()
 
+class CallReference:
+    """Keep the verified speaker in this worker until hangup, without a second WAV."""
+    def __init__(self, cache, path):
+        self.cache = cache
+        self.path = str(path)
+        self.encoded = None
+
+    def encode(self, codec, wav_paths, **options):
+        # Irodori normally stats the source file even on cache hits. All
+        # utterances in one worker use the same reference and encoder settings.
+        if wav_paths != [self.path]:
+            return self.cache.encode(codec, wav_paths, **options)
+        if self.encoded is None:
+            self.encoded = self.cache.encode(codec, wav_paths, **options)
+        return self.encoded
+
 def start():
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import tts_runtime
@@ -56,6 +72,8 @@ def start():
         model_device='cuda',codec_device='cuda',model_precision='bf16',codec_precision='fp32',
         low_vram=torch.cuda.mem_get_info()[0]<7*1024**3))
     if not model.watermarker.ready:raise RuntimeError('watermark')
+    if hasattr(model, '_reference_wavs'):
+        model._reference_wavs = CallReference(model._reference_wavs, ref)
     # One worker serves one utterance at a time. Fall back for a busy GPU or
     # an unsupported driver, keeping the sample count and the encoder unchanged.
     graph_ok=(sys.argv[2:]==['--accelerated']) and not model.key.low_vram and torch.version.hip is None

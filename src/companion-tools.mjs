@@ -1,7 +1,7 @@
 // Short-lived desktop helper. No QQ login, transcript, tools or memory vault.
 import {createInterface} from 'node:readline';
 import {avatarLibrary} from './calls/avatar.mjs';
-import {listModels} from './chat/provider.mjs';
+import {chatCandidate,listModels} from './chat/provider.mjs';
 import {parseCompanion} from './companion.mjs';
 
 delete process.env.OPENAI_API_KEY;
@@ -13,7 +13,7 @@ async function handle(req){
   }
   if(req?.action==='models'){
     const ids=await listModels({protocol:req.protocol,endpoint:req.endpoint},req.credential);
-    return {ids};
+    return {ids,chatCount:req.protocol==='openai'?ids.filter(chatCandidate).length:0};
   }
   if(req?.action==='validate'){
     const profile=parseCompanion(req.profile);

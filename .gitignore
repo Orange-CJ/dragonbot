@@ -38,6 +38,7 @@ node_modules/
 *.npz
 *.mp3
 *.wav
+!/assets/voices/iro.wav
 *.ogg
 *.m4a
 *.mp4

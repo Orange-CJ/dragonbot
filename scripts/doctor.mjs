@@ -1,14 +1,16 @@
 import {createHash} from 'node:crypto';
 import {createReadStream, existsSync} from 'node:fs';
-import {join} from 'node:path';
+import {delimiter,join} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {modelRoot, localRoot, projectRoot, tunnelExe, tunnelSha256} from '../src/paths.mjs';
+import {ffmpegSha256, modelRoot, localRoot, projectRoot, tunnelExe, tunnelSha256} from '../src/paths.mjs';
 import {voicePaths, referenceCatalog} from '../src/calls/voice-paths.mjs';
-import {canSpeak} from '../src/calls/live-speech.mjs';
+import {canSpeak,hasModel} from '../src/calls/live-speech.mjs';
 import {canConvert} from '../src/calls/live-vc-worker.mjs';
 import {loadAvatar,avatarRuntimes} from '../src/calls/avatar.mjs';
 
+const compact=process.argv.includes('--compact');
 function report(label, ok, help, required = false) {
+  if(compact&&(ok||!required))return;
   const state = ok ? '通过' : required ? '缺少' : '可选';
   console.log('[' + state + '] ' + label + (ok ? '' : ' · ' + help));
   if (required && !ok) process.exitCode = 1;
@@ -48,6 +50,9 @@ if (existsSync(modelRoot)) {
   report('BGE 向量检索', false, '当前使用关键词，可运行 npm run setup:memory');
 }
 report('手机隧道 · 按需启动', await matches(tunnelExe, tunnelSha256), '按需启动需要指定版本的 local/bin/cloudflared.exe，已有连接器和电脑直连不受影响');
+report('FFmpeg',(process.env.PATH??'').split(delimiter).some(dir=>dir&&existsSync(join(dir,'ffmpeg.exe')))||
+  await matches(join(localRoot,'bin','ffmpeg.exe'),ffmpegSha256),
+  '可运行安装环境.cmd 选 FFmpeg，未安装时本机语音可使用 WAV');
 report('个人插画', existsSync(join(localRoot, 'assets', 'astra-ns.jpg')), '未配置时使用默认界面');
 const previewDir=join(process.env.LOCALAPPDATA??'','AstraQQ','components','webview2','1.0.4443.33');
 const previewFiles=['Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.Wpf.dll','WebView2Loader.dll'];
@@ -59,14 +64,21 @@ report('LangCore 渲染组件',renderers.has('/dragon-runtime.js'),'安装方式
 report('Cubism Web 渲染组件',renderers.has('/cubism-core.js'),'可用官方 5 R6 压缩包安装');
 report((dragon?.custom?'自选动态形象':'银龙动态形象')+(dragon?.decisions?' · 已允许 Decisions 表情':''),!!dragon,'使用静态头像，安装方式见 docs/可选组件.md');
 if (voicePaths.error) {
-  report('本机语音配置', false, voicePaths.error);
-  process.exitCode = 1;
+  report('本机语音配置', false, voicePaths.error, true);
 } else {
   const clips = referenceCatalog();
+  const builtIn=hasModel('ja')&&!voicePaths.referenceSha256;
+  if(builtIn)report('内置银龙声线 · 仅日语',clips.some(v=>v.id==='iro'&&v.bundled&&v.language==='ja'),
+    '请从完整源码恢复 assets/voices/iro.wav',true);
+  const configured=clips.filter(v=>!v.bundled);
   const expected = Number(!!voicePaths.referenceSha256) + (voicePaths.referenceVoices?.length ?? 0);
-  report('本机参考声线 ' + clips.length + ' / ' + expected, clips.length > 0 && clips.length === expected, '请核对 references 下的 WAV 文件和 SHA-256');
-  report('日语 Irodori 文件', clips.some(clip=>canSpeak('ja',clip.id)), '请检查参考音频、模型缓存和虚拟环境');
-  report('中文 VoxCPM 文件', clips.some(clip=>canSpeak('zh',clip.id)), '请检查参考音频、权重和虚拟环境');
+  for(const [lang,name] of [['zh','中文 VoxCPM'],['ja','日语 Irodori']]){
+    report(name+' 引擎文件',hasModel(lang),'可运行安装环境.cmd 选择对应语言');
+    if(hasModel(lang))report(name+' 可用参考音',clips.some(clip=>canSpeak(lang,clip.id)),
+      '可在通话中心导入对应语言的声线，已导入的个人声线请在面板查看');
+  }
+  if(expected)report('配置文件中的参考声线 '+configured.length+' / '+expected,configured.length===expected,'请核对 references 下的 WAV 文件和 SHA-256');
+  if(!compact&&(hasModel('zh')||hasModel('ja')))console.log('面板导入的声线请在「通话中心 → 编辑声线」查看，此处不读取私人声线库。');
   report('RVC 变声文件', canConvert(), '请检查独立的 RVC 运行环境和音色权重');
 }
 console.log('语音检查不加载 GPU 模型。账号权限与密钥由启动后的面板检查。');

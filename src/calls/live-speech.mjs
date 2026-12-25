@@ -3,7 +3,7 @@ import {existsSync} from 'node:fs';
 import {dirname,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createInterface} from 'node:readline';
-import {voicePaths,referenceFor} from './voice-paths.mjs';
+import {voicePaths,referenceFor,hasIrodoriFiles} from './voice-paths.mjs';
 import {supportsVoiceLanguage} from './call-options.mjs';
 
 const ROOT=voicePaths.ttsHome||'';
@@ -14,10 +14,8 @@ const runners={
 export function hasModel(language){
   if(!ROOT||(language!=='ja'&&language!=='zh'))return false;
   const {entry,exe}=runners[language];
-  return [entry,exe,
-    ...(language==='zh'?[join(ROOT,'VoxCPM','src','voxcpm'),join(ROOT,'models','VoxCPM2','config.json')]:
-      [join(ROOT,'Irodori-TTS','irodori_tts'),join(ROOT,'cache','hf','hub','models--Aratako--Irodori-TTS-v5-Small')])
-  ].every(p=>existsSync(p));
+  if(language==='ja')return existsSync(entry)&&hasIrodoriFiles(ROOT);
+  return [entry,exe,join(ROOT,'VoxCPM','src','voxcpm'),join(ROOT,'models','VoxCPM2','config.json')].every(p=>existsSync(p));
 }
 export function canSpeak(language='ja',voiceId='iro'){
   return hasModel(language)&&supportsVoiceLanguage(referenceFor(voiceId),language);
@@ -30,6 +28,7 @@ function workerEnv(reference){
   }
   return {...env,HF_HUB_OFFLINE:'1',HF_HUB_DISABLE_TELEMETRY:'1',PYTHONUTF8:'1',
     ...(reference.imported?{ASTRA_REFERENCE_DIR:dirname(reference.file)}:{}),
+    ...(reference.bundled?{ASTRA_BUNDLED_IRO:'1'}:{}),
     ASTRA_REFERENCE_ID:reference.id,ASTRA_REFERENCE_SHA256:reference.sha256};
 }
 const audio=m=>m&&['wav','mp3'].includes(m.fmt)&&Number.isFinite(m.duration)&&m.duration>=200&&m.duration<25000&&

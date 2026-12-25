@@ -261,12 +261,13 @@ body[data-mode=ready] h1{font-size:28px;margin-top:28px}
 #backgroundHint,#rememberHint{display:block;color:var(--muted);font-size:12px;letter-spacing:0;line-height:1.5;margin-top:3px}
 #backgroundHint{margin:6px 0 0;text-wrap:balance}
 body[data-device=desktop] #backgroundHint{text-align:left;padding:0 5px}
-#rememberPreference{text-align:left;gap:8px}
+#rememberPreference{text-align:left;gap:8px;padding-block:6px}
 #rememberPreference .toggle,#rememberPreference svg{flex:none}
-#rememberPreference:not(:has(input:checked)) #rememberHint{display:none}
-#rememberPreference:has(input:checked){padding-block:6px}
+#rememberHint{text-wrap:balance}
+#rememberPreference:has(input:checked) #rememberHint span:last-child,
+#rememberPreference:not(:has(input:checked)) #rememberHint span:first-child{display:none}
 @media(min-width:760px) and (max-height:620px){
-  body[data-device=desktop] #rememberPreference:has(input:checked){padding-block:1px}
+  body[data-device=desktop] #rememberPreference{padding-block:1px}
 }
 body[data-mode=ready][data-autorecord=on] #styles+.option{min-height:53px}
 @media(max-height:700px){
@@ -277,6 +278,13 @@ body[data-mode=ready][data-autorecord=on] #styles+.option{min-height:53px}
   body[data-mode=ready][data-autorecord=on]{--portrait:min(38vw,19svh)}
   body[data-mode=ready][data-autorecord=on] h1{margin-top:23px}
   body[data-mode=ready][data-autorecord=on] .sky{padding:11px 0 3px}
+  body[data-mode=ready][data-autorecord=on] #status{margin-top:4px}
+  body[data-mode=ready] #before{padding-bottom:0}
+  #rememberPreference{padding-block:2px}
+}
+@media(max-width:350px) and (orientation:portrait){
+  body[data-mode=ready] main{padding-inline:max(16px,env(safe-area-inset-left)) max(16px,env(safe-area-inset-right))}
+  #rememberPreference .setting{gap:7px}
 }
 @media(max-height:355px) and (orientation:landscape){
   body[data-mode=ready][data-autorecord=on] #styles+.option,#recordPreference{min-height:39px}

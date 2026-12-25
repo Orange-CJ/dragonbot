@@ -1,7 +1,7 @@
-import {lstatSync,readFileSync,realpathSync} from 'node:fs';
+import {existsSync,lstatSync,readFileSync,realpathSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join, resolve} from 'node:path';
-import {localRoot} from '../paths.mjs';
+import {localRoot,projectRoot,silverDragon} from '../paths.mjs';
 
 // Exports often include bracketed names, spaces and epoch suffixes. Accept
 // basenames only and use the same rules for discovery, config and launch.
@@ -77,30 +77,49 @@ export function installReferenceLibrary(next){
   library=next;
 }
 
-// Only a configured, individually pinned local WAV can be used by a worker.
+export function hasIrodoriFiles(home){
+  return !!home&&['Irodori-TTS/.venv/Scripts/python.exe','Irodori-TTS/irodori_tts',
+    'cache/hf/hub/models--Aratako--Irodori-TTS-v5-Small'].every(name=>existsSync(join(home,name)));
+}
+
+// The bundled default and configured local WAVs are pinned separately.
 // A selected ID is never interpreted as a filename from a caller.
-export function referenceFor(id='iro', paths=voicePaths) {
+function configuredReference(id,paths) {
   if (!paths.ttsHome) return null;
-  const entry = id==='iro' ? {id:'iro',name:'Iro',sha256:paths.referenceSha256}
+  const bundled=id==='iro'&&!paths.referenceSha256;
+  if(bundled&&!hasIrodoriFiles(paths.ttsHome))return null;
+  const entry = id==='iro' ? {id:'iro',name:'Iro',sha256:bundled?silverDragon.sha256:paths.referenceSha256}
     : paths.referenceVoices?.find(item=>item.id===id);
-  if(!entry&&paths===voicePaths&&library)return library.reference(id);
   if (!entry?.sha256) return null;
-  const dir=join(paths.ttsHome,'references');
-  const file=join(dir,entry.id+'.wav');
+  const file=bundled?join(projectRoot,silverDragon.asset):join(paths.ttsHome,'references',entry.id+'.wav');
   try {
     const stat=lstatSync(file);
+    const expected=bundled?join(realpathSync(projectRoot),silverDragon.asset):
+      join(realpathSync(paths.ttsHome),'references',entry.id+'.wav');
     if (!stat.isFile() || stat.size>32*1024*1024 || stat.size<44 ||
-        realpathSync(file)!==join(realpathSync(paths.ttsHome),'references',entry.id+'.wav')) return null;
+        realpathSync(file)!==expected) return null;
     const bytes=readFileSync(file);
     if(bytes.toString('ascii',0,4)!=='RIFF'||bytes.toString('ascii',8,12)!=='WAVE'||
         createHash('sha256').update(bytes).digest('hex')!==entry.sha256)return null;
+    // Older installations registered this exact recording as a local "iro".
+    // An unrelated clip with the same filename keeps its previous settings.
+    if(id==='iro'&&entry.sha256===silverDragon.sha256)
+      return {...entry,file,name:'银龙',language:'ja',...(bundled?{bundled:true}:{})};
     return {...entry,file};
   }catch{return null;}
 }
 
+export function referenceFor(id='iro',paths=voicePaths){
+  const entry=configuredReference(id,paths);
+  if(!library||paths!==voicePaths)return entry;
+  if(!entry&&(id==='iro'||paths.referenceVoices?.some(v=>v.id===id)))return null;
+  return library.resolve(id,entry);
+}
+export function configuredReferences(paths=voicePaths){
+  return ['iro',...(paths.referenceVoices??[]).map(v=>v.id)]
+    .map(id=>configuredReference(id,paths)).filter(Boolean);
+}
 export function referenceCatalog(paths=voicePaths) {
-  const shared=['iro',...(paths.referenceVoices??[]).map(v=>v.id)]
-    .map(id=>referenceFor(id,paths)).filter(Boolean);
-  if(!library||paths!==voicePaths)return shared;
-  return [...shared,...library.catalog().filter(r=>!shared.some(v=>v.id===r.id))];
+  const shared=configuredReferences(paths);
+  return library&&paths===voicePaths?library.menu(shared).voices:shared;
 }

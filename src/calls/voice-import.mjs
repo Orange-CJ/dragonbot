@@ -1,6 +1,6 @@
 import {createHash,randomBytes} from 'node:crypto';
-import {existsSync,lstatSync,mkdirSync,readFileSync,realpathSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {existsSync,lstatSync,mkdirSync,readdirSync,readFileSync,realpathSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
+import {basename,join} from 'node:path';
 import {readSelected,checkImport,fingerprint,importFailure} from '../desktop-import.mjs';
 import {looksSecret} from '../memory/guards.mjs';
 
@@ -10,6 +10,7 @@ const idOf=digest=>'u'+digest.slice(0,24);
 const label=name=>typeof name==='string'&&/^[\p{L}\p{N}][\p{L}\p{N} _·.\-()（）]{0,39}$/u.test(name)&&
   !/[. ]$/.test(name)&&!looksSecret(name);
 const key=name=>name.normalize('NFKC').toLowerCase();
+const languages=['both','zh','ja'];
 const check=ok=>checkImport(ok,'wav');
 
 // Validate actual audio frames rather than trusting the extension or byte rate.
@@ -57,25 +58,49 @@ function atomic(file,bytes){
   }finally{try{unlinkSync(tmp);}catch{}}
 }
 
-// Each QQ process owns one directory. The on-disk index is a list of IDs
-// and labels, never paths or executable settings. The WAV is checked again
-// on every preview or worker start, including after an application update.
+// New imports go to the Windows user's shared library. Earlier per-profile
+// libraries are mounted read-only, without touching a profile's private data.
+function legacyLibraries(folder){
+  const parent=join(folder,'companions');
+  if(!existsSync(parent)||!lstatSync(parent).isDirectory()||
+     realpathSync(parent)!==join(realpathSync(folder),'companions'))return [];
+  return readdirSync(parent,{withFileTypes:true})
+    .filter(d=>d.isDirectory()&&/^[0-9a-f]{32}$/.test(d.name))
+    .map(d=>join(parent,d.name)).sort()
+    .filter(path=>realpathSync(path)===join(realpathSync(parent),basename(path))&&existsSync(join(path,'references','voices.json')))
+    .map(path=>openReferenceLibrary(path));
+}
+// The same WAV may have been registered for different languages by different
+// companions. Keep both uses and never delete one copy only to expose another.
+function mergeLegacy(prior,clip){
+  if(prior&&prior.sha256!==clip.sha256)return prior;
+  const merged={...(prior??clip),imported:false,legacy:true};
+  if(prior&&prior.language!==clip.language)delete merged.language;
+  return merged;
+}
+
+// IDs and names only, never caller-provided paths. The WAV is checked again
+// on every preview, worker start and destructive operation.
 export function openReferenceLibrary(folder){
   const dir=join(folder,'references'),index=join(dir,'voices.json');
+  const display=join(dir,'display.json');
   const session=randomBytes(16);
   function safeDir(){
     checkImport(lstatSync(dir).isDirectory()&&realpathSync(dir)===join(realpathSync(folder),'references'),'library');
   }
-  function list(){
-    if(!existsSync(index))return [];
+  function readRows(file,max){
+    if(!existsSync(file))return [];
     safeDir();
-    const st=lstatSync(index);
-    checkImport(st.isFile()&&st.size<=65536,'library');
+    const st=lstatSync(file);
+    checkImport(st.isFile()&&st.size<=Math.max(65536,max*512),'library');
     let rows;
-    try{rows=JSON.parse(readFileSync(index,'utf8'));}catch{checkImport(false,'library');}
+    try{rows=JSON.parse(readFileSync(file,'utf8'));}catch{checkImport(false,'library');}
+    checkImport(Array.isArray(rows)&&rows.length<=max,'library');
+    return rows;
+  }
+  function list(){
     const seen=new Set();
-    checkImport(Array.isArray(rows)&&rows.length<=64,'library');
-    return rows.map(row=>{
+    return readRows(index,64).map(row=>{
       const {id,name,sha256,language}=row??{};
       checkImport(typeof sha256==='string'&&/^[0-9a-f]{64}$/.test(sha256)&&id===idOf(sha256)&&
         !seen.has(id)&&label(name)&&[undefined,'zh','ja'].includes(language),'library');
@@ -95,26 +120,125 @@ export function openReferenceLibrary(folder){
       return {...row,file,imported:true};
     }catch{return null;}
   }
-  function catalog(){
+  function catalog(entries){
     try{
-      const rows=list();
+      const rows=entries??list();
       return rows.map(r=>reference(r.id,rows)).filter(Boolean);
     }catch{return [];}
+  }
+  function overrides(){
+    const seen=new Set();
+    return readRows(display,2048).map(row=>{
+      const {id,sha256,name,hidden,language}=row??{};
+      checkImport(typeof id==='string'&&/^[a-z][a-z0-9_-]{0,30}$/.test(id)&&
+        typeof sha256==='string'&&/^[0-9a-f]{64}$/.test(sha256)&&!seen.has(id)&&
+        label(name)&&typeof hidden==='boolean'&&(language===undefined||languages.includes(language)),'library');
+      seen.add(id);
+      return {id,sha256,name,hidden,...(language?{language}:{})};
+    });
+  }
+  function decorate(voice,edits){
+    const edit=edits.find(v=>v.id===voice.id&&v.sha256===voice.sha256);
+    // No override inherits the source. Explicit "both" can broaden a
+    // single-language source without modifying config.json or legacy files.
+    const originalLanguage=voice.language??'both';
+    const language=edit?.language??originalLanguage;
+    const clip={...voice,originalName:voice.name,originalLanguage,name:edit?.name??voice.name,hidden:edit?.hidden??false};
+    if(language==='both')delete clip.language;
+    else clip.language=language;
+    return clip;
+  }
+  function resolve(id,configured){
+    try{
+      let entry=configured??reference(id);
+      if(!configured)for(const lib of legacyLibraries(folder)){
+        const clip=lib.reference(id);
+        if(clip)entry=mergeLegacy(entry,clip);
+      }
+      if(!entry||entry.imported)return entry??null;
+      const clip=decorate(entry,overrides());
+      return clip.hidden?null:clip;
+    }catch{return null;}
+  }
+  function snapshot(shared){
+    const rows=list(),edits=overrides(),outside=new Map(shared.map(v=>[v.id,v]));
+    for(const lib of legacyLibraries(folder)){
+      for(const clip of lib.catalog()){
+        const prior=outside.get(clip.id);
+        if(prior&&!prior.legacy)continue;
+        outside.set(clip.id,mergeLegacy(prior??reference(clip.id,rows),clip));
+      }
+    }
+    const sources=[...outside.values()].map(v=>decorate(v,edits));
+    const revision=fingerprint(session,rows,edits,sources);
+    return {rows,edits,sources,revision};
+  }
+  function menu(shared=[]){
+    try{
+      const {rows,sources,revision}=snapshot(shared);
+      const voices=[...sources,...catalog(rows).filter(r=>!sources.some(v=>v.id===r.id))];
+      return {voices:voices.filter(v=>!v.hidden),hiddenVoices:voices.filter(v=>v.hidden),voiceRevision:revision};
+    }catch{
+      // A broken index must never be silently replaced by an empty one.
+      return {voices:shared,hiddenVoices:[],voiceRevision:''};
+    }
+  }
+  function edit(req,shared=[]){
+    try{
+      const {rows,edits,sources,revision}=snapshot(shared);
+      const {voiceId:id,operation}=req;
+      checkImport(req.action==='apply'&&req.revision===revision,'conflict');
+      const external=sources.find(v=>v.id===id);
+      const clip=external??reference(id,rows);
+      const updating=operation==='update'||operation==='rename';
+      checkImport(clip&&(updating||operation==='remove'||operation==='restore')&&
+        !!clip.hidden===(operation==='restore'),'conflict');
+      const name=updating?req.name:clip.name;
+      const language=operation==='update'?req.language:(clip.language??'both');
+      checkImport(languages.includes(language),'language');
+      if(updating&&name!==clip.name){
+        checkImport(label(name),'name');
+        checkImport(![...rows,...sources].some(v=>v.id!==id&&key(v.name)===key(name)),'sameName');
+      }
+      if(external){
+        const next=edits.filter(e=>e.id!==id);
+        const hidden=operation==='remove';
+        const languageChanged=language!==clip.originalLanguage;
+        if(hidden||name!==clip.originalName||languageChanged){
+          next.push({id,name,sha256:clip.sha256,hidden,...(languageChanged?{language}:{})});
+        }
+        checkImport(next.length<=2048,'full');
+        mkdirSync(dir,{recursive:true});
+        safeDir();
+        atomic(display,JSON.stringify(next));
+      }else if(updating){
+        const row={id,name,sha256:clip.sha256,...(language==='both'?{}:{language})};
+        atomic(index,JSON.stringify(rows.map(v=>v.id===id?row:v)));
+      }else{
+        // Delete only the verified library copy. Restore the index if another
+        // process (for example a WAV player on Windows) holds the file open.
+        atomic(index,JSON.stringify(rows.filter(v=>v.id!==id)));
+        try{unlinkSync(clip.file);}
+        catch(err){atomic(index,JSON.stringify(rows));throw err;}
+      }
+      return {result:'ok',id,name,operation};
+    }catch(err){return importFailure(err);}
   }
   function ingest(req,shared=[]){
     try{
       const bytes=readSelected(req.file,['.wav'],limit);
-      const rows=list(),revision=fingerprint(session,bytes,rows);
+      const {rows,sources,revision:version}=snapshot(shared);
+      const revision=fingerprint(session,bytes,version);
       if(req.action==='apply'&&revision!==req.revision)return {result:'conflict'};
       const {wav,info}=parseWav(bytes);
       const sha256=sha(wav),id=idOf(sha256),original=sha(bytes);
-      const prior=shared.find(v=>v.id===id||v.sha256===sha256||v.sha256===original)??reference(id,rows);
-      if(prior)return {result:'duplicate',name:prior.name};
+      const prior=sources.find(v=>v.id===id||v.sha256===sha256||v.sha256===original)??reference(id,rows);
+      if(prior)return {result:prior.hidden?'hidden':'duplicate',name:prior.name};
       const others=rows.filter(r=>r.id!==id);
       checkImport(others.length<64,'full');
       if(req.action==='preview')return {result:'preview',info,revision};
-      checkImport(req.action==='apply'&&label(req.name)&&['ja','zh','both'].includes(req.language),'name');
-      checkImport(![...shared,...others].some(v=>key(v.name)===key(req.name)),'sameName');
+      checkImport(req.action==='apply'&&label(req.name)&&languages.includes(req.language),'name');
+      checkImport(![...sources,...others].some(v=>key(v.name)===key(req.name)),'sameName');
       const row={id,name:req.name,sha256,...(req.language==='both'?{}:{language:req.language})};
       mkdirSync(dir,{recursive:true});
       safeDir();
@@ -125,5 +249,5 @@ export function openReferenceLibrary(folder){
       return {result:'ok',name:row.name,id};
     }catch(err){return importFailure(err);}
   }
-  return {catalog,reference,ingest};
+  return {catalog,reference,ingest,menu,resolve,edit};
 }

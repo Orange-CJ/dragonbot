@@ -128,6 +128,25 @@ test('listModels contacts only the configured catalog with its own credential an
   await assert.rejects(listModels(second,'fixture',async()=>new Response('do not show',{status:403})),{http:403,message:'api'});
 });
 
+test('official catalog follows only same-origin cursors and keeps new and specialized IDs visible',async()=>{
+  const official={protocol:'openai',endpoint:'https://other.invalid/v1'};
+  const seen=[];
+  const ids=await listModels(official,'fixture',async(url,opts)=>{
+    seen.push(url);
+    assert.equal(opts.headers.Authorization,'Bearer fixture');
+    assert.equal(opts.redirect,'error');
+    assert(!opts.body);
+    return Response.json(seen.length===1?{
+      data:[{id:'gpt-live-1.2'},{id:'gpt-6.3-astra'},{id:'gpt-4o-mini-tts'},{id:'org:variant/foo'}],
+      has_more:true,last_id:'org:variant/foo',next:'https://other.invalid'}:{
+      data:[{id:'gpt-6.3-astra'},{id:'gpt-4o-mini'},{id:'future-family'},{id:'gpt-4.1-2025-04-14'},null]});
+  });
+  assert.deepEqual(seen,['https://api.openai.com/v1/models','https://api.openai.com/v1/models?after=org%3Avariant%2Ffoo']);
+  assert.deepEqual(ids,['gpt-6.3-astra','gpt-4o-mini','gpt-live-1.2','gpt-4o-mini-tts','org:variant/foo','future-family','gpt-4.1-2025-04-14']);
+  await assert.rejects(listModels(official,'',()=>assert.fail('missing key')),/credential/);
+  await assert.rejects(listModels(official,'fixture',async()=>Response.json({data:[],has_more:true,last_id:'repeat'})),/models/);
+});
+
 test('one bridge applies its own identity to chat, call skill, voices and the two realtime languages',async t=>{
   installCompanion(second);
   configureProvider('custom-only');

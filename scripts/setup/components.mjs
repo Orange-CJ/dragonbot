@@ -1,0 +1,81 @@
+import {existsSync} from 'node:fs';
+import {join} from 'node:path';
+import {ffmpegSha256,projectRoot,tunnelSha256} from '../../src/paths.mjs';
+import {download,ensureDir,matches,run,unpack} from './files.mjs';
+import {installDeps} from './npm.mjs';
+import {linkRvc} from './rvc.mjs';
+import {installTts} from './tts.mjs';
+
+export const components={
+  memory:'向量记忆 · BGE，使用 CPU',
+  preview:'电脑面板动态预览 · WebView2 组件',
+  phone:'手机通话 · Cloudflare 隧道程序',
+  ffmpeg:'FFmpeg · 处理动图、视频和音频',
+  zh:'中文语音 · VoxCPM2，约 5.0 GB 权重',
+  ja:'日语语音 · Irodori v5 Small，内置「银龙」，约 5.2 GB 权重',
+  rvc:'连接已有 RVC 目录',
+  silver:'银龙形象 · 指定角色和 Studio 源码目录',
+  cubism:'标准 Live2D · 指定官方 Cubism Web 5 R6 压缩包'
+};
+const esbuildHash='c7bee37877d0aa6a046e52783fa0a2cf1a9ce5579d68bb3083bda99d4bff18ef';
+
+async function compiler(local,npm){
+  const dir=join(local,'avatar-build');
+  ensureDir(dir);
+  const file=join(dir,'node_modules','@esbuild','win32-x64','esbuild.exe');
+  if(!existsSync(file)){
+    npm.exec(['install','--no-save','--no-package-lock','--prefix',dir,'@esbuild/win32-x64@0.28.2'],dir);
+  }
+  if(!await matches(file,esbuildHash))throw Error('esbuild 版本或文件校验不符，未运行。请检查 local/avatar-build');
+  return file;
+}
+
+export async function portableFfmpeg(local,path=process.env.PATH??''){
+  if(path.split(';').some(folder=>folder&&existsSync(join(folder,'ffmpeg.exe'))))return '使用 PATH 内的 FFmpeg';
+  const bin=join(local,'bin'),exe=join(bin,'ffmpeg.exe');
+  if(await matches(exe,ffmpegSha256))return '已校验便携版';
+  if(existsSync(exe))throw Error('local/bin/ffmpeg.exe 与安装清单不符，未覆盖');
+  const name='ffmpeg-9.1-essentials_build';
+  const zip=await download({file:join(local,'downloads',name+'.zip'),
+    url:'https://github.com/GyanD/codexffmpeg/releases/download/9.1/'+name+'.zip',
+    hash:'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd',size:119467219});
+  const files=new Map([[name+'/bin/ffmpeg.exe',exe],[name+'/LICENSE',join(bin,'ffmpeg-LICENSE.txt')]]);
+  await unpack(zip,entry=>files.get(entry));
+  if(!await matches(exe,ffmpegSha256))throw Error('FFmpeg 校验失败');
+  return '便携版已就绪';
+}
+
+export async function installComponent(name,values,{local,npm,repair}){
+  function script(file,...args){
+    run(process.execPath,[join(projectRoot,'scripts',file+'.mjs'),...args],
+      {env:{...process.env,ASTRA_QQ_LOCAL:local},label:components[name]});
+  }
+  switch(name){
+    case 'memory':
+      installDeps(join(projectRoot,'src','memory','engine'),npm,local,repair);
+      script('setup-memory',...(values.length?['--from',values[0]]:[]));
+      break;
+    case 'preview': {
+      const file=values[0]??await download({
+        file:join(local,'downloads','microsoft.web.webview2.1.0.4443.33.nupkg'),
+        url:'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4443.33/microsoft.web.webview2.1.0.4443.33.nupkg',
+        hash:'a570cb0767db31c525040c4f889aa32cedbd71ff92d5fc2e0e98b85f9530d44b',size:9863386});
+      script('setup-preview','--package',file);
+      break;
+    }
+    case 'phone':
+      await download({file:join(local,'bin','cloudflared.exe'),hash:tunnelSha256,size:56006800,
+        url:'https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/cloudflared-windows-amd64.exe'});
+      return '已安装，未开启隧道';
+    case 'ffmpeg':return portableFfmpeg(local);
+    case 'zh':case 'ja':return installTts(local,name);
+    case 'rvc': {
+      const {models,indices}=linkRvc(local,values[0]);
+      return models.length+' 个模型、'+indices.length+' 个索引。可在通话设置里切换';
+    }
+    case 'silver':script('install-avatar',...values,await compiler(local,npm),local);break;
+    case 'cubism':script('install-cubism',values[0],await compiler(local,npm),local);break;
+    default:throw Error('没有这个安装选项');
+  }
+  return '已就绪';
+}

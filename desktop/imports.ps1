@@ -3,11 +3,167 @@
 $script:importPanel=$null
 $script:importSerial=0
 
+function Set-VoiceEditStatus([string]$text,[bool]$problem=$false){
+    $uiVoiceEditStatus.Text=$text
+    $uiVoiceEditStatus.Foreground=if($problem){'#A6403D'}else{'#357567'}
+    $uiVoiceEditStatus.Visibility=if($text){'Visible'}else{'Collapsed'}
+}
+function Update-VoiceEditButtons {
+    $edit=$script:importPanel
+    if($edit.kind -ne 'voiceEdit'){return}
+    $clip=$edit.clip
+    $ready=!$edit.request
+    $canEdit=$ready -and $edit.revision -and $clip
+    $uiVoiceEditFields.IsEnabled=$ready
+    $uiVoiceEditClose.IsEnabled=$ready
+    $uiVoiceEditAdd.IsEnabled=$ready -and [bool]$edit.revision
+    $uiVoiceEditHidden.IsEnabled=$ready
+    $uiVoiceEditRemove.IsEnabled=$canEdit
+    $name=$uiVoiceEditName.Text.Trim()
+    # WPF may raise SelectionChanged before SelectedValue is committed.
+    $language=$uiVoiceEditLanguages.SelectedItem.Tag
+    $changed=$name -cne $clip.name -or $language -cne $edit.language
+    $uiVoiceEditSave.IsEnabled=$canEdit -and ($edit.operation -ne 'update' -or ($name -and $language -and $changed))
+    $uiVoiceEditReset.Visibility=if($clip.originalName -and $name -cne $clip.originalName){'Visible'}else{'Collapsed'}
+}
+function Update-VoiceLanguageNotice {
+    $edit=$script:importPanel
+    if($edit.kind -ne 'voiceEdit' -or $edit.operation -ne 'update' -or !$edit.clip -or $edit.sync -or !$edit.revision){return}
+    $language=$uiVoiceEditLanguages.SelectedItem.Tag
+    $changed=$language -cne $edit.language
+    $warning=if($changed -and $language -in @('zh','ja')){Get-VoiceUsageNotice $edit.clip.id $true $language}
+    $uiVoiceEditHint.Text=if($warning){$warning}
+        elseif(!$changed){$edit.defaultHint}
+        elseif($language -eq 'both'){'保存后，这条声线会同时出现在中文和日语列表里。'}
+        elseif($language -eq 'zh'){'保存后，这条声线只会出现在中文列表里。'}
+        else{'保存后，这条声线只会出现在日语列表里。'}
+    $uiVoiceEditSave.Content=if($warning){'确认修改'}else{'保存修改'}
+    $uiVoiceEditNote.Background=if($warning){'#FFF6E9'}else{'#F5F4FC'}
+    $uiVoiceEditHint.Foreground=if($warning){'#884B12'}else{'#554A88'}
+    $uiVoiceEditScroll.ScrollToTop()
+    Set-VoiceEditStatus ''
+    Update-VoiceEditButtons
+}
+function Show-VoiceEditSelection([bool]$confirm=$false){
+    $edit=$script:importPanel
+    if($edit.kind -ne 'voiceEdit' -or $edit.request -or $edit.sync){return}
+    $clip=$edit.clips[[string]$uiVoiceEditList.SelectedItem.Tag]
+    $edit.clip=$clip
+    $edit.operation=if($confirm){'remove'}elseif($clip.hidden){'restore'}else{'update'}
+    $edit.language=if($clip.language){$clip.language}else{'both'}
+    $usage=if($clip -and !$clip.hidden){Get-VoiceUsageNotice $clip.id $confirm}else{''}
+    $uiVoiceEditList.ToolTip=$clip.name
+    $uiVoiceEditList.IsEnabled=!$confirm
+    $uiVoiceEditAdd.Visibility=if($confirm){'Collapsed'}else{'Visible'}
+    $uiVoiceEditHidden.Visibility=if(!$confirm -and $edit.hiddenCount){'Visible'}else{'Collapsed'}
+    $uiVoiceEditHidden.Content=if($edit.archived){'返回声线库'}else{"已移出 ($($edit.hiddenCount))"}
+    $uiVoiceEditFields.Visibility=if($clip){'Visible'}else{'Collapsed'}
+    $uiVoiceEditOptions.Visibility=if($edit.operation -eq 'update'){'Visible'}else{'Collapsed'}
+    $uiVoiceEditRemove.Content=if($clip.imported){'删除声线'}else{'从列表删除'}
+    $uiVoiceEditRemove.Visibility=if($clip -and $edit.operation -eq 'update'){'Visible'}else{'Collapsed'}
+    $uiVoiceEditClose.Content=if($confirm){'取消'}else{'关闭'}
+    $uiVoiceEditSave.Visibility=if($clip){'Visible'}else{'Collapsed'}
+    $uiVoiceEditSave.Content=if($confirm){'确认删除'}elseif($clip.hidden){'恢复声线'}else{'保存修改'}
+    $uiVoiceEditSave.Background=if($confirm){'#B64054'}else{'#6957B7'}
+    $uiVoiceEditSave.BorderBrush=$uiVoiceEditSave.Background
+    $uiVoiceEditNote.Background=if($confirm){'#FFF1F3'}else{'#F5F4FC'}
+    $uiVoiceEditHint.Foreground=if($confirm){'#9C3548'}else{'#554A88'}
+    $language=switch($clip.language){'ja'{'仅日语'}'zh'{'仅中文'}default{'中文和日语'}}
+    $origin=if($clip.imported){'本机导入'}elseif($clip.legacy){'旧版参考音'}else{'本机配置'}
+    $uiVoiceEditDetail.Text=if($edit.operation -eq 'update'){$origin}else{"$language  ·  $origin"}
+    $uiVoiceEditHint.Text=if(!$edit.revision){'声线库暂时无法读取，请检查本机声线库文件。'}
+        elseif(!$clip -and $edit.hiddenCount){'当前列表为空。点「已移出」恢复声线，或导入新的 WAV 参考音。'}
+        elseif(!$clip){'还没有本地声线。点「导入声线」，选择一段有权使用的 WAV 参考音。'}
+        elseif($confirm -and $clip.imported){"从所有伙伴的声线库删除「$($clip.name)」？只删除库内副本，原始 WAV 会保留。"}
+        elseif($confirm){"将「$($clip.name)」从所有伙伴的列表移出？参考音和配置文件会保留，可在「已移出」中恢复。"}
+        elseif($clip.hidden){'已从所有伙伴的列表移出。恢复后可重新选用，不会替换现有选择。'}
+        elseif($usage){$usage}
+        else{'修改名称或可用语言会保留原始参考音。'}
+    if($confirm -and $usage){$uiVoiceEditHint.Text+=[Environment]::NewLine+$usage}
+    $uiVoiceEditScroll.ScrollToTop()
+    $edit.defaultHint=$uiVoiceEditHint.Text
+    $edit.sync=$true
+    try{
+        Set-MemoryField $uiVoiceEditName $clip.name
+        $uiVoiceEditLanguages.SelectedValue=$edit.language
+    }finally{$edit.sync=$false}
+    Set-VoiceEditStatus ''
+    Update-VoiceEditButtons
+    if($confirm){[void]$uiVoiceEditClose.Focus()}
+}
+function Open-VoiceEditor([string]$chosen='',[bool]$archived=$false){
+    if($script:importPanel.request -or $script:memoryFlight -or !$script:connected -or $script:pendingUpdate){return}
+    Stop-VoiceSample
+    $menu=$script:slots[$script:activeId].menu
+    $edit=@{kind='voiceEdit';id=$script:activeId;worker=$script:worker;revision=$menu.voiceRevision;ready=$true;sync=$true;clips=@{}}
+    $script:importPanel=$edit
+    $edit.hiddenCount=$menu.hiddenVoices.Count
+    $edit.archived=$archived -and $edit.hiddenCount
+    $entries=if($edit.archived){$menu.hiddenVoices}else{$menu.voices}
+    $choices=@(foreach($clip in $entries){
+        if(!$clip.id){continue}
+        $edit.clips[$clip.id]=$clip
+        $suffix=if($clip.hidden){'  ·  已移出'}elseif($clip.language -eq 'ja'){'  ·  日语'}elseif($clip.language -eq 'zh'){'  ·  中文'}else{''}
+        [pscustomobject]@{Tag=$clip.id;Content=($clip.name+$suffix)}
+    })
+    if(!$edit.clips.ContainsKey($chosen) -and $choices.Count){$chosen=$choices[0].Tag}
+    Set-CenterChoices $uiVoiceEditList $choices $chosen
+    $edit.sync=$false
+    $uiImportCard.Visibility='Collapsed'
+    $uiVoiceEditor.Visibility='Visible'
+    $uiImportShade.Visibility='Visible'
+    Show-VoiceEditSelection
+    if($choices.Count){[void]$uiVoiceEditList.Focus()}else{[void]$uiVoiceEditAdd.Focus()}
+    Write-State $script:state
+}
+function Receive-VoiceEdit($pending,$item){
+    $clip=$pending.clip
+    if($item.result -in @('ok','conflict')){
+        $nextId=if($pending.operation -eq 'remove' -and $item.result -eq 'ok'){''}else{$clip.id}
+        Open-VoiceEditor $nextId
+        if($item.result -eq 'conflict'){Set-VoiceEditStatus '声线列表有变化，已刷新，请核对后再操作。' $true;return}
+        $verb=if($pending.operation -eq 'remove'){if($clip.imported){'已删除'}else{'已移出'}}elseif($pending.operation -eq 'restore'){'已恢复'}else{'已保存'}
+        Set-VoiceEditStatus "$verb「$($item.name)」。"
+        return
+    }
+    if($pending.operation -eq 'update'){Update-VoiceEditButtons}else{Show-VoiceEditSelection}
+    $message=switch($item.result){
+        'name' {'请以文字或数字开头，最多 40 个字，避免特殊符号。'}
+        'language' {'请选择可用语言。'}
+        'sameName' {'已有同名声线，请换一个名字。'}
+        'busy' {'正在处理其他任务，请稍后重试。'}
+        'library' {'声线库索引异常，已停止写入。'}
+        'timeout' {'暂时没收到确认，请重新打开编辑窗口核对。'}
+        default {'未能修改声线，请检查文件是否被占用。'}
+    }
+    Set-VoiceEditStatus $message $true
+}
+$uiVoiceEditList.Add_SelectionChanged({Show-VoiceEditSelection})
+$uiVoiceEditLanguages.Add_SelectionChanged({Update-VoiceLanguageNotice})
+$uiVoiceEditName.Add_TextChanged({Set-VoiceEditStatus '';Update-VoiceEditButtons})
+$uiVoiceEditReset.Add_Click({$uiVoiceEditName.Text=$script:importPanel.clip.originalName})
+$uiVoiceEditRemove.Add_Click({Show-VoiceEditSelection $true})
+$uiVoiceEditClose.Add_Click({
+    if($script:importPanel.operation -eq 'remove'){Show-VoiceEditSelection}
+    else{[void](Close-FileImport)}
+})
+$uiVoiceEditAdd.Add_Click({Open-FileImport 'voice'})
+$uiVoiceEditHidden.Add_Click({Open-VoiceEditor '' (!$script:importPanel.archived)})
+$uiVoiceEditSave.Add_Click({
+    $pending=$script:importPanel
+    if($pending.kind -ne 'voiceEdit' -or !$pending.clip -or !$uiVoiceEditSave.IsEnabled){return}
+    Send-FileImport 'apply'
+})
+
 function Close-FileImport([bool]$force=$false){
     if(!$force -and $script:importPanel.request -and $script:importPanel.action -eq 'apply'){return $false}
     $was=$script:importPanel
     $script:importPanel=$null
     $uiImportShade.Visibility='Collapsed'
+    $uiVoiceEditor.Visibility='Collapsed'
+    $uiImportCard.Visibility='Visible'
+    $uiVoiceEditList.Items.Clear()
+    Set-MemoryField $uiVoiceEditName ''
     $uiExportFields.Visibility='Collapsed'
     $uiImportChoose.Visibility='Visible'
     $uiImportChoose.Content='重新选择'
@@ -49,7 +205,9 @@ function Open-FileImport([string]$kind){
     Stop-VoiceSample
     $entry=Get-Companion
     $script:importPanel=@{kind=$kind;file=$file;id=$target;worker=$worker;revision='';ready=$false}
-    $uiImportTitle.Text=$(if($kind -eq 'memory'){'导入记忆'}else{'导入声线'})+' · '+$entry.name
+    $uiVoiceEditor.Visibility='Collapsed'
+    $uiImportCard.Visibility='Visible'
+    $uiImportTitle.Text=if($kind -eq 'memory'){'导入记忆 · '+$entry.name}else{'导入声线'}
     $uiImportFile.Text=[IO.Path]::GetFileName($file)
     $uiImportSummary.Text='正在检查文件…'
     $uiImportSample.Text=''
@@ -87,6 +245,15 @@ function Send-FileImport([string]$action){
     $uiImportFields.IsEnabled=$false
     $uiImportWarning.Text=''
     $req=@{type='import';kind=$pending.kind;request=$pending.request;action=$action;file=$pending.file;revision=$pending.revision}
+    if($pending.kind -eq 'voiceEdit'){
+        $req=@{type='import';kind='voiceEdit';request=$pending.request;action=$action;revision=$pending.revision;voiceId=$pending.clip.id;operation=$pending.operation}
+        if($pending.operation -eq 'update'){
+            $req.name=$uiVoiceEditName.Text.Trim()
+            $req.language=$uiVoiceEditLanguages.SelectedItem.Tag
+        }
+        Set-VoiceEditStatus ''
+        Update-VoiceEditButtons
+    }
     if($pending.kind -eq 'export'){
         $req=@{type='export';kind='memory';request=$pending.request;action=$action;revision=$pending.revision;sections=$pending.sections}
         $uiExportFields.IsEnabled=$false
@@ -111,12 +278,14 @@ function Receive-FileImport($item){
     $uiImportChoose.IsEnabled=$true
     $uiImportCancel.IsEnabled=$true
     $uiImportFields.IsEnabled=$true
+    if($pending.kind -eq 'voiceEdit'){Receive-VoiceEdit $pending $item;return}
     if($pending.kind -eq 'export'){Receive-MemoryExport $pending $item;return}
     $counts=$item.counts
     if($item.result -eq 'ok'){
         [void](Close-FileImport)
         if($voice){
-            Show-Feedback "已添加「$($item.name)」，选中声线后即可试听。"
+            Open-VoiceEditor $item.id
+            Set-VoiceEditStatus "已添加「$($item.name)」。关闭后可在通话或 QQ 中选用。"
         }else{
             $script:memoryDirty=$false
             $section=if($counts.notes){'notes'}elseif($counts.turns){'turns'}else{'summaries'}
@@ -136,7 +305,7 @@ function Receive-FileImport($item){
             $name=$name -replace '^[^\p{L}\p{N}]+',''
             Set-MemoryField $uiImportName ($name.Substring(0,[Math]::Min(40,$name.Length)).TrimEnd('.',' '))
             $uiImportFields.Visibility='Visible'
-            $uiImportHint.Text='请只导入你有权使用的声音。参考音会复制到这位伙伴的本机声线库，当前声线保持不变。'
+            $uiImportHint.Text='请只导入你有权使用的声音。参考音会复制到本机声线库，所有伙伴都能选用，当前选择保持不变。'
             [void]$uiImportName.Focus()
             $uiImportName.SelectAll()
         }else{
@@ -154,7 +323,7 @@ function Receive-FileImport($item){
             'busy' {'正在回复消息，请稍后再试。'}
             'review' {'通话回忆还在整理中，请稍后再试。'}
             'calling' {'请在通话结束后合并记忆。'}
-            'offline' {'请在伙伴上线并完成绑定后重试。'}
+            'offline' {'请等这位伙伴启动完成后重试。'}
             'conflict' {'文件或本地内容有变化，请重新选择并预览。'}
             'secret' {'内容疑似含有密钥或登录信息，请移除后重试。'}
             'format' {'请用 UTF-8 编码，JSON 须为 Astra v2 格式，TXT 或 Markdown 每行写一条记忆。'}
@@ -163,9 +332,10 @@ function Receive-FileImport($item){
             'library' {'声线库索引异常，已停止写入。'}
             'wav' {'请选择 1–60 秒、8–96 kHz 的单声道或双声道 WAV，支持 PCM 或 32 位浮点。'}
             'duplicate' {"声线库里已经有这段声音了，名字是「$($item.name)」。"}
+            'hidden' {"「$($item.name)」已从列表移出，可在编辑声线中恢复。"}
             'name' {'请用字母、汉字或数字开头，名称不超过 40 个字。'}
             'sameName' {'声线名称已存在，请换一个名字。'}
-            'full' {'当前伙伴的声线库已达到 64 条。'}
+            'full' {'本机声线库已导入 64 条，请先删除不再使用的声线。'}
             'timeout' {'暂时没收到确认，请刷新后核对结果。'}
             default {'无法读取或保存文件。请选择本机文件，并检查文件权限。'}
         }
@@ -177,14 +347,17 @@ function Receive-FileImport($item){
     }
     $uiImportConfirm.IsEnabled=$pending.ready
 }
-$uiImportCancel.Add_Click({[void](Close-FileImport)})
+$uiImportCancel.Add_Click({
+    $back=$script:importPanel.kind -eq 'voice'
+    if((Close-FileImport) -and $back){Open-VoiceEditor}
+})
 $uiImportChoose.Add_Click({
     if($script:importPanel.kind -eq 'export'){Open-MemoryExport}else{Open-FileImport $script:importPanel.kind}
 })
 $uiImportConfirm.Add_Click({
     if($script:importPanel.kind -eq 'export'){Save-MemoryExport}else{Send-FileImport 'apply'}
 })
-$uiVoiceImport.Add_Click({Open-FileImport 'voice'})
+$uiVoiceImport.Add_Click({Open-VoiceEditor})
 $uiMemoryImport.Add_Click({Open-FileImport 'memory'})
 
 # A counts-only snapshot precedes the Save dialog. The worker never learns

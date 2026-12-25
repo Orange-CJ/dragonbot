@@ -1,0 +1,99 @@
+# Bootstrap only. Read as UTF-8 by the adjacent launcher, including on Windows PowerShell 5.1.
+$ErrorActionPreference='Stop'
+$root=$env:DRAGONBOT_ROOT
+if(!$root){$root=Split-Path -Parent $PSScriptRoot}
+Set-Location -LiteralPath $root
+$mode=$env:DRAGONBOT_MODE
+if($mode -notin @($null,'','basic','check')){throw '可双击安装环境.cmd，或指定 basic 安装基础环境、check 仅检查。'}
+if([Environment]::OSVersion.Platform -ne 'Win32NT' -or !$([Environment]::Is64BitOperatingSystem) -or
+   ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64' -and $env:PROCESSOR_ARCHITEW6432 -ne 'AMD64')){throw '需要 Windows x64。'}
+$local=Join-Path $root 'local'
+$version='24.24.0'
+$package="node-v$version-win-x64"
+$zipHash='97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc'
+$nodeHash='48d1892809ac34d21aed7b21b3fbf6d6a4273b34a6637215e02f2d8fcefcb38e'
+$tools=Join-Path $local 'tools'
+$bin=Join-Path $tools $package
+$portable=Join-Path $bin 'node.exe'
+$portableNpm=Join-Path $bin 'node_modules\npm\bin\npm-cli.js'
+function Get-SetupDigest([string]$path) {
+    $hash=[Security.Cryptography.SHA256]::Create()
+    $stream=[IO.File]::OpenRead($path)
+    try{return [BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-','')}
+    finally{$stream.Dispose();$hash.Dispose()}
+}
+function Get-SetupPin([string]$file) {
+    $path=Join-Path $local $file
+    if([IO.File]::Exists($path)){return [IO.File]::ReadAllText($path).Trim()}
+}
+function Test-SetupNode([string]$path) {
+    if(!$path -or ![IO.File]::Exists($path)){return $false}
+    if($path -eq $portable -and (Get-SetupDigest $path) -ne $nodeHash){return $false}
+    return [Diagnostics.FileVersionInfo]::GetVersionInfo($path).FileMajorPart -ge 22
+}
+function Install-SetupNode {
+    if(Test-Path -LiteralPath $bin){throw "已有便携版不完整或校验失败。请移走 local\tools\$package 后重试。"}
+    $cache=Join-Path $local 'downloads'
+    [void][IO.Directory]::CreateDirectory($cache)
+    [void][IO.Directory]::CreateDirectory($tools)
+    $archive=Join-Path $cache "$package.zip"
+    if(![IO.File]::Exists($archive)){
+        Write-Host "正在下载便携 Node.js $version，约 38 MB…"
+        $part=Join-Path $cache ([guid]::NewGuid().ToString()+'.part')
+        try {
+            $curl=Join-Path $env:SystemRoot 'System32\curl.exe'
+            if(![IO.File]::Exists($curl)){throw '缺少系统 curl.exe，请先安装 Node.js 22 或更高版本（含 npm）。'}
+            & $curl -q -fL --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 300 --retry 2 -o $part "https://nodejs.org/dist/v$version/$package.zip"
+            if($LASTEXITCODE -ne 0){throw '下载 Node.js 失败，请检查网络后重试，或自行安装 Node.js 22 以上版本。'}
+            if((Get-SetupDigest $part) -ne $zipHash){throw 'Node.js 安装包校验失败，已停止。'}
+            [IO.File]::Move($part,$archive)
+        }finally{if([IO.File]::Exists($part)){[IO.File]::Delete($part)}}
+    }
+    if((Get-SetupDigest $archive) -ne $zipHash){throw "缓存校验失败，请移走 local\downloads\$package.zip 后重试。"}
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $stage=Join-Path $tools ('.unpack-'+[guid]::NewGuid().ToString())
+    try{
+        [IO.Compression.ZipFile]::ExtractToDirectory($archive,$stage)
+        $src=Join-Path $stage $package
+        if((Get-SetupDigest (Join-Path $src 'node.exe')) -ne $nodeHash -or
+           ![IO.File]::Exists((Join-Path $src 'node_modules\npm\bin\npm-cli.js'))){throw '便携 Node.js 解压不完整。'}
+        [IO.Directory]::Move($src,$bin)
+    }finally{
+        if([IO.Directory]::Exists($stage) -and [IO.Path]::GetDirectoryName($stage) -eq [IO.Path]::GetFullPath($tools) -and
+           [IO.Path]::GetFileName($stage) -match '^\.unpack-[0-9a-f-]+$'){Remove-Item -LiteralPath $stage -Force -Recurse}
+    }
+}
+Write-Host 'DragonBot  ·  Windows 环境配置' -ForegroundColor Cyan
+$installed=Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+$pinnedNode=Get-SetupPin 'node-path.txt'
+$pinnedNpm=Get-SetupPin 'npm-path.txt'
+$node=$null
+$npm=$null
+foreach($candidate in @($pinnedNode,$installed.Source,$portable)){
+    if(!(Test-SetupNode $candidate)){continue}
+    if($mode -eq 'check'){$node=$candidate;break}
+    $cli=Join-Path (Split-Path -Parent $candidate) 'node_modules\npm\bin\npm-cli.js'
+    if($candidate -eq $pinnedNode -and $pinnedNpm -match '[\\/]npm-cli\.js$' -and [IO.File]::Exists($pinnedNpm)){$cli=$pinnedNpm}
+    if([IO.File]::Exists($cli)){$node=$candidate;$npm=$cli;break}
+}
+if(!$node){
+    if($mode -eq 'check'){throw '未找到 Node.js 22 或更高版本。双击安装环境.cmd 即可配置。'}
+    if(!$mode){
+        Write-Host "未找到完整的 Node.js 22+ 与 npm。可在项目 local\ 下安装便携 Node.js $version，不改系统 PATH。"
+        $choice=Read-Host '回车继续，输入 N 退出'
+        if($choice -and $choice -notin @('y','yes')){exit 0}
+    }
+    Install-SetupNode
+    $node=$portable
+    $npm=$portableNpm
+}
+$env:Path=(Split-Path -Parent $node)+';'+$env:Path
+$env:npm_execpath=$npm
+$env:ASTRA_QQ_LOCAL=$null
+$env:NODE_OPTIONS=$null
+$env:NODE_PATH=$null
+$env:OPENAI_API_KEY=$null
+$arguments=@()
+if($mode){$arguments+=('--'+$mode.ToLowerInvariant())}else{$arguments+='--menu'}
+& $node (Join-Path $root 'scripts\setup.mjs') @arguments
+exit $LASTEXITCODE

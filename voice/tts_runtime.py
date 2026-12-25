@@ -11,7 +11,11 @@ def setup(root):
         raise RuntimeError("Invalid local reference identifier.")
     private_dir = os.environ.pop("ASTRA_REFERENCE_DIR", "")
     directory = root / "references"
-    if private_dir:
+    if os.environ.pop("ASTRA_BUNDLED_IRO", "") == "1":
+        if voice_id != "iro" or private_dir:
+            raise RuntimeError("Invalid bundled reference.")
+        directory = Path(__file__).resolve().parents[1] / "assets" / "voices"
+    elif private_dir:
         directory = Path(private_dir)
         if (not re.fullmatch(r"u[0-9a-f]{24}", voice_id) or not directory.is_absolute()
                 or directory.name != "references" or directory.resolve() != directory):

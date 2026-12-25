@@ -1,6 +1,7 @@
 """Offline delivery checks. No model, audio hardware or third-party packages."""
 import runpy
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -13,6 +14,23 @@ delivery, style = worker['delivery'], worker['style']
 
 
 class DeliveryTest(unittest.TestCase):
+    def test_active_worker_keeps_its_encoded_speaker_after_library_deletion(self):
+        class FileCache:
+            def encode(self, codec, paths, **options):
+                return Path(paths[0]).read_bytes(), []
+
+        with tempfile.TemporaryDirectory() as folder:
+            wav = Path(folder) / 'sample.wav'
+            wav.write_bytes(b'first')
+            cache = worker['CallReference'](FileCache(), wav)
+            greeting = cache.encode(None, [str(wav)], before_encode=None)
+            wav.unlink()
+            self.assertIs(cache.encode(None, [str(wav)]), greeting)
+            wav.write_bytes(b'second')
+            self.assertEqual(cache.encode(None, [str(wav)])[0], b'first')
+            next_call = worker['CallReference'](FileCache(), wav)
+            self.assertEqual(next_call.encode(None, [str(wav)])[0], b'second')
+
     def test_iro_goodnight_does_not_switch_register(self):
         for text, expected in [
             ('おやすみ、いい夢を。', 'おやすみ、いい夢を。'),

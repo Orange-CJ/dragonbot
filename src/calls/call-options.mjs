@@ -39,8 +39,43 @@ export function callOptions(data,voices){
   const prefs={...defaults};
   for(const name of Object.keys(prefs)){
     if(acceptsCallOption(name,data?.[name],voices))prefs[name]=data[name];
+    else if(name==='ttsJa'||name==='ttsZh'){
+      if(data?.[name]==='')prefs[name]='';
+      else if(voices?.some(v=>v.id===defaults[name])&&!acceptsCallOption(name,defaults[name],voices)){
+        // A custom legacy "iro" may be bilingual. The bundled one is Japanese.
+        const lang=name==='ttsJa'?'ja':'zh';
+        prefs[name]=voices.find(v=>supportsVoiceLanguage(v,lang))?.id??'';
+      }
+    }
   }
   return prefs;
+}
+
+// A deliberate removal from one or both menus is different from a WAV going
+// temporarily offline. Keep pinned QQ speakers independent and @call linked.
+// An empty selection is retried when the language gets its first voice.
+export function replaceRemovedVoices(data,voices,removed,queued){
+  const patch={};
+  for(const key of ['ttsJa','ttsZh']){
+    const language=key==='ttsJa'?'ja':'zh';
+    const first=voices.find(v=>supportsVoiceLanguage(v,language))?.id??'';
+    const qq=key==='ttsJa'?'qqTtsJa':'qqTtsZh';
+    for(const field of [key,qq]){
+      const prior=data[field]??(field===key?defaults[key]:'@call');
+      if(prior==='@call')continue;
+      const change=queued?.[field];
+      const deferred=change?.from===prior;
+      if(!deferred&&prior!==''){
+        // A new companion may start after the default speaker was restricted.
+        // An absent WAV, unlike a listed but incompatible voice, may return.
+        const listed=voices.find(v=>v.id===prior);
+        if(listed?supportsVoiceLanguage(listed,language):prior!==removed)continue;
+      }
+      const next=deferred&&acceptsCallOption(key,change.to,voices)?change.to:first;
+      if(prior!==next)patch[field]=next;
+    }
+  }
+  return patch;
 }
 
 const retryMs=Object.freeze([30000,90000,180000]);

@@ -232,6 +232,108 @@ test('a pending mobile invitation cannot become a desktop capability',async t=>{
   assert.equal(calls.desktop,false);
   assert.equal(await calls.invite(),mobile);
 });
+test('without QQ the panel can configure memory, redeem both PC modes and request a mobile code privately',async t=>{
+  const saved=initial(Date.now()),messages=[],reports=[];
+  let service,mobile=0,loaded=0,paired=0,review;
+  const bot=createDialogue({
+    report:(type,event)=>reports.push({type,...event}),
+    setOwner:()=>paired++,send:async(...args)=>messages.push(args),
+    openStorage:id=>{
+      assert.equal(id,undefined);loaded++;
+      return {load:()=>saved,save:data=>Object.assign(saved,data)};
+    },
+    voiceFactory:hooks=>{
+      review=hooks;
+      service=setup(t,{...hooks,expose:async()=>{mobile++;return {origin:'https://mobile.example.invalid',stop(){}};},verify:async()=>{}});
+      return service.calls;
+    },
+    recall:{prune(){},async sync(){},async search(){return [];},mode:'local'}
+  });
+  bot.localReady();
+  assert.equal(reports.at(-1).type,'local');
+  assert.equal(reports.at(-1).qqState,'unbound');
+  assert.equal(reports.at(-1).callAvailable,true);
+  assert.equal(bot.configure('callMinutes',26),'ok');
+  assert.equal(saved.callMinutes,26);
+  assert.equal(loaded,1);
+  await bot.tick({test:true});
+  await bot.inviteOwnerOnce();
+  await bot.handle({content:'/通话',kind:'c2c',messageId:'unpaired',author:{id:'guest'},
+    replyTarget:{scope:'c2c',targetId:'guest',msgId:'unpaired'}});
+  assert.equal(service.log.status.length,0);
+  for(const video of [false,true]){
+    assert.equal(await bot.localCall(video?'desktop-video':'desktop-voice'),true);
+    const {url,local}=service.log.status.at(-1);
+    assert.equal(local.video,video);
+    const {token,post}=client(url),control=key();
+    const answer=await post('session',{token,control,sdp:offer,mode:'native'});
+    assert.equal(answer.status,201);
+    assert.equal((await post('end',{control})).status,200);
+    await wait(225);
+    assert(!service.calls.busy);
+  }
+  assert.equal(service.log.provider,2);
+  assert.equal(mobile,0);
+  assert.equal(await bot.localCall('new'),true);
+  assert.equal(mobile,1);
+  assert.equal(new URL(service.log.status.at(-1).url).origin,'https://mobile.example.invalid');
+  await bot.localCall('end');
+  const from=await review.readContext();
+  await review.onCommit([{user:'今晚看月亮',assistant:'那就一起去。'}],from);
+  assert.equal(saved.turns.at(-1).user,'今晚看月亮');
+  assert.equal(paired,0);
+  assert.deepEqual(messages,[]);
+  assert(!reports.some(r=>r.pin||r.type==='pair'||r.type==='online'));
+  bot.disconnect();
+});
+test('QQ gateway loss or pausing QQ preserves an active call, its context and the existing private vault',async t=>{
+  const saved=initial(Date.now()),messages=[];
+  let service,hooks,opened=0;
+  const bot=createDialogue({owner:'owner',report(){},send:async(...args)=>messages.push(args),
+    openStorage:id=>{assert.equal(id,'owner');opened++;return {load:()=>saved,save:data=>Object.assign(saved,data)};},
+    voiceFactory:api=>{hooks=api;service=setup(t,api);return service.calls;},
+    recall:{prune(){},async sync(){},async search(){return [];},mode:'local'}});
+  bot.localReady('connecting');
+  assert.equal(await bot.localCall('desktop-video'),true);
+  bot.ready();
+  const from=await hooks.readContext();
+  const {token,post}=client(service.log.status.at(-1).url),control=key();
+  assert.equal((await post('session',{token,mode:'native',sdp:offer,control})).status,201);
+  assert.equal((await post('ping',{control})).status,200);
+  for(const reason of ['retry','badLogin','paused']){
+    bot.localReady(reason);
+    assert.equal(service.calls.phase,'active');
+    assert.equal((await post('ping',{control})).status,200);
+    await bot.inviteOwnerOnce();
+    await bot.handle({content:'/挂断',kind:'c2c',messageId:reason,author:{id:'owner'},
+      replyTarget:{scope:'c2c',targetId:'owner',msgId:reason}});
+    assert.equal(service.calls.phase,'active');
+    bot.ready();
+  }
+  assert.equal(opened,1);
+  assert.deepEqual(messages,[]);
+  assert.equal((await post('end',{control})).status,200);
+  await hooks.onCommit([{user:'我还在',assistant:'听见了。'}],from);
+  assert.equal(saved.turns.at(-1).user,'我还在');
+  bot.disconnect();
+  bot.localReady('paused');
+  await hooks.onCommit([{user:'过期的通话',assistant:'再见。'}],from);
+  assert.equal(saved.turns.length,1);
+  bot.disconnect();
+});
+test('a pending QQ pairing cannot use local call privileges',async t=>{
+  const reports=[];
+  const bot=createDialogue({report:(type,event)=>reports.push({type,...event}),
+    openStorage:()=>assert.fail('unverified user'),voiceFactory:api=>setup(t,api).calls});
+  bot.ready();
+  assert.equal(reports.at(-1).type,'pair');
+  bot.localReady();
+  assert.equal(reports.at(-1).type,'pair');
+  assert.equal(await bot.localCall('desktop-video'),false);
+  assert.equal(await bot.localCall('new'),false);
+  assert.equal(bot.configure('callMinutes',20),'unavailable');
+  bot.disconnect();
+});
 test('PC actions stay private and QQ cannot reuse a local invitation',async t=>{
   const saved=initial(Date.now()),messages=[],reports=[];
   let service;

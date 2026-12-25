@@ -1,14 +1,42 @@
 import {createCipheriv,createDecipheriv,createHash,randomBytes} from 'node:crypto';
-import {readFileSync,writeFileSync,renameSync,unlinkSync} from 'node:fs';
+import {readFileSync,writeFileSync,renameSync,unlinkSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 
 // The WPF process unwraps this installation's random key with Windows DPAPI.
-// Bind every file to one bot and one private user, including its authentication tag.
+// Existing QQ accounts keep exactly the same filenames and authenticated identity.
+const vaultId=(app,owner)=>createHash('sha256').update(JSON.stringify(['v2',String(app),String(owner)])).digest();
+const vaultPath=(folder,id)=>join(folder,'memory-'+id.toString('hex')+'.enc');
 export function openVault(folder, key, app, owner) {
   if (!app || !owner || key.length !== 32) throw new Error('vault identity');
-  const id=createHash('sha256').update(JSON.stringify(['v2',String(app),String(owner)])).digest();
-  const file=join(folder,'memory-'+id.toString('hex')+'.enc');
-  return openPrivateJson(file,key,id,data=>data?.version===2&&Array.isArray(data.notes));
+  const id=vaultId(app,owner);
+  return openPrivateJson(vaultPath(folder,id),key,id,data=>data?.version===2&&Array.isArray(data.notes));
+}
+
+// A profile started without QQ owns a private, non-QQ storage namespace.
+// Its first verified QQ pair can use that same namespace. A different pair
+// must never inherit it, even if the original login file is later replaced.
+export function companionScope(folder,key,profile,app,owner){
+  if(!profile||!!app!==!!owner)throw Error('incomplete identity');
+  const local={app:'local:'+profile,owner:profile};
+  const id=createHash('sha256').update(JSON.stringify(['companion-link-v1',profile])).digest();
+  const link=openPrivateJson(join(folder,'companion-link.enc'),key,id,
+    data=>data?.version===1&&typeof data.pair==='string'&&/^(?:legacy|[0-9a-f]{64})?$/.test(data.pair));
+  const saved=link.load();
+  if(!app){
+    if(!saved)link.save({version:1,pair:''});
+    return local;
+  }
+  if(!saved)return {app,owner};
+  const identity=vaultId(app,owner);
+  const pair=identity.toString('hex');
+  if(!saved.pair){
+    // A returning account may already have a vault (e.g. a restored login).
+    // Keep both histories intact and don't offer the local one to the next QQ.
+    const legacy=existsSync(vaultPath(folder,identity));
+    link.save({version:1,pair:legacy?'legacy':pair});
+    return legacy?{app,owner}:local;
+  }
+  return saved.pair===pair?local:{app,owner};
 }
 
 // Private application settings can use the same DPAPI-wrapped installation

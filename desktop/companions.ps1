@@ -124,20 +124,27 @@ function Start-CompanionWorker($entry,[bool]$fresh=$false,[bool]$allowScan=$fals
                 }
             }catch{Set-CompanionPhase $slot 'badVault';return}
         }
-        if(!$account -and !$allowScan){Set-CompanionPhase $slot 'unbound';return}
+        # A QQ scan is always explicit. The private profile and its memory
+        # key also exist for people who only ever use the call centre.
+        if($account -and !$account.userOpenid){$account=$null}
+        $slot.scanning=(!$account -and $allowScan)
         try{$memoryKey=Get-MemoryKey $folder}catch{Set-CompanionPhase $slot 'memoryError';return}
         $exe=Find-Runtime
         if(!$exe){Set-CompanionPhase $slot 'noNode';return}
-        foreach($package in '@tencent-connect\qqbot-nodejs','@tencent-connect\qqbot-connector','qrcode-terminal','ws'){
+        foreach($package in 'qrcode-terminal','ws'){
             if(![IO.File]::Exists((Join-Path $repo "node_modules\$package\package.json"))){Set-CompanionPhase $slot 'noDeps';return}
         }
         $legacy=$entry.id -ceq 'astra'
         $config=@{
-            login=$account;memoryKey=$memoryKey;confirmBinding=$true
+            login=$account;memoryKey=$memoryKey;confirmBinding=$true;scan=$slot.scanning
             testOnce=($legacy -and $script:testOnce);liveOnce=($legacy -and $script:liveOnce)
             profile=(Get-CompanionPublicSettings $entry);openaiKey=[string]$token
             customKey=$(if($entry.protocol -ne 'openai'){[string]$entry.customKey}else{''})
         }
+        try{
+            $usage=Read-Login (Join-Path $folder 'voice-usage.dpapi')
+            if($usage.changes){$config.voiceChanges=$usage.changes}
+        }catch{}
         $slot.worker=New-BridgeProcess $exe
         $slot.appId=$account.appId
         if($id -ceq $script:activeId){$script:worker=$slot.worker}
@@ -188,7 +195,12 @@ function Accept-CompanionBinding($slot,$login){
         if(Test-ReservedBinding $slot.id $login.appId){
             Set-CompanionPhase $slot 'duplicateBot'
         }else{
-            Save-Login $login (Get-CompanionLoginPath $slot.id)
+            # A PIN challenge may still be pending. Don't replace the
+            # previous login until we know which private user paired.
+            if($login.userOpenid){
+                Save-Login $login (Get-CompanionLoginPath $slot.id)
+                $slot.scanning=$false
+            }
             $slot.appId=$login.appId
             $slot.phase='binding'
             $accepted=$true
@@ -196,6 +208,96 @@ function Accept-CompanionBinding($slot,$login){
     }catch{Set-CompanionPhase $slot 'badVault'}
     $slot.worker.StandardInput.WriteLine((@{type='confirmBinding';accepted=$accepted}|ConvertTo-Json -Compress))
     $slot.worker.StandardInput.Flush()
+}
+# Keep the four IDs for the removal notice, including while a companion is
+# paused. Running workers publish the authoritative choices after each edit.
+function Save-VoiceUsage($slot,$report){
+    if($null -eq $report.ttsJa -or $null -eq $report.ttsZh){return}
+    $ids=@{}
+    foreach($key in 'ttsZh','ttsJa','qqTtsZh','qqTtsJa'){$ids[$key]=[string]$report.$key}
+    $signature=$ids.ttsZh+'|'+$ids.ttsJa+'|'+$ids.qqTtsZh+'|'+$ids.qqTtsJa
+    if($signature -ceq $slot.voiceSignature){return}
+    try{
+        $file=Join-Path (Get-CompanionHome $slot.id) 'voice-usage.dpapi'
+        Save-Login $ids $file
+        $slot.voiceSignature=$signature
+    }catch{$slot.voiceSignature=''}
+}
+function Get-FirstVoice($voices,[string]$language,[string]$exclude=''){
+    foreach($clip in $voices){
+        if($clip.id -and $clip.id -cne $exclude -and (!$clip.language -or $clip.language -eq $language)){return $clip}
+    }
+}
+function Save-PausedVoiceChanges($entry,$item){
+    # Never open another companion's memory vault. A paused worker will apply
+    # only matching replacements at startup, even if a voice was restored.
+    $file=Join-Path (Get-CompanionHome $entry.id) 'voice-usage.dpapi'
+    $report=Read-Login $file
+    if(!$report){return}
+    $changes=@{}
+    $updated=$false
+    $remaining=$item.voices | Where-Object { $_.id -ceq $item.removed } | Select-Object -First 1
+    foreach($key in 'ttsZh','ttsJa','qqTtsZh','qqTtsJa'){
+        if($report.changes.$key){$changes[$key]=$report.changes.$key}
+        if($report.$key -cne $item.removed){continue}
+        $lang=if($key -like '*Ja'){'ja'}else{'zh'}
+        if($remaining -and (!$remaining.language -or $remaining.language -eq $lang)){continue}
+        $from=if($changes[$key]){$changes[$key].from}else{$report.$key}
+        $next=Get-FirstVoice $item.voices $lang
+        $report.$key=[string]$next.id
+        $changes[$key]=@{from=$from;to=$report.$key}
+        $updated=$true
+    }
+    if($updated){
+        $report|Add-Member -MemberType NoteProperty -Name changes -Value $changes -Force
+        Save-Login $report $file
+    }
+}
+function Get-VoiceUsageNotice([string]$voiceId,[bool]$confirm=$false,[string]$retainedLanguage=''){
+    $used=@()
+    $unknown=$false
+    $talking=$false
+    $zh=$false
+    $ja=$false
+    foreach($entry in $script:book){
+        $slot=$script:slots[$entry.id]
+        $report=$slot.report
+        if($null -eq $report.ttsJa){
+            $homeDir=Get-CompanionHome $entry.id
+            try{
+                $report=Read-Login (Join-Path $homeDir 'voice-usage.dpapi')
+                if(!$report -and [IO.File]::Exists((Join-Path $homeDir 'memory-key.dpapi'))){$unknown=$true}
+            }catch{$unknown=$true;continue}
+        }
+        $targets=@()
+        if($retainedLanguage -ne 'zh' -and $report.ttsZh -ceq $voiceId){$targets+='中文通话';$zh=$true}
+        if($retainedLanguage -ne 'ja' -and $report.ttsJa -ceq $voiceId){$targets+='日语通话';$ja=$true}
+        if($targets.Count -and $slot.live.phase -in @('connecting','active')){$talking=$true}
+        if($retainedLanguage -ne 'zh' -and $report.qqTtsZh -ceq $voiceId){$targets+='QQ 中文';$zh=$true}
+        if($retainedLanguage -ne 'ja' -and $report.qqTtsJa -ceq $voiceId){$targets+='QQ 日语';$ja=$true}
+        if($targets.Count){$used+="「$($entry.name)」"+'（'+($targets -join '、')+'）'}
+    }
+    $lines=@()
+    if($used.Count){
+        $lines+=($used -join '、')+'正在使用这条声线。'
+        if($confirm){
+            $voices=$script:slots[$script:activeId].menu.voices
+            $replacements=[ordered]@{}
+            if($zh){$replacements['中文']=Get-FirstVoice $voices 'zh' $voiceId}
+            if($ja){$replacements['日语']=Get-FirstVoice $voices 'ja' $voiceId}
+            if($zh -and $ja -and $replacements['中文'].id -ceq $replacements['日语'].id){
+                $replacements=[ordered]@{'中文和日语'=$replacements['中文']}
+            }
+            foreach($label in $replacements.Keys){
+                $next=$replacements[$label]
+                if($next){$lines+=$label+'改用「'+$next.name+'」。'}
+                else{$lines+=$label+'暂无其他声线，相关 QQ 回复暂用文字。'}
+            }
+            if($talking){$lines+='已接通的电话沿用当前声音。'}
+        }
+    }
+    if($unknown){$lines+='部分伙伴的选择暂时无法核对。'}
+    return ($lines -join [Environment]::NewLine)
 }
 function Receive-CompanionEvent($slot,$item){
     $selected=$slot.id -ceq $script:activeId
@@ -206,8 +308,9 @@ function Receive-CompanionEvent($slot,$item){
         'binding' {Accept-CompanionBinding $slot $item.login;return}
         'vault' {
             try{
-                if(!$slot.appId -or $slot.appId -cne $item.login.appId){throw 'identity'}
+                if(!$slot.appId -or $slot.appId -cne $item.login.appId -or !$item.login.userOpenid){throw 'identity'}
                 Save-Login $item.login (Get-CompanionLoginPath $slot.id)
+                $slot.scanning=$false
             }catch{if($selected){Show-Feedback '无法保存当前伙伴的 QQ 绑定。' $true}}
             return
         }
@@ -216,7 +319,27 @@ function Receive-CompanionEvent($slot,$item){
         'voiceMenu' {
             if($slot.menu){
                 $slot.menu.voices=$item.voices
+                $slot.menu.hiddenVoices=$item.hiddenVoices
+                $slot.menu.voiceRevision=$item.voiceRevision
                 if($selected){Set-CallChoices $slot.menu}
+            }
+            if($item.changed){
+                # Each worker reloads the same files with its own revision.
+                # A reload notification must never broadcast another reload.
+                $reload=ConvertTo-BridgeLine @{type='refreshVoices';removed=$item.removed}
+                if($item.removed){
+                    foreach($entry in $script:book){
+                        if($entry.id -ceq $slot.id -or $script:slots[$entry.id].report){continue}
+                        try{Save-PausedVoiceChanges $entry $item}catch{Show-Feedback '部分暂停中的伙伴未能同步声线，请在启动后检查。' $true}
+                    }
+                }
+                foreach($peer in $script:slots.Values){
+                    if($peer.id -ceq $slot.id -or !$peer.worker){continue}
+                    try{
+                        $peer.worker.StandardInput.WriteLine($reload)
+                        $peer.worker.StandardInput.Flush()
+                    }catch{}
+                }
             }
             return
         }
@@ -250,6 +373,7 @@ function Receive-CompanionEvent($slot,$item){
             if($type -in $script:needsConnection){$slot.sources=$null;$slot.report=$null}
         }
     }
+    if($null -ne $item.ttsJa -and $null -ne $item.ttsZh){Save-VoiceUsage $slot $item}
     if($selected){Receive-State $item}
     else{Write-State $script:state}
     if($script:tab -eq 'Companions'){Update-CompanionList}
@@ -294,16 +418,13 @@ function Set-ActiveCompanion([string]$id){
     }else{"在「伙伴管理」中修改 $($entry.name) 的独立设定。"}
     $uiPersona.IsEnabled=$true
     $uiMemoryReplyLabelText.Text=$entry.name
-    $window.Title=$entry.name+' · QQ 私聊助手'
+    $window.Title=$entry.name+' · DragonBot'
 }
 function Select-InitialCompanion {
-    $id='astra'
-    if(!$script:book[0].enabled -or ![IO.File]::Exists((Get-CompanionLoginPath 'astra'))){
-        $chosen=$script:book|Where-Object {$_.enabled -and [IO.File]::Exists((Get-CompanionLoginPath $_.id))}|Select-Object -First 1
-        if(!$chosen){$chosen=$script:book|Where-Object {$_.enabled}|Select-Object -First 1}
-        if($chosen){$id=$chosen.id}
-    }
-    Set-ActiveCompanion $id
+    $enabled=@($script:book|Where-Object {$_.enabled})
+    $chosen=$enabled|Where-Object {$_.protocol -ne 'openai' -or (Get-OpenAIKeyFor $_)}|Select-Object -First 1
+    if(!$chosen){$chosen=if($enabled.Count){$enabled[0]}else{$script:book[0]}}
+    Set-ActiveCompanion $chosen.id
 }
 function Show-CompanionPanel([string]$id,[bool]$restart=$false){
     if($script:pendingUpdate -or $script:phoneAction -or $script:pendingDesktop -or $script:memoryFlight -or $script:importPanel){
@@ -314,7 +435,7 @@ function Show-CompanionPanel([string]$id,[bool]$restart=$false){
     if($script:tab -ne 'Home'){return}
     Set-ActiveCompanion $id
     $slot=$script:slots[$id]
-    if($restart -or !$slot -or $slot.phase -eq 'unbound'){
+    if($restart -or !$slot){
         Invoke-Start $false
         return
     }
@@ -345,13 +466,16 @@ function Get-CompanionStatus($entry){
     $label=if(!$entry.enabled){'已暂停'}
         elseif($slot.live.phase -eq 'active'){'通话中'}
         elseif($slot.live.phase -in @('opening','ready','connecting')){'通话邀请'}
-        elseif($slot.phase -in @('qr','pair','unbound','refresh','binding','chooseBot')){'待绑定'}
+        elseif($slot.phase -in @('qr','pair','refresh','binding','chooseBot')){'绑定中'}
         elseif($slot.phase -eq 'noKey'){'待配密钥'}
         elseif($slot.phase -in @('loading','connecting','retry')){'连接中'}
         elseif(!$slot -or $slot.phase -in $script:needsConnection){'未连接'}
         elseif($slot.phase -in $script:working){'回复中'}
-        else{'在线'}
-    $color=if($label -in @('通话中','回复中','在线','通话邀请')){'#18AC83'}elseif($label -eq '已暂停'){'#999BB5'}else{'#CA9133'}
+        elseif($slot.report.qqState -eq 'unbound'){'已就绪'}
+        elseif($slot.report.qqState -eq 'paused'){'QQ 已暂停'}
+        elseif($slot.phase -eq 'local'){'QQ 离线'}
+        else{'QQ 在线'}
+    $color=if($label -in @('通话中','回复中','已就绪','QQ 在线','通话邀请')){'#18AC83'}elseif($label -in @('已暂停','QQ 已暂停')){'#999BB5'}else{'#CA9133'}
     if($entry.id -eq $script:activeId){$label+=' · 当前'}
     return [pscustomobject]@{Id=$entry.id;Title=$entry.name;Status=$label;Color=$color}
 }

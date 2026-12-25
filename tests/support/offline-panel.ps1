@@ -25,6 +25,12 @@ $uiBindBot=[Windows.Controls.ComboBox]::new()
 $uiBindConfirm=[Windows.Controls.Button]::new()
 function Find-Runtime {return $env:TEST_NODE}
 function Receive-State($item){$script:state=$item.type}
+function Receive-FileImport($item){$script:importAnswer=$item}
+function Set-CallChoices($menu){}
+function Send-FixtureRequest($item){
+    $script:worker.StandardInput.WriteLine((ConvertTo-BridgeLine $item))
+    $script:worker.StandardInput.Flush()
+}
 function Write-State($phase){}
 $script:working=@('thinking')
 $script:needsConnection=@('chooseBot','failed','loading','disconnected')
@@ -55,6 +61,17 @@ try{
     if($script:book.Count -ne 2 -or (Get-Companion $id).customKey -ne 'alternate'){throw 'vault'}
     Save-Login @{appId='first';appSecret='mock';userOpenid='owner'} (Get-CompanionLoginPath 'astra')
     Start-CompanionWorker $primary
+    # A profile without a login must not open the QQ SDK or start a scan.
+    Start-CompanionWorker $second
+    Wait-TestState {$script:slots[$id].phase -eq 'local'}
+    $firstLocal=$script:slots[$id]
+    if($firstLocal.report.qqState -ne 'unbound' -or $firstLocal.scanning -or
+        (Test-Path -LiteralPath (Get-CompanionLoginPath $id)) -or
+        (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA ($firstLocal.worker.Id.ToString()+'.sdk')))){throw 'implicit QQ login'}
+    $firstLocal.worker.StandardInput.WriteLine((ConvertTo-BridgeLine @{type='preference';name='callMinutes';value=31}))
+    $firstLocal.worker.StandardInput.Flush()
+    Wait-TestState {$script:slots[$id].report.callMinutes -eq 31}
+    Stop-CompanionWorker $id
     Start-CompanionWorker $second $false $true
     Wait-TestState {$script:slots[$id].phase -eq 'chooseBot'}
     if(!(Test-ReservedBinding $id 'first') -or (Test-ReservedBinding $id 'second')){throw 'reservations'}
@@ -66,6 +83,7 @@ try{
     $uiBindConfirm.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
     Wait-TestState {$script:slots[$id].phase -eq 'answered' -and $script:slots.astra.phase -eq 'answered'}
     if((Read-Login (Get-CompanionLoginPath $id)).appId -ne 'second'){throw 'wrong account'}
+    if($script:slots[$id].report.callMinutes -ne 31){throw 'first binding lost local preferences'}
     $firstWorker=$script:slots.astra.worker
     if($firstWorker.Id -eq $script:worker.Id){throw 'shared process'}
     if((Get-MemoryKey (Get-CompanionHome $id)) -eq (Get-MemoryKey $dir)){throw 'shared vault key'}
@@ -76,6 +94,69 @@ try{
     if($script:slots[$id].report.turns -ne 2 -or $script:slots.astra.report.turns -ne 1){throw 'mixed context'}
     if($script:slots[$id].report.webMode -ne 'off'){throw 'implicit search'}
     if($script:slots[$id].report.callAvailable -or !$script:slots.astra.report.callAvailable){throw 'shared key'}
+    # Import through the secondary worker, then ensure the primary sees the
+    # same library but never inherits another companion's voice selection.
+    $script:worker=$script:slots[$id].worker
+    $file=Join-Path $env:LOCALAPPDATA 'demo.wav'
+    Send-FixtureRequest @{type='import';kind='voice';action='preview';request=1;file=$file}
+    Wait-TestState {$script:importAnswer.request -eq 1}
+    if($script:importAnswer.result -ne 'preview'){throw 'no WAV preview'}
+    Send-FixtureRequest @{type='import';kind='voice';action='apply';request=2;file=$file;revision=$script:importAnswer.revision;name='微光';language='both'}
+    Wait-TestState {$script:importAnswer.request -eq 2 -and $script:slots.astra.menu.voices.Count -eq 1}
+    $voiceId=$script:importAnswer.id
+    if(!$voiceId -or $script:slots.astra.menu.voices[0].id -ne $voiceId){throw 'voice menu not shared'}
+    Send-FixtureRequest @{type='preference';name='qqTtsZh';value=$voiceId}
+    Wait-TestState {$script:slots[$id].report.qqTtsZh -eq $voiceId}
+    if($script:slots.astra.report.qqTtsZh -ne '@call' -or (Get-VoiceUsageNotice $voiceId) -notmatch '小满'){throw 'shared choice'}
+    Send-FixtureRequest @{type='import';kind='voiceEdit';action='apply';request=3;voiceId=$voiceId;revision=$script:slots[$id].menu.voiceRevision;operation='rename';name='薄荷'}
+    Wait-TestState {$script:importAnswer.request -eq 3 -and $script:slots.astra.menu.voices[0].name -eq '薄荷'}
+    $nextFile=Join-Path $env:LOCALAPPDATA 'next.wav'
+    $wave=[IO.File]::ReadAllBytes($file)
+    $wave[44]=12
+    [IO.File]::WriteAllBytes($nextFile,$wave)
+    Send-FixtureRequest @{type='import';kind='voice';action='preview';request=4;file=$nextFile}
+    Wait-TestState {$script:importAnswer.request -eq 4}
+    Send-FixtureRequest @{type='import';kind='voice';action='apply';request=5;file=$nextFile;revision=$script:importAnswer.revision;name='新月';language='zh'}
+    Wait-TestState {$script:importAnswer.request -eq 5 -and $script:slots.astra.menu.voices.Count -eq 2}
+    $replacement=$script:importAnswer.id
+    Send-FixtureRequest @{type='preference';name='ttsJa';value=$voiceId}
+    Wait-TestState {$script:slots[$id].report.ttsJa -eq $voiceId}
+    $firstWorker.StandardInput.WriteLine((ConvertTo-BridgeLine @{type='preference';name='ttsZh';value=$voiceId}))
+    $firstWorker.StandardInput.Flush()
+    Wait-TestState {$script:slots.astra.report.ttsZh -eq $voiceId}
+    $notice=Get-VoiceUsageNotice $voiceId $true
+    if($notice -notmatch '小满' -or $notice -notmatch 'Astra' -or $notice -notmatch '新月' -or $notice -notmatch '日语暂无'){throw 'missing warning'}
+    # Keep Japanese on the same ID while removing it only from Chinese menus.
+    $notice=Get-VoiceUsageNotice $voiceId $true 'ja'
+    if($notice -match '日语' -or $notice -notmatch 'QQ 中文' -or $notice -notmatch '中文改用「新月」'){throw 'incorrect language warning'}
+    Send-FixtureRequest @{type='import';kind='voiceEdit';action='apply';request=51;voiceId=$voiceId;revision=$script:slots[$id].menu.voiceRevision;operation='update';name='薄荷';language='ja'}
+    Wait-TestState {$script:importAnswer.request -eq 51 -and $script:slots.astra.report.ttsZh -eq $replacement}
+    if($script:slots[$id].report.ttsJa -ne $voiceId -or $script:slots[$id].report.qqTtsZh -ne $replacement -or
+       $script:slots.astra.report.qqTtsZh -ne '@call'){throw 'wrong language replacement'}
+    Send-FixtureRequest @{type='import';kind='voiceEdit';action='apply';request=52;voiceId=$voiceId;revision=$script:slots[$id].menu.voiceRevision;operation='update';name='薄荷';language='both'}
+    Wait-TestState {$script:importAnswer.request -eq 52 -and !$script:slots.astra.menu.voices[0].language}
+    if($script:slots[$id].report.qqTtsZh -ne $replacement -or $script:slots.astra.report.ttsZh -ne $replacement){throw 'voice expansion replaced existing choices'}
+    Send-FixtureRequest @{type='preference';name='qqTtsZh';value=$voiceId}
+    $firstWorker.StandardInput.WriteLine((ConvertTo-BridgeLine @{type='preference';name='ttsZh';value=$voiceId}))
+    $firstWorker.StandardInput.Flush()
+    Wait-TestState {$script:slots[$id].report.qqTtsZh -eq $voiceId -and $script:slots.astra.report.ttsZh -eq $voiceId}
+    Send-FixtureRequest @{type='import';kind='voiceEdit';action='apply';request=6;voiceId=$voiceId;revision=$script:slots[$id].menu.voiceRevision;operation='remove'}
+    Wait-TestState {$script:importAnswer.request -eq 6 -and $script:slots.astra.report.ttsZh -eq $replacement}
+    if($script:importAnswer.result -ne 'ok' -or $script:slots[$id].report.qqTtsZh -ne $replacement -or
+       $script:slots[$id].report.ttsJa -ne '' -or $script:slots.astra.report.qqTtsZh -ne '@call'){throw 'wrong voice replacement'}
+    Stop-CompanionWorker $id
+    if((Get-VoiceUsageNotice $replacement) -notmatch '小满'){throw 'paused voice missing from notice'}
+    $script:activeId='astra'
+    $script:worker=$firstWorker
+    Send-FixtureRequest @{type='import';kind='voiceEdit';action='apply';request=7;voiceId=$replacement;revision=$script:slots.astra.menu.voiceRevision;operation='remove'}
+    Wait-TestState {$script:importAnswer.request -eq 7}
+    $usageFile=Join-Path (Get-CompanionHome $id) 'voice-usage.dpapi'
+    $queued=(Read-Login $usageFile).changes.qqTtsZh
+    if($script:importAnswer.result -ne 'ok' -or $queued.from -ne $replacement -or $queued.to -ne ''){throw 'paused replacement was not queued'}
+    $script:activeId=$id
+    Start-CompanionWorker $second
+    Wait-TestState {$script:slots[$id].phase -eq 'answered'}
+    if($script:slots[$id].report.qqTtsZh -ne '' -or (Read-Login $usageFile).changes){throw 'paused replacement not applied on resume'}
     Stop-CompanionWorker $id
     Start-CompanionWorker $second $true $true
     Wait-TestState {$script:slots[$id].phase -eq 'chooseBot'}
@@ -83,6 +164,28 @@ try{
     $script:worker.StandardInput.Flush()
     Wait-TestState {$script:slots[$id].phase -eq 'duplicateBot'}
     if((Read-Login (Get-CompanionLoginPath $id)).appId -ne 'second'){throw 'login replaced'}
+    Stop-CompanionWorker $id
+    Stop-CompanionWorker 'astra'
+    Save-Login @{appId='first';appSecret='mock';userOpenid='owner';paused=$true} (Get-CompanionLoginPath 'astra')
+    Start-CompanionWorker $primary
+    Wait-TestState {$script:slots.astra.report.qqState -eq 'paused'}
+    $paused=$script:slots.astra
+    if($paused.report.turns -ne 1 -or !$paused.report.callAvailable -or
+        (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA ($paused.worker.Id.ToString()+'.sdk')))){throw 'paused profile not local'}
+    $paused.worker.StandardInput.WriteLine((ConvertTo-BridgeLine @{type='qqConnection';enabled=$true}))
+    $paused.worker.StandardInput.Flush()
+    Wait-TestState {$script:slots.astra.phase -eq 'answered'}
+    if($paused.report.turns -ne 2 -or $paused.report.qqState -ne 'online'){throw 'resume identity'}
+    $paused.worker.StandardInput.WriteLine((ConvertTo-BridgeLine @{type='qqConnection';enabled=$false}))
+    $paused.worker.StandardInput.Flush()
+    Wait-TestState {$script:slots.astra.report.qqState -eq 'paused'}
+    if(!$paused.report.callAvailable -or $paused.report.turns -ne 2){throw 'lost state on pause'}
+    Stop-CompanionWorker 'astra'
+    Save-Login @{appId='blocked';appSecret='mock';userOpenid='owner'} (Get-CompanionLoginPath 'astra')
+    Start-CompanionWorker $primary
+    Wait-TestState {$script:slots.astra.report.qqState -eq 'blocked'}
+    if($script:slots.astra.phase -ne 'local' -or !$script:slots.astra.report.callAvailable -or
+       $script:slots.astra.report.turns -ne 0){throw 'gateway failure blocked calls or exposed a previous account'}
 }finally{
     foreach($key in @($script:slots.Keys)){Stop-CompanionWorker $key}
 }

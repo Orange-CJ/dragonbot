@@ -173,3 +173,110 @@ Write-Output 'editor-ok'
       {cwd:projectRoot,windowsHide:true,timeout:25000,encoding:'utf8'});
     assert.equal(out.status,0,out.stderr);assert.match(out.stdout,/editor-ok/);
   });
+
+test('WPF enables a language-only edit in SelectionChanged, shows affected settings and keeps rejected drafts',
+  {skip:process.platform!=='win32'},()=>{
+    const check=String.raw`
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName PresentationFramework
+$dir=[IO.Path]::GetTempPath()
+$markup=[IO.File]::ReadAllText((Resolve-Path 'desktop/panel.xaml').Path)
+$window=[Windows.Markup.XamlReader]::Parse($markup)
+foreach($node in ([xml]$markup).SelectNodes('//*[@Name]')){
+    $n=$node.GetAttribute('Name')
+    $control=$window.FindName($n)
+    if($control){Set-Variable -Name "ui$n" -Value $control}
+}
+foreach($file in 'companions','memory-editor','imports'){
+    . ([ScriptBlock]::Create([IO.File]::ReadAllText((Resolve-Path "desktop/$file.ps1").Path)))
+}
+$script:worker=[pscustomobject]@{StandardInput=[IO.StringWriter]::new()}
+$script:connected=$true
+$script:book=@(@{id='astra';name='Astra'})
+$clip=[pscustomobject]@{id='iro';name='Iro'}
+$script:slots.astra=@{menu=@{voices=@($clip,@{id='yun';name='云';language='zh'})};
+    report=@{ttsJa='iro';ttsZh='iro';qqTtsJa='iro';qqTtsZh='@call'}}
+$script:importPanel=@{kind='voiceEdit';worker=$script:worker;id='astra';revision='rev';ready=$true;clips=@{iro=$clip}}
+[void]$uiVoiceEditList.Items.Add([pscustomobject]@{Tag='iro';Content='Iro'})
+$uiVoiceEditList.SelectedIndex=0
+if($uiVoiceEditLanguages.SelectedValue -ne 'both' -or $uiVoiceEditSave.IsEnabled){throw 'initial picker'}
+$uiVoiceEditLanguages.SelectedValue='ja'
+if(!$uiVoiceEditSave.IsEnabled -or $uiVoiceEditHint.Text -notmatch '中文改用「云」' -or
+   $uiVoiceEditHint.Text -match '日语' -or $script:worker.StandardInput.ToString()){throw 'preview'}
+$uiVoiceEditLanguages.SelectedValue='both'
+if($uiVoiceEditSave.IsEnabled){throw 'unchanged'}
+$uiVoiceEditLanguages.SelectedIndex=1
+$uiVoiceEditName.Text='小云'
+$uiVoiceEditSave.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+$sent=$script:worker.StandardInput.ToString()|ConvertFrom-Json
+if($sent.operation -ne 'update' -or $sent.name -ne '小云' -or $sent.language -ne 'zh' -or $sent.voiceId -ne 'iro'){throw 'update'}
+Receive-FileImport @{result='sameName';request=$sent.request}
+if(!$uiVoiceEditSave.IsEnabled -or $uiVoiceEditLanguages.SelectedValue -ne 'zh' -or $uiVoiceEditName.Text -ne '小云'){throw 'lost draft'}
+$window.Close()
+Write-Output 'language-ok'
+`;
+    const result=spawnSync('powershell.exe',['-NoProfile','-NoLogo','-NonInteractive','-STA','-Command',check],
+      {cwd:projectRoot,windowsHide:true,timeout:25000,encoding:'utf8'});
+    assert.equal(result.status,0,result.stderr);
+    assert.match(result.stdout,/language-ok/);
+  });
+
+test('WPF loads the official catalog without changing the draft and discards stale results on a provider switch',
+  {skip:process.platform!=='win32'},()=>{
+    const check=String.raw`
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName PresentationFramework
+$markup=[IO.File]::ReadAllText((Resolve-Path 'desktop/panel.xaml').Path)
+$window=[Windows.Markup.XamlReader]::Parse($markup)
+foreach($node in ([xml]$markup).SelectNodes('//*[@Name]')){
+    $n=$node.GetAttribute('Name')
+    $control=$window.FindName($n)
+    if($control){Set-Variable -Name "ui$n" -Value $control}
+}
+function Write-State {}
+function Set-MemoryField($field,$value){$field.Text=$value}
+. ([ScriptBlock]::Create([IO.File]::ReadAllText((Resolve-Path 'desktop/companion-editor.ps1').Path)))
+$script:queries=0
+function Start-CompanionHelper($request){
+    $script:queries++
+    $script:lastQuery=$request
+    $script:deferred=[Threading.Tasks.TaskCompletionSource[string]]::new()
+    return @{task=$script:deferred.Task;until=[datetime]::UtcNow.AddSeconds(10)}
+}
+$uiCompanionUseEnv.IsChecked=$false
+$uiCompanionProtocol.SelectedValue='openai'
+$uiCompanionModel.Text='keep-me'
+$script:profileDraft=@{id='astra';openaiKey='fixture'}
+Set-CompanionSection $true
+if($script:queries -ne 1 -or $script:lastQuery.credential -ne 'fixture'){throw 'missing lookup'}
+$script:deferred.SetResult('{"ids":["general","voice"],"chatCount":1}')
+Complete-CompanionLookup
+if($script:profileDirty -or $uiCompanionModel.Text -ne 'keep-me' -or $uiCompanionModelChoices.Visibility -ne 'Collapsed'){throw 'changed draft'}
+Show-CompanionModels
+if($uiCompanionModels.Items.Count -ne 1){throw 'chat-first view'}
+$uiCompanionSearch.Text='VoI'
+if($uiCompanionModels.Items[0] -ne 'voice'){throw 'full search'}
+Request-CompanionModels
+$old=$script:deferred
+$uiCompanionProtocol.SelectedValue='chat'
+$old.SetResult('{"ids":["stale"]}')
+Complete-CompanionLookup
+if($script:queries -ne 2 -or $script:profileLookup -or $script:profileModels.Count){throw 'stale on switch'}
+$uiCompanionEndpoint.Text='http://127.0.0.1:11434/v1'
+$uiCompanionCustomKey.Password='alternate'
+Complete-CompanionLookup
+if($script:queries -ne 2){throw 'implicit custom request'}
+Request-CompanionModels
+if($script:lastQuery.credential -ne 'alternate' -or $script:lastQuery.protocol -ne 'chat'){throw 'wrong credential'}
+$script:deferred.SetResult('{"ids":["local:one"]}')
+Complete-CompanionLookup
+if($uiCompanionModels.Items[0] -ne 'local:one'){throw 'manual query'}
+$uiCompanionEndpoint.Text='http://127.0.0.1:11435/v1'
+if($script:profileModels.Count -or $uiCompanionCustomKey.Password){throw 'stale custom key'}
+$window.Close()
+Write-Output 'models-ok'
+`;
+    const out=spawnSync('powershell.exe',['-NoProfile','-NoLogo','-NonInteractive','-STA','-Command',check],
+      {cwd:projectRoot,windowsHide:true,timeout:25000,encoding:'utf8'});
+    assert.equal(out.status,0,out.stderr);assert.match(out.stdout,/models-ok/);
+  });

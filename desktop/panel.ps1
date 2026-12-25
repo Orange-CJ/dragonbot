@@ -164,7 +164,7 @@ function Write-State([string]$phase) {
     } catch {}
 }
 $script:statNames='handled','bubbles','multiReply','webMode','searches','searchEngine','exaCalls','webCalls','calls','tokens','notes','turns','contextTurns','contextChars','contextWindow','contextTrigger','estimatedHistory','summaryTurns','compressions','lastInput','lastCached','lastWritten','lastTurns','lastMode','allInput','allCached','allWritten','temporary','summaryFailed','retrieval','hits','proactive','waiting','pushed','pushLimit','browsed','browseLimit','browseEnabled','result','code','browsePreference','voiceChoice','callMode','cameraMode','autoRecord','hasSilver','hasFrost','hasSugar','biliEnabled','biliSharing','biliReplies','biliComments','biliCount'
-$script:statNames+=@('chatModel','callAvailable','callMinutes','inviteMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','callSound','ttsZh','ttsJa')
+$script:statNames+=@('qqState','chatModel','callAvailable','callMinutes','inviteMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','callSound','ttsZh','ttsJa')
 $script:rvcStatNames=@('rvcModel','rvcIndex','rvcIndexRate','rvcPitch','rvcReady')
 $script:statNames+=$script:rvcStatNames
 $script:statNames+=@('qqVoice','qqVoiceReady','qqVoiceCaption','qqVoiceIssue','qqVoicePhase','qqVoiceLanguage','qqVoiceId','qqTtsJa','qqTtsZh')
@@ -239,7 +239,9 @@ $script:updatingPickers=$false
 $script:voiceClips=@{}
 $script:sampleKind=''
 $script:preferences=@($uiProactive,$uiMulti,$uiWebAuto,$uiWebManual,$uiWebOff,$uiEngineExa,$uiEngineOpen,$uiBrowse,$uiVoiceSilver,$uiVoiceFrost,$uiVoiceSugar,$uiVoiceMarin,$uiVoiceHarema,$uiVoiceBailin,$uiCameraOn,$uiCameraInvite,$uiCameraOff,$uiRecordOff,$uiRecordAudio,$uiRecordVideo,$uiBiliEnable,$uiBiliShare,$uiBiliReply,$uiBiliPost)
-$script:needsConnection=@('unbound','invalidProfile','paused','duplicateBot','loading','qr','refresh','pair','chooseBot','noKey','badLogin','badScan','badVault','blocked','failed','noNode','noDeps','disconnected','memoryError','retry','connecting')
+# "connected" means the selected companion's local worker is usable. The
+# optional QQ transport has its own state and can be suspended independently.
+$script:needsConnection=@('invalidProfile','paused','duplicateBot','loading','qr','refresh','pair','chooseBot','noKey','badLogin','badScan','badVault','blocked','failed','noNode','noDeps','disconnected','memoryError','retry','connecting')
 $script:errorStates=@('pictureError','pushError','browseBlocked','webError','apiError','sendError','noSources')
 $script:working=@('thinking','searching','reading','compressing','viewing','typing','speaking','considering','biliReading')
 function Show-Feedback([string]$text,[bool]$problem=$false){
@@ -300,6 +302,51 @@ function Show-CallSection($section){
     $offset=$section.TranslatePoint([Windows.Point]::new(0,0),$uiViewPadding).Y
     $uiViewport.ScrollToVerticalOffset($offset)
 }
+function Update-QQControls([bool]$canEdit) {
+    $qq=$script:stats.qqState
+    $online=$qq -eq 'online'
+    $bound=$qq -and $qq -ne 'unbound'
+    $scanning=$script:slots[$script:activeId].scanning
+    $uiQQHome.Visibility=if($online){'Visible'}else{'Collapsed'}
+    $uiLocalHome.Visibility=if($online){'Collapsed'}else{'Visible'}
+    $uiQQVoiceCard.Visibility=$uiQQHome.Visibility
+    $uiPrivacyBadge.Text=if($online){'仅本人私聊'}else{'记忆本机加密'}
+    $uiCancelBinding.Visibility=if($scanning){'Visible'}else{'Collapsed'}
+    $uiRebind.Visibility=if($bound -and $script:connected){'Visible'}else{'Collapsed'}
+    $uiRebind.IsEnabled=$canEdit -and !$script:pendingUpdate
+    $uiLocalCallHint.Text=if($script:stats.callAvailable){'在电脑上拨号，或用手机扫码接听'}else{'在「伙伴管理」里添加 OpenAI 密钥后即可拨号'}
+    $uiLocalCalls.Content=if($script:stats.callAvailable){'打开通话中心'}else{'设置密钥'}
+    $hint=switch($qq){
+        'online' {'已连接。暂停只停止 QQ 收发，保留绑定、记忆和通话。'}
+        'unbound' {'可选。绑定后就能在 QQ 上接着聊。'}
+        'paused' {'QQ 已暂停，原来的绑定和记忆都保留着。'}
+        'connecting' {'正在连接 QQ，可以先打电话。'}
+        'retry' {'QQ 正在重连，通话不受影响。'}
+        'blocked' {'QQ 拒绝连接。请检查机器人的上线或沙箱状态。'}
+        'badLogin' {'QQ 登录失败。请检查网络，或在偏好设置里重新扫码。'}
+        'disconnected' {'QQ 已离线，仍可使用记忆和通话。'}
+        default {'伙伴启动后可以选择绑定 QQ。'}
+    }
+    $uiLocalQQHint.Text=$hint
+    $uiQQConnectionHint.Text=$hint
+    $action=switch($qq){
+        'unbound' {'绑定 QQ'}
+        'paused' {'启用 QQ'}
+        'disconnected' {'重连 QQ'}
+        'badLogin' {'重连 QQ'}
+        'blocked' {'重连 QQ'}
+        default {if($bound){'暂停 QQ'}else{'绑定 QQ'}}
+    }
+    foreach($btn in @($uiLocalQQ,$uiQQConnection)){
+        $btn.Content=$action
+        $btn.IsEnabled=$canEdit -and !$script:pendingUpdate -and !$scanning
+    }
+    if(!$online){
+        $uiBrowseHint.Text='QQ 未连接，暂停主动分享，保留原设置'
+        $uiBrowse.IsEnabled=$false
+        $uiBiliShare.IsEnabled=$false
+    }
+}
 function Set-Available {
     # Tab and clicks can move straight from a number field to another control
     # before the worker acknowledges the first value.
@@ -308,7 +355,7 @@ function Set-Available {
     foreach($control in $script:preferences){$control.IsEnabled=$canEdit}
     $uiTopicsEnabled.IsEnabled=$canEdit
     $uiMemoryTab.IsEnabled=$script:connected -and $script:hasReport
-    $uiVoiceImport.IsEnabled=$canEdit -and !$script:pendingUpdate
+    $uiVoiceImport.IsEnabled=$script:connected -and $script:hasReport -and !$script:pendingUpdate
     $uiMemoryImport.IsEnabled=$canEdit
     $uiMemoryExport.IsEnabled=$canEdit
     $uiEngineOpen.IsEnabled=$canEdit -and (Get-Companion).protocol -eq 'openai'
@@ -343,7 +390,7 @@ function Set-Available {
     $uiUsageTab.IsEnabled=$script:connected
     $uiGoLinks.IsEnabled=$script:connected
     $uiReconnect.IsEnabled=$script:state -notin @('loading','connecting') -and !$script:pendingUpdate
-    $uiRebind.IsEnabled=!$script:pendingUpdate
+    Update-QQControls $canEdit
     Update-LiveButtons
     Update-BiliButtons
 }
@@ -361,8 +408,19 @@ function Sync-Statistics {
     $s=$script:stats
     $uiTurns.Text=Format-Count $s.turns
     $uiNotes.Text=Format-Count $s.notes
-    $uiPushed.Text=Format-Count $s.pushed
-    $uiLimit.Text='/ '+$s.pushLimit
+    if($s.qqState -eq 'online'){
+        $uiMetricLabel.Text='今日主动'
+        $uiPushed.Text=Format-Count $s.pushed
+        $uiLimit.Text='/ '+$s.pushLimit
+        $uiMetricUnit.Text='次'
+        $uiThirdMetric.ToolTip='本地时间今天已主动发出的次数与上限。'
+    }else{
+        $uiMetricLabel.Text='最长通话'
+        $uiPushed.Text=Format-Count $s.callMinutes
+        $uiLimit.Text=''
+        $uiMetricUnit.Text='分钟'
+        $uiThirdMetric.ToolTip='可以在通话设置中调整单次通话时间。'
+    }
     $uiBiliEnable.IsChecked=[bool]$s.biliEnabled
     $uiBiliShare.IsChecked=[bool]$s.biliSharing
     $uiBiliReply.IsChecked=[bool]$s.biliReplies
@@ -568,9 +626,19 @@ function Set-Display($title,$detail){
     $uiSetupCompanion.Visibility=if($phase -in @('noKey','invalidProfile','paused')){'Visible'}else{'Collapsed'}
     $uiSetupCompanion.Content=if($phase -eq 'paused'){'管理伙伴'}else{'设置模型与密钥'}
     $uiRepair.Visibility=if($phase -in @('badVault','badLogin','badScan','blocked','duplicateBot')){'Visible'}else{'Collapsed'}
-    $uiHead.Text=if($script:connected){'QQ 在线'}elseif($phase -in @('qr','refresh','pair','chooseBot')){'待绑定'}elseif($phase -in @('loading','connecting','retry')){'连接中'}else{'需处理'}
+    $uiHead.Text=if($script:connected){
+        switch($script:stats.qqState){
+            'online' {'QQ 在线'}
+            'paused' {'QQ 已暂停'}
+            'unbound' {'已就绪'}
+            'retry' {'QQ 重连中'}
+            'connecting' {'QQ 连接中'}
+            default {'QQ 离线'}
+        }
+    }elseif($phase -in @('qr','refresh','pair','chooseBot')){'待绑定'}elseif($phase -in @('loading','connecting','retry')){'连接中'}else{'需处理'}
     $uiDot.Fill=if($script:connected){'#16AD7B'}elseif($phase -in @('qr','refresh','pair','chooseBot','loading','connecting','retry')){'#C6832B'}else{'#D04A5A'}
     $uiGreeting.Text=switch($phase){
+        'local' {'靠窗的位置，给你留着呢。'}
         'online' {if($script:stats.waiting){'还等着你接话呢。'}else{'靠窗的位置，给你留着呢。'}}
         'answered' {if($script:stats.temporary){'这回只带了近期对话。'}else{'回好啦。还有什么新鲜事？'}}
         'thinking' {'等一下，让我想想。'}
@@ -640,7 +708,7 @@ function Get-MemoryKey([string]$folder=$dir){
     if([IO.File]::Exists($path)){
         $bytes=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($path),$null,$scope)
     } else {
-        if([IO.Directory]::GetFiles($folder,'memory-*.enc').Length -gt 0){throw 'Missing key'}
+        if([IO.Directory]::GetFiles($folder,'memory-*.enc').Length -gt 0 -or [IO.File]::Exists((Join-Path $folder 'companion-link.enc'))){throw 'Missing key'}
         $bytes=[byte[]]::new(32)
         $rng=[Security.Cryptography.RandomNumberGenerator]::Create()
         try{$rng.GetBytes($bytes)}finally{$rng.Dispose()}
@@ -1185,7 +1253,7 @@ function Update-LiveView([string]$phase,$rows=$null,[bool]$desktop=$false,[bool]
         'expired' {if($desktop){'通话页已过期，请重新选择语音或视频通话。'}else{'这次的链接和二维码已过期，可以重新生成。'}}
         'ended' {if($desktop -and $script:launchFailed){'请检查 Windows 的默认浏览器设置，然后重新拨打。'}else{'想再聊一会儿，选语音或视频通话就好。手机也可以扫码接听。'}}
         'failed' {if($desktop){'请检查浏览器权限、网络和 API 额度，再试一次。'}else{'手机临时网址可能暂时无法访问。也可以在这台电脑上直接通话。'}}
-        default {"语音和视频会在电脑浏览器中打开。`n想用手机，可以扫码或在 QQ 里说「打个电话」。"}
+        default {"语音和视频会在电脑浏览器中打开。`n想用手机，点「手机通话码」扫码接听。"}
     }
     if($phase -eq 'ready' -and !$desktop -and $rows){
         Paint-QR $rows $true
@@ -1236,7 +1304,7 @@ function Send-BiliAction([string]$action) {
         $msg=@{type='bili';action=$action}|ConvertTo-Json -Compress
         $script:worker.StandardInput.WriteLine($msg)
         $script:worker.StandardInput.Flush()
-    }catch{Show-Feedback 'B 站连接中断，请重新连接 QQ。' $true}
+    }catch{Show-Feedback 'B 站连接中断，请在面板中点「重新连接」。' $true}
 }
 function Update-BiliButtons {
     $ok=$script:connected -and $script:hasReport -and !$script:pendingUpdate
@@ -1245,12 +1313,13 @@ function Update-BiliButtons {
     $uiBiliExit.IsEnabled=$ok
     $uiBiliResume.IsEnabled=$ok
     $canBrowse=$script:stats.biliEnabled -and $script:stats.webMode -eq 'auto'
-    $uiBiliShareHint.Text=if(!$canBrowse){'自动联网或 B 站暂停中'}elseif(!$script:stats.browseEnabled){'随主动聊天和主动联网暂停'}else{'发给你的 QQ，没回复不追发'}
+    $uiBiliShareHint.Text=if($script:stats.qqState -ne 'online'){'连接 QQ 后才能私聊分享'}elseif(!$canBrowse){'自动联网或 B 站暂停中'}elseif(!$script:stats.browseEnabled){'随主动聊天和主动联网暂停'}else{'发给你的 QQ，没回复不追发'}
     $uiBiliReplyHint.Text=if(!$canBrowse){'自动联网或 B 站暂停中'}elseif(!$script:biliSigned){'小号登录后生效，仅回复新的互动'}else{'只回新 @ 和直接回复，会标注 AI'}
     $uiBiliPostHint.Text=if(!$canBrowse){'自动联网或 B 站暂停中'}elseif(!$script:stats.biliComments){'不在视频下主动发言'}else{'仅发有内容的评论，每天最多一条'}
     if(!$script:biliSigned -and !$script:stats.biliComments){$uiBiliPost.IsEnabled=$false}
-    $uiBiliEnableHint.Text=if(!$script:stats.biliEnabled){'已暂停浏览、分享和公开互动'}elseif($script:stats.webMode -eq 'off'){'随联网设置暂停'}elseif($script:stats.webMode -eq 'manual'){'手动模式，发 /B站 加分区或链接'}else{'发 /B站 选片，或直接发视频给她'}
-    $uiBiliSummary.Text='AI 科技、数学科普、二次元、游戏、搞笑鬼畜轮着看。发 /B站 最近 查看本地片单。'
+    $qqOnline=$script:stats.qqState -eq 'online'
+    $uiBiliEnableHint.Text=if(!$script:stats.biliEnabled){'已暂停浏览、分享和公开互动'}elseif($script:stats.webMode -eq 'off'){'随联网设置暂停'}elseif(!$qqOnline){'通过 QQ 选片和接收分享需要先连接 QQ'}elseif($script:stats.webMode -eq 'manual'){'手动模式，发 /B站 加分区或链接'}else{'发 /B站 选片，或直接发视频给她'}
+    $uiBiliSummary.Text=if($qqOnline){'AI 科技、数学科普、二次元、游戏、搞笑鬼畜轮着看。发 /B站 最近 查看本地片单。'}else{'B 站可以单独登录。公开互动由下方开关控制，暂停 QQ 不会暂停 B 站。'}
 }
 function Receive-Bili($item){
     $script:biliPhase=$item.phase
@@ -1423,6 +1492,7 @@ function Receive-State($item) {
         'retry' {Set-Display '正在重新连接' 'QQ 连接中断，程序会自动重试。'}
         'pair' {Set-Display '确认你的 QQ 账号' ("用你的 QQ 私聊机器人，发送「绑定 "+$item.pin+"」。不要把这条口令发到群里。")}
         'online' {Set-Display '已连接 QQ' '重启后会恢复最近的对话。发 /回忆 加主题搜索记忆，/记忆 查看全部。'}
+        'local' {Set-Display '伙伴已就绪' '打开通话中心即可拨号。想在 QQ 私聊，可随时绑定机器人。'}
         'memoryError' {Set-Display '无法读写加密记忆' '已暂停聊天。请检查磁盘空间、Windows 账户和本机记忆文件后重新连接。'}
         'considering' {Set-Display 'Astra 正在想话题' '她有时会选择保持安静。'}
         'sent' {Set-Display '主动私聊已发出' 'QQ 已接受消息。收到你下一条普通私聊前，她不会再次主动发送。'}
@@ -1446,13 +1516,12 @@ function Receive-State($item) {
         }
         'apiError' {Set-Display '模型请求未完成' ("请检查网络或 API 账单。状态码 "+$item.http+"（0 表示未取得响应）。")}
         'sendError' {Set-Display 'QQ 回复失败' '请尝试发送 /状态 检查连接。若仍然失败，请重新连接。'}
-        'noKey' {Set-Display '还没有配置密钥' '可以填写 OpenAI API Key，或选择本地模型和其他兼容接口。'}
+        'noKey' {Set-Display '还没有配置密钥' '打电话只需配置 OpenAI 密钥，无需绑定 QQ。聊天也可以选本地模型或兼容接口。'}
         'invalidProfile' {
             if($script:bookFault){Set-Display '无法读取伙伴配置' '请切回原来的 Windows 账户。为了保留原数据，已暂停所有连接和保存。'}
             else{Set-Display '伙伴配置有误' '请在「伙伴管理」检查模型、地址和人格设置。'}
         }
         'paused' {Set-Display '已暂停' '在「伙伴管理」中开启这位伙伴，就能继续聊天。'}
-        'unbound' {Set-Display '等待绑定' '点「重新连接」，用手机 QQ 扫码绑定独立的机器人。'}
         'duplicateBot' {Set-Display '这个 QQ 机器人已有伙伴在用' '原绑定没有变动。请重新扫码，选择另一个独立的 QQ 机器人。'}
         'badLogin' {Set-Display 'QQ 登录失败' '检查网络后重新连接。若原凭据已失效，请重新扫码。'}
         'badScan' {Set-Display '暂时无法取得二维码' '请确认能连接 q.qq.com，稍后点击重新扫码。'}
@@ -1466,14 +1535,14 @@ function Receive-State($item) {
         if(!$window.IsVisible){Show-AstraPanel}
     }
     Write-State $phase
-    if($phase -eq 'online' -and $script:biliOnce -and $script:activeId -eq 'astra'){
+    if($phase -in @('online','local') -and $script:biliOnce -and $script:activeId -eq 'astra'){
         $script:biliOnce=$false
         Show-View 'Bili'
         Show-AstraPanel
         Send-BiliAction 'login'
     }
     # Apply a local launch choice once through the normal preference path.
-    if($phase -eq 'online' -and $script:voiceOnce -and $script:activeId -eq 'astra'){
+    if($phase -in @('online','local') -and $script:voiceOnce -and $script:activeId -eq 'astra'){
         $requestedVoice=$script:voiceOnce
         $script:voiceOnce=$null
         if($requestedVoice -cin @('sugar','frost','silver','marin','harema','bailin')){Send-Preference 'voiceChoice' $requestedVoice}
@@ -1542,12 +1611,12 @@ function Initialize-BridgeDisplay {
   $uiQr.Visibility='Collapsed'
   $script:stats=@{handled=0;bubbles=0;calls=0;tokens=0}
   Write-State 'loading'
-  Set-Display '正在连接' '正在准备 QQ 连接…'
+  Set-Display '正在启动' '正在准备通话和记忆…'
 }
 function Start-Bridge([bool]$fresh) {
   Stop-CompanionWorker $script:activeId
   Initialize-BridgeDisplay
-  Start-CompanionWorker (Get-Companion) $fresh $true
+  Start-CompanionWorker (Get-Companion) $fresh $fresh
 }
 function New-BridgeProcess([string]$exe){
   $config=New-Object Diagnostics.ProcessStartInfo
@@ -1565,6 +1634,7 @@ function New-BridgeProcess([string]$exe){
   $config.EnvironmentVariables.Remove('ASTRA_FFMPEG')
   $ffmpeg=Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
   if($ffmpeg){$config.EnvironmentVariables['ASTRA_FFMPEG']=$ffmpeg.Source}
+  elseif([IO.File]::Exists((Join-Path $localRoot 'bin\ffmpeg.exe'))){$config.EnvironmentVariables['ASTRA_FFMPEG']=Join-Path $localRoot 'bin\ffmpeg.exe'}
   $config.EnvironmentVariables.Remove('NODE_OPTIONS')
   $config.EnvironmentVariables.Remove('NODE_DEBUG')
   $proc=[Diagnostics.Process]::Start($config)
@@ -1781,10 +1851,36 @@ function Confirm-Interrupt {
     return [Windows.MessageBox]::Show($window,'当前伙伴正在处理消息，继续会打断这次回复。要继续吗？','Astra QQ','YesNo','Question','No') -eq 'Yes'
 }
 function Request-Rebind {
-    if((Test-Path -LiteralPath $script:vault) -and [Windows.MessageBox]::Show($window,'将断开当前机器人。扫码成功后，本地会保存新的绑定。要继续吗？','重新扫码','YesNo','Question','No') -ne 'Yes'){return}
+    if($script:pendingDesktop -or $script:phoneAction -or (Test-CompanionBusy $script:slots[$script:activeId])){
+        Show-Feedback '请先结束通话或等待当前任务完成，再扫码绑定。' $true
+        return
+    }
+    if((Test-Path -LiteralPath $script:vault) -and [Windows.MessageBox]::Show($window,'重新扫码会暂时断开 QQ。换机器人或私聊账号会使用独立记忆，取消扫码会恢复原绑定。要继续吗？','重新扫码','YesNo','Question','No') -ne 'Yes'){return}
     Show-View 'Home'
     if($script:tab -eq 'Home'){Invoke-Start $true}
 }
+function Switch-QQConnection {
+    if(!$script:worker -or !$script:connected -or !$script:hasReport){return}
+    if($script:stats.qqState -eq 'unbound'){Request-Rebind;return}
+    $enable=$script:stats.qqState -in @('paused','disconnected','badLogin','blocked')
+    try{
+        $account=Read-Login $script:vault
+        if(!$account.userOpenid -or $account.appId -cne $script:slots[$script:activeId].appId){throw 'identity'}
+        $account|Add-Member -NotePropertyName paused -NotePropertyValue (!$enable) -Force
+        Save-Login $account $script:vault
+        $script:worker.StandardInput.WriteLine((ConvertTo-BridgeLine @{type='qqConnection';enabled=$enable}))
+        $script:worker.StandardInput.Flush()
+    }catch{Show-Feedback '未能切换 QQ 连接，请核对账号后重试。' $true}
+}
+$uiQQConnection.Add_Click({Switch-QQConnection})
+$uiLocalQQ.Add_Click({Switch-QQConnection})
+$uiLocalCalls.Add_Click({
+    if($script:stats.callAvailable){Show-View 'Live'}
+    else{Show-View 'Companions';Set-CompanionSection $true}
+})
+$uiCancelBinding.Add_Click({
+    if($script:slots[$script:activeId].scanning){Invoke-Start $false}
+})
 $uiQuit.Add_Click({if((Confirm-Interrupt) -and (Confirm-MemoryDiscard) -and (Confirm-CompanionDiscard) -and (Confirm-OtherWork)){Exit-AstraPanel}})
 $uiReconnect.Add_Click({if(Confirm-Interrupt){Show-View 'Home';if($script:tab -eq 'Home'){Invoke-Start $false}}})
 $uiRebind.Add_Click({Request-Rebind})
@@ -1803,13 +1899,13 @@ Set-Available
 # keeps tray events, the QQ pipe and the reconnect timer alive until explicit exit.
 try {
   $tray.Visible=$true
-  if(!(Test-Path -LiteralPath $script:vault)){Show-AstraPanel}
-  elseif($ShowCalls){
+  if($ShowCalls){
       Show-View 'Live'
       $window.ShowActivated=$false
       $window.Show()
       $window.ShowActivated=$true
   }
+  elseif(!(Test-Path -LiteralPath $script:vault) -and !(Test-Path -LiteralPath $script:bookFile)){Show-AstraPanel}
   Invoke-Start $false
   foreach($peer in $script:book){
       if($peer.id -cne $script:activeId){Start-CompanionWorker $peer}

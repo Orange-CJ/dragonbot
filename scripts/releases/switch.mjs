@@ -35,7 +35,7 @@ export async function activate(paths, id, host, log = console.log) {
   if (before) await host.stop(before);
   let trial;
   try {
-    log('正在启动 ' + id + '，等待 QQ 就绪…');
+    log('正在启动 ' + id + '，等待伙伴和已启用的 QQ 连接就绪…');
     trial = await host.start(id);
     const state = await host.check(trial, id);
     publishEntry(paths, active, id);

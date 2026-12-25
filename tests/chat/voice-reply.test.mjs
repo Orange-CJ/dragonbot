@@ -422,6 +422,93 @@ test('QQ voice commands change only the owner language and never enable audio im
   assert.doesNotMatch(f.sent.at(-1)[1],/深度/);
 });
 
+test('explicit removal switches only matching choices, in each language, without unpinning QQ',t=>{
+  const voices=[...bilingualMenu,{id:'another'}];
+  const f=fixture(t,{bot:{ttsVoices:voices},worker:{available:availableIn}});
+  assert.equal(f.bot.configure('ttsZh','another'),'ok');
+  assert.equal(f.bot.configure('qqTtsZh','iro'),'ok');
+  assert.equal(f.bot.configure('qqVoice',true),'ok');
+  assert.equal(f.workers.at(-1).options.voiceId,'iro');
+  const original=voices.shift();
+  f.bot.refreshVoices('iro');
+  assert.equal(f.current().ttsZh,'another');
+  assert.equal(f.current().ttsJa,'nagi');
+  assert.equal(f.current().qqTtsJa,'@call');
+  assert.equal(f.current().qqTtsZh,'yun');
+  assert.equal(f.workers.at(-1).options.voiceId,'nagi');
+  assert(f.workers[0].closed);
+  f.bot.disconnect();
+  voices.unshift(original);
+  f.create();
+  assert.equal(f.current().ttsJa,'nagi');
+  assert.equal(f.current().qqTtsZh,'yun');
+  assert.equal(f.current().ttsZh,'another');
+});
+
+test('a companion created after a language restriction starts with a compatible default for each picker',t=>{
+  const voices=[{id:'iro',language:'ja'},{id:'yun',language:'zh'}];
+  const f=fixture(t,{bot:{ttsVoices:voices},worker:{available:availableIn}});
+  assert.equal(f.current().ttsJa,'iro');
+  assert.equal(f.current().ttsZh,'yun');
+  assert.equal(f.current().qqTtsZh,'@call');
+  assert.equal(f.bot.configure('qqVoiceLanguage','zh'),'ok');
+  assert.equal(f.current().qqVoiceId,'yun');
+  delete voices[0].language;
+  f.bot.refreshVoices();
+  assert.equal(f.current().ttsZh,'yun');
+});
+
+test('narrowing one language preserves compatible choices and does not reclaim them when broadened',t=>{
+  const voices=bilingualMenu.map(v=>({...v}));
+  const f=fixture(t,{bot:{ttsVoices:voices},worker:{available:availableIn}});
+  for(const name of ['ttsZh','ttsJa','qqTtsZh','qqTtsJa'])assert.equal(f.bot.configure(name,'iro'),'ok');
+  assert.equal(f.bot.configure('qqVoice',true),'ok');
+  const active=f.workers.at(-1);
+  voices[0].language='ja';
+  f.bot.refreshVoices('iro');
+  assert.equal(f.current().ttsZh,'yun');
+  assert.equal(f.current().qqTtsZh,'yun');
+  assert.equal(f.current().ttsJa,'iro');
+  assert.equal(f.current().qqTtsJa,'iro');
+  assert.equal(f.workers.at(-1),active);
+  assert(!active.closed);
+  voices[0].language='zh';
+  f.bot.refreshVoices('iro');
+  assert.equal(f.current().ttsJa,'nagi');
+  assert.equal(f.current().qqTtsJa,'nagi');
+  assert.equal(f.workers.at(-1).options.voiceId,'nagi');
+  assert(active.closed);
+  delete voices[0].language;
+  f.bot.refreshVoices();
+  f.bot.disconnect();
+  f.create();
+  assert.equal(f.current().ttsZh,'yun');
+  assert.equal(f.current().qqTtsZh,'yun');
+  assert.equal(f.current().ttsJa,'nagi');
+  assert.equal(f.current().qqTtsJa,'nagi');
+});
+
+test('removing the last compatible voice stops speech until another compatible voice is present',async t=>{
+  const voices=[{id:'iro'},{id:'yun',language:'zh'}];
+  const f=fixture(t,{bot:{ttsVoices:voices},worker:{available:availableIn}});
+  assert.equal(f.bot.configure('qqTtsJa','iro'),'ok');
+  assert.equal(f.bot.configure('qqVoice',true),'ok');
+  voices.shift();
+  f.bot.refreshVoices('iro');
+  assert.equal(f.current().ttsZh,'yun');
+  assert.equal(f.current().ttsJa,'');
+  assert.equal(f.current().qqVoiceId,'');
+  assert.equal(f.current().qqVoiceReady,false);
+  assert(f.workers.every(w=>w.closed));
+  await f.bot.handle(incoming('removed'));
+  assert.deepEqual(f.sent,[['removed',pair.out,1]]);
+  voices.push({id:'nagi',language:'ja'});
+  f.bot.refreshVoices();
+  assert.equal(f.current().ttsJa,'nagi');
+  assert.equal(f.current().qqTtsJa,'nagi');
+  assert.equal(f.current().qqVoiceReady,true);
+});
+
 test('Language and speaker validation, missing pinned voice and reimport never pick a substitute',async t=>{
   const voices=bilingualMenu.slice();
   const f=fixture(t,{bot:{ttsVoices:voices},worker:{available:availableIn}});

@@ -1,8 +1,9 @@
 import {biliIntent,biliNotice,biliOptions,canAutoBili,lanes,routeLocal,recentBili,rememberVideo,friendlyBiliError,badInput} from '../bilibili/bili-catalog.mjs';
 import {effectiveVoice,canUseVoice,voiceName,voiceKey,voiceKeys,callVoice} from '../calls/voice-settings.mjs';
-import {acceptsCallOption,callOptions} from '../calls/call-options.mjs';
+import {acceptsCallOption,callOptions,replaceRemovedVoices} from '../calls/call-options.mjs';
 import {rvcOptions,rvcSelection,setRvcOption} from '../calls/rvc-settings.mjs';
 import {voiceCommand,hasCallLink,fallback,inviteText,recordingMode,callMode,cameraMode,cameraOn} from '../calls/live.mjs';
+import {recentCallPairs,callPair,safeCallText,callMemoryQuery,memoryExcerpts} from '../calls/live-context.mjs';
 import {callCandidate,mentionsCall,decision,acceptsCall,cancelsInvite} from '../calls/call-skill.mjs';
 import {randomInt} from 'node:crypto';
 import {browseTopics,browseQuery,reserveLookup,shareKey} from '../search/discover.mjs';
@@ -24,7 +25,7 @@ function pictureSummary(response){
   const scene=response?.scene;
   return typeof scene==='string'&&!sensitive(scene)?scene.slice(0,180):'';
 }
-export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepCalls=false,voiceReplies,rvc,canConvert,ttsVoices=[],silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,reviewCall,contextPolicy,search,exa,readExa,composeSearch,publishSources=()=>{},report,openStorage,readImages,recall=createRecall(),now=Date.now,pause=typingPause}){
+export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepCalls=false,voiceReplies,rvc,canConvert,ttsVoices=[],voiceChanges,silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,reviewCall,contextPolicy,search,exa,readExa,composeSearch,publishSources=()=>{},report,openStorage,readImages,recall=createRecall(),now=Date.now,pause=typingPause}){
   const profiles=[silverVoice,frostVoice,sugarVoice];
   let session=[],lastLinks=[],calls=0,tokens=0,handled=0,pending=0,queue=Promise.resolve(),lastWarning=0;
   let lastHits=0,data,storage,fault=false,online=false,busy=false,serial=0,outbound;
@@ -33,17 +34,19 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
   const pin=owner?'':String(randomInt(10000000,100000000));
   const memory=createContext({count,summarize,policy:contextPolicy,now});
   const editor=createMemoryEditor(contextPolicy);
-  // A call is tied to the bound owner. Voice requests have no send, command
-  // or settings endpoint. Only a fresh, filtered QQ snapshot seeds a call.
+  // Calls and the editor belong to the local profile. QQ is a separate
+  // transport: a gateway reconnect must not invalidate an active call.
   let privacyVersion=0,callQuestion=null;
   let reviews=Promise.resolve(),reviewScope=new AbortController();
-  const canCall=()=>online&&!!owner&&!!data&&!fault;
+  let running=false,qqState,profileGeneration=0;
+  const canCall=()=>running&&!!data&&!fault;
+  const canChat=()=>online&&!!owner&&canCall();
   let qqVoiceIssue='';
   // Older vaults followed the call's Japanese voice. Each language can
   // keep following its own call setting or pin a different local speaker.
   const voiceLanguage=()=>data?.qqVoiceLanguage==='zh'?'zh':'ja';
   function qqVoices(){
-    const pick=id=>typeof id==='string'&&/^[a-z][a-z0-9_-]{0,30}$/.test(id)?id:'@call';
+    const pick=id=>id===''||typeof id==='string'&&/^[a-z][a-z0-9_-]{0,30}$/.test(id)?id:'@call';
     const qqTtsJa=pick(data?.qqTtsJa),qqTtsZh=pick(data?.qqTtsZh),qqVoiceLanguage=voiceLanguage();
     const zh=qqVoiceLanguage==='zh',choice=zh?qqTtsZh:qqTtsJa,key=zh?'ttsZh':'ttsJa';
     // Do not speak with another voice if a pinned WAV is no longer installed.
@@ -57,11 +60,17 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
   const withCaption=()=>data?.qqVoiceCaption!==false;
   function syncSpeaker(){
     const prefs=qqVoices();
-    voiceReplies?.select(canCall()&&qqVoiceOn()&&voiceReady(prefs)?prefs.qqVoiceId:null,prefs.qqVoiceLanguage);
+    voiceReplies?.select(canChat()&&qqVoiceOn()&&voiceReady(prefs)?prefs.qqVoiceId:null,prefs.qqVoiceLanguage);
   }
-  function refreshVoices(){
+  function refreshVoices(removed){
     voiceReplies?.refresh?.();
     if(canCall()){
+      const patch=replaceRemovedVoices(data,ttsVoices,removed);
+      if(Object.keys(patch).length){
+        if(!save({...data,...patch}))return;
+        qqVoiceIssue='';
+      }
+      if(removed)voice?.refreshInvitation?.(removed,ttsVoices.find(v=>v.id===removed)?.language);
       syncSpeaker();
       if(!pending&&!busy)state('online');
     }
@@ -101,12 +110,13 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     recordingDefault:()=>canCall()?recordingMode(data.autoRecord):'off',
     async readContext(){
       if(!canCall())return null;
-      const stamp=privacyVersion,connection=generation;
-      const turns=session.slice(-16).filter(t=>restorable(t)&&!sensitive(t.user)&&!sensitive(t.assistant)).slice(-10);
+      const stamp=privacyVersion,connection=profileGeneration;
+      const turns=recentCallPairs(session);
       const notes=data.notes.length?await recall.search(data,turns.at(-1)?.user||'',{turns}):[];
-      if(!canCall()||stamp!==privacyVersion||connection!==generation)return null;
+      if(!canCall()||stamp!==privacyVersion||connection!==profileGeneration)return null;
       const {time,callSummary}=context(data,now(),'chat');
       return {stamp,connection,...callVoice(data,...profiles),time,callSummary,notes,turns,
+        hasEarlier:session.length>turns.length,
         previous:data.previous,digest:data.digest?.text,web:allowVoiceWeb()?'auto':'off'};
     },
     onCommit(turns,from){
@@ -114,10 +124,12 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       const at=now();
       pending++;
       queue=queue.then(()=>{
-        if(!canCall()||from.stamp!==privacyVersion||from.connection!==generation)return;
+        if(!canCall()||from.stamp!==privacyVersion||from.connection!==profileGeneration)return;
         const useful=callTurns(turns);
         if(!useful.length)return;
-        const ticket=reviewCall&&callTicket((data.digest?.turns||0)+session.length,useful,at,data.enabled);
+        // Calls made before pairing or while QQ is paused may add memories,
+        // but must not queue private follow-ups for a future QQ login.
+        const ticket=reviewCall&&callTicket((data.digest?.turns||0)+session.length,useful,at,data.enabled&&!!owner&&qqState!=='paused');
         const next={...data,waiting:false};
         if(ticket)next.pendingCalls=[...(next.pendingCalls||[]),ticket];
         delay(next,now());
@@ -132,8 +144,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       return queue.then(()=>reviews);
     },
     async translate(text,{signal,needJapanese=false,vcSubtitle=false}){
-      const stamp=privacyVersion,connection=generation;
-      const valid=()=>canCall()&&!signal.aborted&&stamp===privacyVersion&&connection===generation;
+      const stamp=privacyVersion;
+      const valid=()=>canCall()&&!signal.aborted&&stamp===privacyVersion;
       if(!valid()||!text||text.length>110||sensitive(text)||hasCallLink(text))return null;
       calls++;
       const result=await ask([],text,{liveCaption:true,signal,needJapanese,...(vcSubtitle?{vcSubtitle:true}:{})});
@@ -144,8 +156,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     },
     async delegate({question,history,alive,hybrid=false,language='ja',signal,frame,screen=false,proactive=false,
       previousTopic='',opener='',scene=false,unanswered=false,audioOnly=false,topicContext,topicIdeas=false}){
-      const version=privacyVersion,connection=generation;
-      const ok=()=>canCall()&&alive()&&version===privacyVersion&&connection===generation;
+      const version=privacyVersion,connection=profileGeneration;
+      const ok=()=>canCall()&&alive()&&!signal?.aborted&&version===privacyVersion&&connection===profileGeneration;
       if(proactive){
         if(!ok()||!hybrid||question||!['ja','zh'].includes(language))return null;
         if(audioOnly===true?(frame||screen||scene):!frame)return null;
@@ -155,7 +167,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
         const clean=t=>restorable(t)&&safe(t.user)&&safe(t.assistant);
         const recent=history.slice(-6).filter(clean);
         const seed=scene?null:topicContext;
-        if(seed&&(seed.stamp!==version||seed.connection!==connection))return null;
+        if(seed&&(seed.stamp!==version||seed.connection!==profileGeneration))return null;
         const background=seed?.turns?.filter(clean).slice(-4)
           .map(t=>[t.user.slice(0,280),t.assistant.slice(0,280)])||[];
         const memories=seed?.notes?.filter(n=>safe(n?.text))
@@ -172,15 +184,28 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
         if(!pending)state('online');
         return result.searchQuery?null:result;
       }
-      if(!ok()||!question||question.length>1300||sensitive(question)||hasCallLink(question)||question.trim().startsWith('/'))return '';
-      const turns=[...session.slice(hybrid?-10:-6),...history].filter(t=>restorable(t)&&!sensitive(t.user)&&!sensitive(t.assistant));
+      if(!ok()||!safeCallText(question)||question.length>1300||question.trim().startsWith('/'))return '';
+      const heard=history.filter(callPair);
+      const past=hybrid?'':callMemoryQuery(question,heard);
+      const prior=hybrid?session.slice(-10).filter(callPair):recentCallPairs(session,600);
+      const turns=[...prior,...heard];
       const ctx=context(data,now(),'chat');
       ctx.previous='';
       ctx.multiReply=false;
-      ctx.notes=data.notes.length?await recall.search(data,question,{turns}):[];
+      ctx.notes=data.notes.length?await recall.search(data,past||question,{turns}):[];
       if(!ok())return '';
-      // Never give a public search service a transcript or chat history.
-      ctx.web=allowVoiceWeb()&&!frame?webPlan({...data},question,false):{reason:'off'};
+      // Use a read-only view of this companion's current history, not a
+      // second archive. A memory question never authorizes a public search.
+      if(past){
+        const included=new Set(prior);
+        const archive=session.filter(t=>!included.has(t)&&callPair(t));
+        const matches=await recall.searchTurns?.(archive,past,{alive:ok})||[];
+        if(!ok())return '';
+        ctx.callRecall=memoryExcerpts(archive,matches,past);
+        if(safeCallText(data.digest?.text))ctx.summary=data.digest.text.slice(-1100).toWellFormed();
+        ctx.signal=signal;
+      }
+      ctx.web=!past&&allowVoiceWeb()&&!frame?webPlan({...data},question,false):{reason:'off'};
       if(hybrid){
         Object.assign(ctx,{hybrid:true,language,signal,frame,screen:!!frame&&screen,summary:data.digest?.text?.slice(-1000)});
         if(opener&&!sensitive(opener))ctx.opener=opener.slice(0,100);
@@ -274,7 +299,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     }catch{return false;}
   }
   async function sendInvite(msg,connection,{accelerated=true,video=false,preferred}={}){
-    const allowed=()=>canCall()&&generation===connection;
+    const allowed=()=>canChat()&&generation===connection;
     if(!allowed()||!voice)return;
     let seq=0,notice;
     const passive=async text=>{
@@ -320,12 +345,12 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
   }
   let tested=false;
   async function inviteOwnerOnce({accelerated=true,video=false}={}){
-    if(tested||!canCall()||!voice)return;
+    if(tested||!canChat()||!voice)return;
     tested=true;
     return sendInvite(null,generation,{accelerated,video});
   }
   async function handleCall(msg,action,version,connection,confirm=false){
-    if(!voice||!canCall()||connection!==generation)return;
+    if(!voice||!canChat()||connection!==generation)return;
     if(version!==serial&&action!=='end'&&!String(msg.content??'').trim().startsWith('/'))return;
     if(!save())return;
     if(action==='end'){
@@ -379,7 +404,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
   function state(name,extra={}){
     if(data)daily(data,now());
     const speech=qqVoices();
-    report(fault?'memoryError':name,{calls,tokens,handled,bubbles,searches,exaCalls,webCalls,searchEngine:engineName(data),webMode:webMode(data),multiReply:multiEnabled(data),notes:data?.notes.length??0,
+    if(name==='online'&&running&&!online)name='local';
+    report(fault?'memoryError':name,{qqState,calls,tokens,handled,bubbles,searches,exaCalls,webCalls,searchEngine:engineName(data),webMode:webMode(data),multiReply:multiEnabled(data),notes:data?.notes.length??0,
       ...memory.stats(session,data?.digest),retrieval:recall.mode,hits:lastHits,turns:data?.turns?.length??0,proactive:!!data?.enabled,waiting:!!data?.waiting,pushed:data?.pushed??0,pushLimit:outreach.limit,
       browsePreference:data?.browseEnabled!==false,browseEnabled:!!data&&browsing(data),browsed:data?.browsed??0,browseLimit:outreach.lookups,
       ...(bili&&data?{biliEnabled:biliOptions(data).enabled,biliSharing:biliOptions(data).sharing,biliReplies:biliOptions(data).replies,biliComments:biliOptions(data).comments,biliCount:data.biliLog?.length||0}:{}),
@@ -398,7 +424,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
   // still publish a reply or a review based on the previous conversation.
   function editMemory(req){
     if(!canCall()||!storage)return {result:'offline'};
-    return editor(data,req,generation,change=>{
+    return editor(data,req,profileGeneration,change=>{
       if(pending||busy)return 'busy';
       if(data.pendingCalls?.length)return 'review';
       if(['connecting','active'].includes(voice?.phase))return 'calling';
@@ -419,7 +445,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
   // Local UI has a fixed set of options, never a text/owner-message endpoint.
   // Share the QQ command semantics without sending a reply or delaying outreach.
   function configure(name,value){
-    if(!online||!owner||!data||fault||!storage)return 'unavailable';
+    if(!canCall()||!storage)return 'unavailable';
     if(pending||busy)return 'busy';
     const next={...data};
     const toggle=value===true?'开':value===false?'关':null;
@@ -460,10 +486,12 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     return 'ok';
   }
   function load(){
-    if(!owner||data||fault)return;
+    if(data||fault||(!owner&&!running))return;
     try{
       storage=openStorage?.(owner);
       const loaded=storage?.load()??initial(now());
+      Object.assign(loaded,replaceRemovedVoices(loaded,ttsVoices,undefined,voiceChanges));
+      voiceChanges=undefined;
       loaded.digest=readDigest(loaded.digest,contextPolicy);
       loaded.callSummary=readCallSummary(loaded.callSummary);
       if(!Array.isArray(loaded.pendingCalls))loaded.pendingCalls=[];
@@ -485,21 +513,42 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       save();
     }catch{fault=true;}
   }
-  function ready(){
-    const reconnect=!online||!data;
-    online=true;load();syncSpeaker();
-    if(reconnect)resumeReviews();
-    state(owner?'online':'pair',owner?{}:{pin});
-    if(canCall())bili?.start(owner,()=>data,meterBili);
+  function activate(){
+    const first=!running;
+    running=true;load();syncSpeaker();
+    if(first&&canCall()){
+      resumeReviews();
+      bili?.start(owner,()=>data,meterBili);
+    }
+    state('online');
   }
-  // Only a verified incoming owner message can interrupt a pending chat bubble.
-  function disconnect(){
-    bili?.stop();stopCall(true);
-    voiceReplies?.close();
+  function ready(){
+    if(running&&!owner)return;
+    online=true;
+    qqState=owner?'online':'pair';
+    if(!owner)return state('pair',{pin});
+    activate();
+  }
+  function dropTransport(){
     lastLinks=[];online=false;
     generation++;
     serial++;
     typing?.abort();
+    callQuestion=null;
+  }
+  // Only a desktop-initiated local start (or a known, previously paired
+  // account) can enter here. An unfinished QQ pairing never grants access.
+  function localReady(reason='unbound'){
+    if(!owner&&(online||reason!=='unbound'))return;
+    if(online)dropTransport();
+    qqState=reason;
+    activate();
+  }
+  function disconnect(){
+    running=false;qqState='stopped';profileGeneration++;
+    dropTransport();
+    bili?.stop();stopCall(true);
+    voiceReplies?.close();
   }
   function clear(){
     stopCall(true);
@@ -511,7 +560,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
   async function reply(msg,value,{split=false,version=serial,connection=generation,checkpoint,withoutLinks,spoken}={}){
     const {parts,natural,late}=planReply(value,split&&version===serial);
     let firstSeq=1;
-    if(spoken&&parts.length===1&&version===serial&&canCall()&&!voice?.busy){
+    if(spoken&&parts.length===1&&version===serial&&canChat()&&!voice?.busy){
       const ctl=typing=new AbortController();
       const caption=withCaption();
       state('speaking');
@@ -519,7 +568,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       const {qqVoiceId,qqVoiceLanguage}=qqVoices();
       try{prepared=await voiceReplies.prepare(msg.replyTarget,qqVoiceId,spoken,ctl.signal,qqVoiceLanguage);}
       finally{typing=null;}
-      if(connection!==generation||!canCall())return '';
+      if(connection!==generation||!canChat())return '';
       if(prepared.issue)qqVoiceIssue=prepared.issue;
       if(prepared.send&&!ctl.signal.aborted&&version===serial&&!voice?.busy){
         // Only a definite refusal may fall back to text after a send attempt.
@@ -921,6 +970,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     if(connection===generation)state('answered');
   }
   function handle(msg){
+    if(qqState&&!online)return Promise.resolve();
     const id=msg?.author?.id??msg?.senderId,target=msg?.replyTarget;
     if(!id||msg.kind!=='c2c'||msg.author?.isBot||!msg.messageId||target?.scope!=='c2c'||
        target.targetId!==id||target.msgId!==msg.messageId||(owner&&owner!==id)||
@@ -981,7 +1031,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     save();state(test?'testSent':'sent');
   }
   async function tick({test=false}={}){
-    if(busy||pending||fault||!online||!owner||!data||voice?.busy)return;
+    if(busy||pending||!canChat()||voice?.busy)return;
     const start=now(),version=serial;
     if(pruneFollowUps(data,start)||data.day!==new Date(start).toDateString()){
       daily(data,start);
@@ -1046,5 +1096,5 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       await outbound;
     }finally{outbound=null;busy=false;}
   }
-  return {ready,handle,tick,disconnect,configure,editMemory,localCall,localBili,publicTick,inviteOwnerOnce,refreshRvc,refreshVoices};
+  return {ready,localReady,handle,tick,disconnect,configure,editMemory,localCall,localBili,publicTick,inviteOwnerOnce,refreshRvc,refreshVoices};
 }

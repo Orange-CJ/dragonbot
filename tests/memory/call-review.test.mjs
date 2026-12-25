@@ -35,7 +35,7 @@ function memoryStore(data=profile()){
 const local={prune(){},sync(){},mode:'fixture',async search(d){
   return d.notes.map((n,i)=>({...n,ref:i+1}));
 }};
-function setup({storage=memoryStore(),...extra}={}){
+function setup({storage=memoryStore(),localStart,...extra}={}){
   const messages=[],queries=[],reports=[],requests=[];
   let hooks,i=0;
   const bot=createDialogue({owner:'fixture',now:()=>at,openStorage:()=>storage,
@@ -43,12 +43,25 @@ function setup({storage=memoryStore(),...extra}={}){
     voiceFactory:ops=>{hooks=ops;return {stop(){}};},recall:local,
     ask:async(history,question,ctx)=>{queries.push({history,question,ctx});return {out:'好。'};},
     reviewCall:async payload=>{requests.push(payload);return outcome();},...extra});
-  bot.ready();
+  if(localStart)bot.localReady(localStart);
+  else bot.ready();
   return {bot,hooks,storage,messages,queries,reports,requests,read:()=>storage.load(),
     finish:async(list=turns)=>hooks.onCommit(list,await hooks.readContext()),
     send:content=>bot.handle({kind:'c2c',messageId:String(++i),content,author:{id:'fixture'},
       replyTarget:{scope:'c2c',targetId:'fixture',msgId:String(i)}})};
 }
+for(const localStart of ['unbound','paused'])test('local call reviews keep context and memories without queuing QQ follow-ups when '+localStart,async()=>{
+  const x=setup({localStart,owner:localStart==='paused'?'fixture':undefined});
+  await x.finish();
+  const saved=x.read();
+  assert.equal(saved.turns.length,turns.length);
+  assert.equal(saved.callSummary.text,outcome().summary);
+  assert(saved.notes.some(n=>n.text==='望远镜叫栗子号'));
+  assert.deepEqual(saved.followUps??[],[]);
+  assert.equal(x.reports.at(-1).qqState,localStart);
+  assert.deepEqual(x.messages,[]);
+  x.bot.disconnect();
+});
 test('all consented exchanges survive restart, latest recap is distinct from the token digest',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'astra-review-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -83,7 +96,7 @@ test('all consented exchanges survive restart, latest recap is distinct from the
   assert.match(y.queries[0].ctx.callSummary,/栗子号/);
   assert.equal(y.queries[0].ctx.summary,digest.text);
   const seed=await y.hooks.readContext();
-  assert.equal(seed.turns.length,10);
+  assert.deepEqual(seed.turns,y.read().turns);
   assert.match(JSON.stringify(liveSession(seed).input),/月球煎饼/);
   await y.hooks.delegate({question:'今天继续吗？',alive:()=>true,history:[],hybrid:true});
   assert.match(y.queries.at(-1).ctx.callSummary,/栗子号/);
