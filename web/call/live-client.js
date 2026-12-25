@@ -1107,7 +1107,7 @@ $('ccButton').onclick=()=>{
 $('copyLink').onclick=async()=>{
   if(desktop||redeemed||!token)return;
   try{
-    await navigator.clipboard.writeText(location.origin+'/#'+token);
+    await navigator.clipboard.writeText(location.origin+location.pathname+'#'+token);
     statusLine('已复制，去 Safari 或 Chrome 粘贴打开');
   }catch{statusLine('点右上角菜单，选择在浏览器打开');}
 };

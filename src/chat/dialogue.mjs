@@ -256,7 +256,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
     // Do not hold up other private messages (including /挂断) while DNS propagates.
     const timer=msg?setTimeout(()=>{
       if(allowed()&&voice.phase==='opening')
-        notice=passive('等我一下，天文台在接线。大概要一分钟。').catch(()=>{});
+        notice=passive('等我一下，天文台在接线。').catch(()=>{});
     },4800):null;
     try{
       url=await voice.invite({accelerated,video,...(preferred?{preferred}:{})});
@@ -264,6 +264,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       if(e.message==='cancelled'||!allowed())return;
       await notice;
       if(msg)await passive(e.message==='differentMode'?'还有一条别的通话邀请，发 /挂断 取消它再换吧。':
+        ['phoneSettings','fixedTunnel'].includes(e.message)?'固定线路没接通，去电脑的「通话设置」里看看手机隧道吧。':
         e.message==='cooldown'?'缓几秒再打给我吧。':'这次没开成通话链接，稍后再发 '+(video?'/视频通话':accelerated?'/通话':'/原版通话')+' 试试。');
       else report('liveDelivery',{delivery:'unavailable'});
       return;

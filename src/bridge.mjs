@@ -5,6 +5,8 @@ import QRCode from 'qrcode-terminal/vendor/QRCode/index.js';
 import levels from 'qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel.js';
 import { createInterface } from 'node:readline';
 import { createCalls } from './calls/live.mjs';
+import {openPhoneSettings,phoneControl} from './calls/phone-tunnel.mjs';
+import {probeFixed} from './calls/live-tunnel.mjs';
 import {openAvatarStudio} from './calls/avatar-studio.mjs';
 import { readSilver,readFrost,readSugar } from './calls/voice-settings.mjs';
 import {referenceCatalog} from './calls/voice-paths.mjs';
@@ -29,7 +31,7 @@ delete process.env.OPENAI_API_KEY;
 const recall=createRecall();
 let bot, endScan, configure, localCall, localBili, disconnect, refreshRvc, active=false, memoryKey, testOnce=false, liveOnce=false;
 const folder=join(process.env.LOCALAPPDATA,'AstraQQ');
-let studio;
+let studio,phone;
 const input=createInterface({input:process.stdin,terminal:false});
 const fatal=()=>{emit('failed');setTimeout(()=>process.exit(1),200);};
 process.stdout.on('error',()=>process.exit(0));
@@ -72,15 +74,20 @@ function connect(login){
   emit('callMenu',{ranges:callRanges,voices:ttsVoices,rvc:rvcMenu(rvc)});
   const voiceReplies=createVoiceReplies({upload:(target,clip)=>uploadQQVoice(bot,target,clip),
     onPhase:phase=>emit('qqSpeech',{phase})});
+  let calls;
+  phone=phoneControl({settings:openPhoneSettings(folder,memoryKey,login.appId),probe:probeFixed,
+    busy:()=>!!calls?.busy,notify:data=>emit('phoneTunnel',data)});
+  void phone.handle({action:'read'});
   const dialogue=createDialogue({bili,voiceReplies,rvc,canConvert,ttsVoices:ttsVoices.map(({id,language})=>({id,language})),
     owner:login.userOpenid,recall,silverVoice:readSilver(folder),frostVoice:readFrost(folder),sugarVoice:readSugar(folder),
-    voiceFactory:hooks=>createCalls({key,...hooks,prewarm:true,onStatus:(phase,url,local)=>{
+    voiceFactory:hooks=>calls=createCalls({key,...hooks,phoneRoute:phone.route,prewarm:true,onStatus:(phase,url,local)=>{
       if(phase==='opening')voiceReplies.call(true);
       if(['ended','expired','failed'].includes(phase))voiceReplies.call(false);
       // Only the panel's private pipe receives the loopback capability.
       if(local?.desktop)emit('liveStatus',{phase,desktop:true,video:local.video,
         ...(local.portUnavailable?{portUnavailable:true}:{}),...(url?{localUrl:url}:{})});
-      else emit('liveStatus',{phase,...(url?{matrix:matrixOf(url)}:{})});
+      else emit('liveStatus',{phase,...(local?.fixed?{fixed:true,phoneIssue:local.phoneIssue}:{}),
+        ...(url?{matrix:matrixOf(url)}:{})});
     }}),
     setOwner:id=>{login.userOpenid=id;emit('vault',{login});},
     send:(target,txt,seq)=>sendQQ(bot,target,txt,seq),
@@ -124,9 +131,15 @@ function connect(login){
 }
 input.on('line',async line=>{
   if(active){
-    if(line.length>160)return;
+    if(line.length>8192)return;
     let item;
     try{item=JSON.parse(line);}catch{return;}
+    if(item?.type==='phoneTunnel'){
+      if(phone)await phone.handle(item);
+      else emit('phoneTunnel',{result:'offline'});
+      return;
+    }
+    if(line.length>160)return;
     if(item?.type==='avatarStudio'){
       try{
         if(!studio||studio.closed)studio=await openAvatarStudio();
@@ -164,6 +177,7 @@ input.on('line',async line=>{
   if(login?.appId&&login?.appSecret) connect(login); else bind();
 });
 input.on('close',()=>{
+  phone?.cancel();
   studio?.close();
   disconnect?.();endScan?.();bot?.stop();
   // Give the live sideband a brief chance to flush session.close.

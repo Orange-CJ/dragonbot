@@ -43,7 +43,7 @@ if (existsSync(modelRoot)) {
 } else {
   report('BGE 向量检索', false, '当前使用关键词，可运行 npm run setup:memory');
 }
-report('手机邀请隧道', await matches(tunnelExe, tunnelSha256), '需要指定版本的 local/bin/cloudflared.exe，电脑通话不受影响');
+report('手机隧道 · 按需启动', await matches(tunnelExe, tunnelSha256), '按需启动需要指定版本的 local/bin/cloudflared.exe，已有连接器和电脑直连不受影响');
 report('个人插画', existsSync(join(localRoot, 'assets', 'astra-ns.jpg')), '未配置时使用默认界面');
 const dragon=loadAvatar();
 const renderers=avatarRuntimes();

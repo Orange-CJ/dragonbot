@@ -8,6 +8,13 @@ export function openVault(folder, key, app, owner) {
   if (!app || !owner || key.length !== 32) throw new Error('vault identity');
   const id=createHash('sha256').update(JSON.stringify(['v2',String(app),String(owner)])).digest();
   const file=join(folder,'memory-'+id.toString('hex')+'.enc');
+  return openPrivateJson(file,key,id,data=>data?.version===2&&Array.isArray(data.notes));
+}
+
+// Private application settings can use the same DPAPI-wrapped installation
+// key with their own file, authenticated identity and schema, outside chat.
+export function openPrivateJson(file,key,id,valid) {
+  if(key.length!==32||!id?.length)throw new Error('vault identity');
   return {
     load(){
       let bytes;
@@ -18,7 +25,7 @@ export function openVault(folder, key, app, owner) {
       const raw=Buffer.concat([cipher.update(bytes.subarray(28)),cipher.final()]);
       try {
         const data=JSON.parse(raw.toString('utf8'));
-        if(data.version!==2 || !Array.isArray(data.notes)) throw new Error('vault version');
+        if(!valid(data))throw new Error('vault version');
         return data;
       } finally {raw.fill(0);}
     },

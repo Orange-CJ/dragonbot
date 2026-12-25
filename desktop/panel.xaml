@@ -842,6 +842,86 @@
               </Grid>
             </Grid>
           </Border>
+          <Border Name="PhoneCard" Style="{StaticResource Card}" Padding="20,14,20,15" Margin="0,14,0,0">
+            <Border.Resources>
+              <Style x:Key="PhoneField" TargetType="Border">
+                <Setter Property="CornerRadius" Value="8"/><Setter Property="Height" Value="35"/>
+                <Setter Property="BorderBrush" Value="#E1DEEF"/><Setter Property="Background" Value="#F6F5FB"/>
+                <Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="10,0"/>
+                <Style.Triggers>
+                  <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="BorderBrush" Value="#8974D0"/></Trigger>
+                </Style.Triggers>
+              </Style>
+            </Border.Resources>
+            <StackPanel>
+              <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Style="{StaticResource Label}" Text="手机通话隧道" VerticalAlignment="Center"/>
+                  <Border Background="#F1EFFB" CornerRadius="9" Padding="9,3" Margin="12,0,0,0">
+                    <TextBlock Name="PhoneCurrent" Foreground="#6856AA" FontSize="12" Text="Cloudflare"/>
+                  </Border>
+                </StackPanel>
+                <Border Name="PhoneChoices" HorizontalAlignment="Right" Width="242" CornerRadius="9" Padding="3" Background="#F1F0F7" IsEnabled="False">
+                  <UniformGrid Columns="2" Rows="1">
+                    <RadioButton Name="PhoneQuick" Style="{StaticResource Pill}" GroupName="PhoneRoute" Content="临时隧道" IsChecked="True"/>
+                    <RadioButton Name="PhoneFixed" Style="{StaticResource Pill}" GroupName="PhoneRoute" Content="固定隧道"/>
+                  </UniformGrid>
+                </Border>
+              </Grid>
+              <TextBlock Name="PhoneIntro" Style="{StaticResource Small}" Margin="0,7,0,0" Text="每次邀请由 Cloudflare 分配临时网址，挂断或超时后关闭。"/>
+              <StackPanel Name="PhoneFields" Margin="0,13,0,0" Visibility="Collapsed">
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition Width="132"/></Grid.ColumnDefinitions>
+                  <StackPanel>
+                    <TextBlock Text="通话域名" Foreground="#565676" FontSize="13" Margin="1,0,0,5"/>
+                    <Border Style="{StaticResource PhoneField}">
+                      <Grid>
+                        <TextBlock Name="PhoneHostHint" Foreground="#858399" FontSize="13" Text="call.example.com" IsHitTestVisible="False" VerticalAlignment="Center"/>
+                        <TextBox Name="PhoneHost" BorderThickness="0" Background="Transparent" VerticalContentAlignment="Center" Foreground="#403867"
+                                 Padding="0" InputMethod.IsInputMethodEnabled="False" AllowDrop="False" AutomationProperties.Name="固定隧道域名"/>
+                      </Grid>
+                    </Border>
+                  </StackPanel>
+                  <StackPanel Grid.Column="2">
+                    <TextBlock Text="本机端口" Foreground="#565676" FontSize="13" Margin="1,0,0,5"/>
+                    <Border Style="{StaticResource PhoneField}">
+                      <TextBox Name="PhonePort" Text="5201" BorderThickness="0" Background="Transparent" VerticalContentAlignment="Center"
+                               Foreground="#403867" Padding="0" InputMethod.IsInputMethodEnabled="False" AllowDrop="False" AutomationProperties.Name="固定隧道本机端口"/>
+                    </Border>
+                  </StackPanel>
+                </Grid>
+                <StackPanel Orientation="Horizontal" Margin="0,9,0,0">
+                  <TextBlock Text="Cloudflare 服务地址" Style="{StaticResource Small}" VerticalAlignment="Center"/>
+                  <TextBox Name="PhoneService" Text="http://127.0.0.1:5201" IsReadOnly="True" BorderThickness="0" Background="Transparent"
+                           Foreground="#5B4B9A" FontFamily="Consolas" FontSize="14" Margin="8,0,0,0" Padding="0" VerticalContentAlignment="Center"
+                           AutomationProperties.Name="在 Cloudflare 中设置的服务地址" ToolTip="可选中并复制到 Cloudflare 的已发布应用路由"/>
+                </StackPanel>
+                <CheckBox Name="PhoneExternal" Content="这台电脑已有运行中的 cloudflared，由我管理连接" Foreground="#525372" FontSize="13"
+                          VerticalContentAlignment="Center" Margin="0,13,0,0"/>
+                <StackPanel Name="PhoneCredential" Margin="0,12,0,0">
+                  <TextBlock Text="隧道令牌" Foreground="#565676" FontSize="13" Margin="1,0,0,5"/>
+                  <Border Style="{StaticResource PhoneField}">
+                    <Grid>
+                      <TextBlock Name="PhoneTokenHint" FontSize="13" Foreground="#858399" Text="粘贴 Cloudflare Tunnel 的令牌" IsHitTestVisible="False" VerticalAlignment="Center"/>
+                      <PasswordBox Name="PhoneToken" BorderThickness="0" Background="Transparent" Padding="0" Foreground="#403867"
+                                   VerticalContentAlignment="Center" AllowDrop="False" AutomationProperties.Name="Cloudflare 隧道令牌"/>
+                    </Grid>
+                  </Border>
+                </StackPanel>
+                <TextBlock Name="PhoneExplain" Style="{StaticResource Small}" Margin="0,8,0,0" LineHeight="20"/>
+              </StackPanel>
+              <Grid Name="PhoneActions" Visibility="Collapsed" Margin="0,13,0,0">
+                <Button Name="PhoneClear" Style="{StaticResource Plain}" Content="清除固定配置" Foreground="#A23C55" Height="34" Padding="3,4" HorizontalAlignment="Left"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                  <Button Name="PhoneTest" Style="{StaticResource Tool}" Content="检测连接" Height="34" Padding="14,5" Margin="0,0,10,0" ToolTipService.ShowOnDisabled="True"
+                          ToolTip="用一次性验证地址测试当前固定隧道，不发送邀请，也不启动通话"/>
+                  <Button Name="PhoneSave" Style="{StaticResource Primary}" Content="保存并启用" Height="34" Padding="16,5"/>
+                </StackPanel>
+              </Grid>
+              <TextBlock Name="PhoneMessage" Style="{StaticResource Small}" Margin="0,9,0,0" Visibility="Collapsed" LineHeight="20"
+                         AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
+          </Border>
           <Border Style="{StaticResource Card}" Padding="20,13,20,18" Margin="0,14,0,0">
             <StackPanel>
               <Grid>

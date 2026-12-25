@@ -37,6 +37,16 @@ function fixture(choose=()=>({out:'好呀'}),overrides={}){
     phase:p=>phase=p,get stops(){return stops;},get saved(){return saved;}};
 }
 
+test('pasted named-tunnel links never enter chat, search, memory or another call',async()=>{
+  const f=fixture();
+  const url='https://voice.example.com/call/abcd/#'+'f'.repeat(48);
+  for(const item of [url,url.replace('#','%23')])await f.send('看看这条 '+item);
+  assert.equal(f.questions.length,0);assert.equal(f.calls.length,0);
+  assert.equal(f.messages.length,2);
+  assert(f.messages.every(m=>m.content.includes('私人通话链接')));
+  assert(!JSON.stringify(f.saved).includes('voice.example.com'));
+});
+
 test('natural requests, explicit modes and status shortcuts',()=>{
   for(const q of ['打个电话','我想打个电话','能不能和我通个话呀','Astra，想听听你的声音～','现在连个麦？','和你语音聊聊','/加速通话','/通话','/CALL'])
     assert.equal(voiceCommand(q),'invite',q);

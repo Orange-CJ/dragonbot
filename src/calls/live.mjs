@@ -14,6 +14,7 @@ import {liveConversation} from './live-japanese.mjs';
 import {canConvert,openConverter} from './live-vc-worker.mjs';
 import {conversionSession} from './live-vc.mjs';
 import {tunnel,verifyOrigin} from './live-tunnel.mjs';
+import {desktopPort as defaultDesktopPort,validFixedRoute} from './phone-tunnel.mjs';
 import {defaultDuration,defaults,acceptsCallOption,topicPolicy} from './call-options.mjs';
 
 const secret=()=>randomBytes(24).toString('hex');
@@ -23,14 +24,15 @@ const minutes=60000;
 export const invitationMs=5*minutes,callMs=defaultDuration;
 // A stable browser origin lets desktop calls reuse site permissions.
 // Each call still owns its own short-lived listener and one-time ticket.
-export const desktopCallPort=5200;
+export const desktopCallPort=defaultDesktopPort;
 export const fallback='QQ 没让我贴通话链接。点电脑托盘里的星星，选「通话中心」，用手机相机扫一次性二维码。';
 export const inviteText=(url,accelerated=true,autoCamera=true)=>{
   const hello=(accelerated?'喂，靠窗的位置给你留着呢。':'这次日语用原版，咱们慢慢聊。')+
     (autoCamera?'点「开视频接听」后会先开前摄，随时能关。':'点「语音接听」就好，想开镜头也随你。');
   return hello+'链接五分钟内有效，别转发哦。\n'+url;
 };
-export const hasCallLink=s=>/\b[a-z0-9-]+\.trycloudflare\.com\b|127\.0\.0\.1:\d{1,5}\/#[a-f0-9]{48}/i.test(s);
+// Also cover a custom hostname, including a previously configured domain.
+export const hasCallLink=s=>/\b[a-z0-9-]+\.trycloudflare\.com\b|\/(?:#|%23)[a-f0-9]{48}/i.test(s);
 export {voiceCommand} from './call-skill.mjs';
 
 function loadArtwork(){
@@ -110,7 +112,7 @@ export const cameraMode=value=>value===undefined||value==='on'?'on':value==='inv
 export const cameraOn=(mode,video)=>mode==='on'||(mode==='invite'&&video===true);
 
 export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefault=()=>'off',onCommit=()=>{},onStatus=()=>{},delegate,translate,
-  provider=connectLive,expose=tunnel,verify=verifyOrigin,now=Date.now,artwork=loadArtwork,avatar=loadAvatar,desktopPort=desktopCallPort,
+  provider=connectLive,expose=tunnel,verify=verifyOrigin,phoneRoute=()=>null,now=Date.now,artwork=loadArtwork,avatar=loadAvatar,desktopPort=desktopCallPort,
   available=canSpeak,speech=openSpeech,converterAvailable=canConvert,converter=openConverter,makeConversation=conversation,prewarm=false,
   inviteLifetime=invitationMs,maxDuration,callTuning=()=>defaults,conversionSettings=()=>undefined,previewVoice=()=>undefined,heartbeat=38000}){
   let current=null,lastAttempt=-Infinity;
@@ -151,7 +153,8 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     if(c!==current)return;
     c.phase=phase;
     onStatus(phase,phase==='ready'?c.link:undefined,c.desktop?{desktop:true,video:c.video,
-      ...(c.portUnavailable?{portUnavailable:true}:{})}:undefined);
+      ...(c.portUnavailable?{portUnavailable:true}:{})}:c.fixed?{fixed:true,
+      ...(phase==='failed'&&c.phoneIssue?{phoneIssue:c.phoneIssue}:{})}:undefined);
   }
   function stop(reason='ended',discard=false){
     const c=current;
@@ -258,9 +261,10 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     const path=req.url.split('?',1)[0];
     if(req.method==='GET'||req.method==='HEAD'){
       if(path===c.probe&&c.phase==='opening')return end(res,200,c.proof,'text/plain');
-      const file=c.files.get(path);
+      const page=path===(c.landing??'/');
+      const file=page?c.files.get('/'):path==='/'?null:c.files.get(path);
       if(!file)return end(res,404);
-      return end(res,200,file.bytes,file.type,path==='/'?c.origin:undefined,path==='/'&&c.desktop,c.files.has('/cubism-core.js'));
+      return end(res,200,file.bytes,file.type,page?c.origin:undefined,page&&c.desktop,c.files.has('/cubism-core.js'));
     }
     if(req.method!=='POST'||req.headers.origin!==c.origin||!['/api/check','/api/watch','/api/art','/api/avatar','/api/session','/api/ping','/api/end','/api/cancel','/api/warm','/api/conversion','/api/next','/api/action','/api/frame'].includes(path))
       return end(res,403);
@@ -436,6 +440,25 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     }
     const c=current={start,...snapshot(),warmRevision:0,desktop:desktop===true,accelerated:accelerated===true,video:video===true,deadline:start+148000,abort:new AbortController(),files:new Map(),
       proof:secret(),probe:'/check/'+secret()};
+    // A fixed hostname is bound to one specific loopback port. Snapshot it
+    // once and never downgrade an invalid configuration to a public quick URL.
+    let fixed=null;
+    if(!c.desktop){
+      try{
+        const route=phoneRoute();
+        if(route!==null){
+          if(!validFixedRoute(route))throw Error('invalid');
+          fixed={...route};c.fixed=true;
+          // A fragment-only change can leave an expired call in the same tab.
+          // Refresh the document with a non-secret path, keeping the actual
+          // single-use ticket in the fragment, out of HTTP requests and logs.
+          c.landing='/call/'+randomBytes(8).toString('hex')+'/';
+        }
+      }catch(e){
+        c.fixed=true;c.phoneIssue=e.code==='testing'?'testing':'settings';
+        stop('failed');throw Error('phoneSettings');
+      }
+    }
     status(c,'opening');
     c.timer=setInterval(()=>expired(c),1000);
     c.timer.unref();
@@ -452,7 +475,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
         keepAliveTimeout:3500},(req,res)=>{serve(c,req,res).catch(()=>end(res,400));});
       server.maxConnections=32;
       server.setTimeout(30000,s=>s.destroy());
-      server.listen(c.desktop?desktopPort:0,'127.0.0.1');
+      server.listen(c.desktop?desktopPort:fixed?.port??0,'127.0.0.1');
       await once(server,'listening');
       server.on('error',()=>{if(active(c))stop('failed');});
       const signal=c.abort.signal;
@@ -465,8 +488,11 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       if(c.desktop){
         c.origin='http://127.0.0.1:'+port;
       }else{
-        c.transport=await expose({port,signal,duration:c.duration,onExit:()=>{if(active(c))stop('failed');}});
+        c.transport=await expose({port,signal,duration:c.duration,...(fixed?{fixed}:{}),onExit:()=>{
+          if(active(c)){if(c.fixed)c.phoneIssue='connector';stop('failed');}
+        }});
         if(!active(c)){c.transport.stop();throw new Error('cancelled');}
+        if(fixed&&c.transport.origin!==fixed.origin)throw Error('origin');
         c.origin=c.transport.origin;
       }
       c.host=new URL(c.origin).host;
@@ -474,7 +500,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       if(expired(c))throw new Error('cancelled');
       c.deadline=now()+inviteLifetime;
       c.token=secret();
-      c.link=c.origin+'/#'+c.token;
+      c.link=c.origin+(c.landing??'/')+'#'+c.token;
       status(c,'ready');
       return c.link;
     }catch(e){
@@ -482,8 +508,9 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
         // Never open the browser on someone else's listener or silently
         // switch the caller to a different browser origin.
         c.portUnavailable=c.desktop&&!c.origin&&['EADDRINUSE','EACCES'].includes(e.code);
+        if(c.fixed)c.phoneIssue=['EADDRINUSE','EACCES'].includes(e.code)?'occupied':c.origin?'route':'connector';
         stop('failed');
-        throw new Error(c.portUnavailable?'desktopPort':c.desktop?'desktop':'tunnel');
+        throw new Error(c.portUnavailable?'desktopPort':c.desktop?'desktop':c.fixed?'fixedTunnel':'tunnel');
       }
       throw new Error('cancelled');
     }

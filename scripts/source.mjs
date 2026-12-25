@@ -41,7 +41,8 @@ const suspicious = [
   [/\b(?:appSecret|SESSDATA|api[_-]?key|access[_-]?token|refresh[_-]?token)["']?\s*[:=]\s*["']?[\w%+-]{24,}/i, '登录凭据'],
   [/\b(?:bili_jct|DedeUserID__ckMd5)\s*=\s*[a-f0-9]{32}\b/i, '登录凭据'],
   [/\bwxid_[\w-]{7,}|[A-Z]:[\\/]+Users[\\/]+(?!example(?:[\\/]|$))[^\\/]+[\\/]/i, '个人目录或账号'],
-  [/\b(?:https?:\/\/)?[\w-]+\.trycloudflare\.com\/#[0-9a-f]{48}\b/i, '通话邀请']
+  [/\/(?:#|%23)[0-9a-f]{48}\b/i, '通话邀请'],
+  [/\beyJ[a-z0-9+/]{100,}={0,2}/i, '隧道令牌或登录凭据']
 ];
 
 export function checkText(path, text) {

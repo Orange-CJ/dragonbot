@@ -149,7 +149,7 @@ function Write-State([string]$phase) {
     $script:state=$phase
     try {
         $childPid=if($script:worker -and !$script:worker.HasExited){$script:worker.Id}else{0}
-        $record=@{phase=$phase;pid=$PID;bridgePid=$childPid;release=$releaseId;busy=[bool]$script:pendingUpdate;updated=[DateTime]::UtcNow.ToString('o');counts=$script:stats;callPhase=$script:callPhase;callDesktop=$script:callDesktop;callDelivery=$script:callDelivery;biliPhase=$script:biliPhase;biliSigned=$script:biliSigned;panel=$window.IsVisible;tray=$tray.Visible}
+        $record=@{phase=$phase;pid=$PID;bridgePid=$childPid;release=$releaseId;busy=[bool]($script:pendingUpdate -or $script:phoneAction);updated=[DateTime]::UtcNow.ToString('o');counts=$script:stats;callPhase=$script:callPhase;callDesktop=$script:callDesktop;callDelivery=$script:callDelivery;biliPhase=$script:biliPhase;biliSigned=$script:biliSigned;panel=$window.IsVisible;tray=$tray.Visible}
         [IO.File]::WriteAllText($info,($record | ConvertTo-Json -Compress),$utf8)
     } catch {}
 }
@@ -907,7 +907,149 @@ function Invoke-VoiceSample([string]$kind) {
         Show-Feedback '无法播放本地示例，请检查试听文件和声音输出。' $true
     }
 }
+# Phone routes are local settings. No hostname or credential is copied to
+# the status file, preference counters, browser launch arguments or QR state.
+$script:phoneMenu=$null
+$script:phoneAction=''
+$script:phoneLoading=$false
+function Set-PhoneNotice([string]$text,[bool]$problem=$false){
+    $uiPhoneMessage.Text=$text
+    $uiPhoneMessage.Foreground=if($problem){'#A23C55'}else{'#62539E'}
+    $uiPhoneMessage.Visibility=if($text){'Visible'}else{'Collapsed'}
+}
+function Get-PhonePort {
+    $value=$uiPhonePort.Text.Trim()
+    if($value -cmatch '^[1-9][0-9]{3,4}$' -and [int]$value -ge 1024 -and [int]$value -le 65535 -and [int]$value -ne 5200){
+        return [int]$value
+    }
+    return 0
+}
+function Get-PhoneTokenLength {
+    $copy=$uiPhoneToken.SecurePassword
+    try{return $copy.Length}finally{$copy.Dispose()}
+}
+function Update-PhoneEditor {
+    if($script:phoneLoading){return}
+    $menu=$script:phoneMenu
+    $fixed=[bool]$uiPhoneFixed.IsChecked
+    $own=[bool]$uiPhoneExternal.IsChecked
+    $port=Get-PhonePort
+    $hasInput=(Get-PhoneTokenLength) -gt 0
+    $locked=$menu.mode -eq 'unavailable'
+    $checking=$script:phoneAction -in @('test','cancel')
+    $enabled=$script:connected -and $null -ne $menu -and !$script:phoneAction
+    $saved=$menu.mode -eq 'fixed'
+    $dirty=$fixed -ne $saved -or ($fixed -and ($port -ne $menu.port -or $own -ne [bool]$menu.external -or
+        $uiPhoneHost.Text.Trim() -cne $menu.hostname -or (!$own -and $hasInput)))
+    $uiPhoneCurrent.Text=if($locked){'配置不可用'}elseif(!$menu){'Cloudflare'}elseif($saved){'当前使用固定隧道'}else{'当前使用临时隧道'}
+    $uiPhoneIntro.Text=if($locked){'无法读取已保存的配置。清除后可以重新设置。'}
+        elseif($fixed){'每次使用同一域名，接听仍需要新的邀请。请为 Astra 单独设置一个子域名。'}
+        elseif($saved){'切回临时隧道会保留固定配置，之后可以随时换回来。'}
+        else{'每次邀请由 Cloudflare 分配临时网址，挂断或超时后关闭。'}
+    $uiPhoneChoices.IsEnabled=$uiPhoneFields.IsEnabled=$enabled -and !$locked
+    $uiPhoneFields.Visibility=if($fixed -and !$locked){'Visible'}else{'Collapsed'}
+    $uiPhoneActions.Visibility=if($fixed -or $saved -or $locked -or $menu.hostname){'Visible'}else{'Collapsed'}
+    $uiPhoneHostHint.Visibility=if($uiPhoneHost.Text){'Collapsed'}else{'Visible'}
+    $uiPhoneService.Text=if($port){"http://127.0.0.1:$port"}else{'请填写有效的端口'}
+    $uiPhoneCredential.Visibility=if($own){'Collapsed'}else{'Visible'}
+    $uiPhoneTokenHint.Visibility=if($hasInput){'Collapsed'}else{'Visible'}
+    $uiPhoneTokenHint.Text=if($menu.hasToken){'已加密保存，留空沿用原令牌'}else{'只粘贴隧道令牌，无需安装命令'}
+    $uiPhoneExplain.Text=if($own){'请将已有连接器指向上方服务地址，并为 Astra 保留该端口。挂断后连接器仍由你管理。'}
+        else{'令牌在本机加密保存。Astra 会在检测或邀请时启动 cloudflared，结束后关闭。'}
+    $uiPhoneClear.Visibility=if($menu.hostname -or $locked){'Visible'}else{'Collapsed'}
+    $uiPhoneClear.IsEnabled=$enabled
+    $uiPhoneSave.Visibility=if($locked -or (!$saved -and !$fixed)){'Collapsed'}else{'Visible'}
+    $uiPhoneSave.Content=if($fixed){'保存并启用'}else{'切回临时隧道'}
+    $uiPhoneSave.IsEnabled=$enabled -and $dirty -and !$locked
+    $uiPhoneTest.Visibility=if($fixed -and !$locked){'Visible'}else{'Collapsed'}
+    $uiPhoneTest.Content=if($checking){'取消检测'}else{'检测连接'}
+    $uiPhoneTest.IsEnabled=$script:phoneAction -eq 'test' -or ($enabled -and $saved -and !$dirty -and
+        $script:callPhase -notin @('opening','ready','connecting','active'))
+    $uiPhoneTest.ToolTip=if($checking){'停止本次检测'}elseif($dirty){'请先保存固定隧道'}
+        elseif($script:callPhase -in @('opening','ready','connecting','active')){'请先结束当前通话或邀请'}
+        else{'只检查连接，不发邀请，不启动通话'}
+}
+function Edit-PhoneSettings {
+    if($script:phoneLoading){return}
+    Set-PhoneNotice ''
+    Update-PhoneEditor
+}
+function Send-PhoneSettings([string]$action){
+    if(!$script:worker -or ($script:phoneAction -and $action -ne 'cancel')){return}
+    $request=@{type='phoneTunnel';action=$action}
+    if($action -eq 'save'){
+        $request.mode=if($uiPhoneFixed.IsChecked){'fixed'}else{'quick'}
+        if($request.mode -eq 'fixed'){
+            $request.hostname=$uiPhoneHost.Text.Trim()
+            if(!$request.hostname -or $request.hostname.Length -gt 270 -or $request.hostname -match '[^\x21-\x7E]'){
+                Set-PhoneNotice '请填写通话域名，例如 call.example.com。' $true
+                return
+            }
+            $request.port=Get-PhonePort
+            if(!$request.port){Set-PhoneNotice '请输入 1024 到 65535 之间的端口，5200 已留给电脑通话。' $true;return}
+            $request.external=[bool]$uiPhoneExternal.IsChecked
+            $request.token=''
+            if(!$request.external){
+                if((Get-PhoneTokenLength) -gt 4096){Set-PhoneNotice '请只粘贴隧道令牌。' $true;return}
+                $request.token=$uiPhoneToken.Password.Trim()
+                if((!$request.token -and !$script:phoneMenu.hasToken) -or $request.token -cmatch '[^a-zA-Z0-9+/=]'){
+                    Set-PhoneNotice '请只粘贴 Cloudflare 隧道令牌，已有连接器可勾选自行管理。' $true
+                    return
+                }
+            }
+        }
+    }
+    try{
+        $script:phoneAction=$action
+        Update-LiveButtons
+        $script:worker.StandardInput.WriteLine(($request|ConvertTo-Json -Compress))
+        $script:worker.StandardInput.Flush()
+        Write-State $script:state
+    }catch{
+        $script:phoneAction=''
+        Update-LiveButtons
+        Set-PhoneNotice '暂时无法连接 Astra，请稍后重试。' $true
+    }finally{$request.Remove('token')}
+}
+function Receive-PhoneSettings($item){
+    $running=$item.result -in @('connecting','verifying')
+    if(!$running){$script:phoneAction=''}
+    if($item.result -in @('ready','saved','cleared') -or $item.mode -eq 'unavailable'){
+        $script:phoneLoading=$true
+        try{
+            $script:phoneMenu=$item
+            $uiPhoneFixed.IsChecked=$item.mode -eq 'fixed'
+            $uiPhoneQuick.IsChecked=!$uiPhoneFixed.IsChecked
+            $uiPhoneHost.Text=[string]$item.hostname
+            $uiPhonePort.Text=[string]$item.port
+            $uiPhoneExternal.IsChecked=[bool]$item.external
+            $uiPhoneToken.Clear()
+        }finally{$script:phoneLoading=$false}
+    }
+    $notice=switch($item.result){
+        'ready' {''}
+        'saved' {if($item.mode -eq 'fixed'){'已保存，下次手机邀请使用固定域名。可以先检测连接。'}else{'已切换到临时隧道。'}}
+        'cleared' {'固定配置已清除，现在使用临时隧道。'}
+        'connecting' {'正在启动连接器…'}
+        'verifying' {'正在确认固定域名能否连回这台电脑…'}
+        'verified' {'连接正常，手机通话可以使用此域名。'}
+        'cancelled' {'已取消检测。'}
+        'busy' {'请在本次通话或邀请结束后检测。'}
+        'hostname' {'请填写固定域名，例如 call.example.com，不要包含路径、端口或临时域名。'}
+        'port' {'请检查端口。5200 已留给电脑通话。'}
+        'token' {'令牌格式不正确。请粘贴隧道安装命令中单独的令牌。'}
+        'occupied' {'本机端口不可用。请释放端口或同时修改这里和 Cloudflare 的服务地址。'}
+        'connector' {'连接器未能启动或连接中断。请检查 cloudflared 版本、隧道令牌和网络。'}
+        'route' {'未收到本机响应。请检查域名、服务地址、连接器和访问规则。'}
+        'storage' {'无法读取或保存本机隧道设置，请检查 Windows 账户和磁盘。'}
+        default {'未能应用设置，请稍后重试。'}
+    }
+    Set-PhoneNotice $notice ($item.result -notin @('ready','saved','cleared','verified','cancelled','connecting','verifying'))
+    Update-LiveButtons
+    Write-State $script:state
+}
 function Update-LiveButtons {
+    Update-PhoneEditor
     $sampleExists=[IO.File]::Exists((Get-VoiceSamplePath))
     $preview=$script:hasReport -and !$script:pendingUpdate -and $script:callPhase -notin @('connecting','active')
     $uiVoiceSample.IsEnabled=$sampleExists -and $preview
@@ -918,11 +1060,13 @@ function Update-LiveButtons {
     $busy=$script:callPhase -in @('opening','ready','connecting','active')
     $uiLiveOverviewTitle.Text=if($busy){'下次通话偏好'}else{'通话偏好'}
     if(!$busy -and $script:stats.callMinutes){$uiLiveLimit.Text="最长 $($script:stats.callMinutes) 分钟"}
-    $uiCallSettingsHint.Text=if($busy){'下次新建通话时生效，不影响本次通话'}else{'自动保存，下次新建通话时生效'}
+    $uiCallSettingsHint.Text=if($busy){'下次新建通话时生效，不影响本次通话'}else{'隧道需单独保存，其他设置自动保存'}
     foreach($button in @($uiDesktopVoice,$uiDesktopVideo,$uiLiveStart)){
         $button.Visibility=if($busy){'Collapsed'}else{'Visible'}
         $button.IsEnabled=$script:connected -and !$busy -and $script:hasReport -and !$script:pendingDesktop -and !$script:pendingUpdate
     }
+    if($script:phoneAction){$uiLiveStart.IsEnabled=$false}
+    $uiLiveStart.ToolTip=if($script:phoneAction -in @('test','cancel')){'正在检测固定隧道'}elseif($script:phoneMenu.mode -eq 'fixed'){'用固定域名生成一次性通话码'}else{'生成一次性通话码，用手机相机扫码接听'}
     $uiLiveEnd.Visibility=if($busy){'Visible'}else{'Collapsed'}
     $uiLiveEnd.Content=if($script:callPhase -in @('connecting','active')){'挂断电话'}elseif($script:callDesktop){'取消通话'}else{'取消邀请'}
 }
@@ -1067,6 +1211,7 @@ function Receive-Bili($item){
 }
 function Receive-State($item) {
     $phase=$item.type
+    if($phase -eq 'phoneTunnel'){Receive-PhoneSettings $item;return}
     if($phase -eq 'avatarStudio'){
         if([datetime]::UtcNow -gt $script:avatarRequestUntil){return}
         $script:avatarRequestUntil=[datetime]::MinValue
@@ -1116,6 +1261,20 @@ function Receive-State($item) {
     if($phase -eq 'liveStatus'){
         $desktop=$item.desktop -eq $true
         Update-LiveView $item.phase $item.matrix $desktop ([bool]$item.video)
+        if(!$desktop -and $item.fixed){
+            $uiLiveBadge.Text='手机通话 · 固定隧道'
+            if($item.phase -eq 'opening'){$uiLiveHint.Text='正在确认固定域名可以接听。邀请会从准备好时开始计时。'}
+            if($item.phase -eq 'failed'){
+                $uiLiveHint.Text=switch($item.phoneIssue){
+                    'testing' {'固定隧道正在检测中。请在「通话设置」里取消检测或等待完成。'}
+                    'settings' {'固定配置不可用。请在「通话设置」里重新设置手机通话隧道。'}
+                    'occupied' {'固定隧道的本机端口不可用。请检查端口占用，或在通话设置里更换。'}
+                    'connector' {'连接器未能启动或连接中断。请在「通话设置」里检查隧道令牌和连接。'}
+                    'route' {'固定域名未能连回本机。请在「通话设置」里检测连接，检查域名和服务地址。'}
+                    default {'请检查手机浏览器权限、网络和 API 额度，再试一次。'}
+                }
+            }
+        }
         if($desktop -and $item.phase -eq 'failed' -and $item.portUnavailable){
             $uiLiveTitle.Text='电脑通话端口暂不可用'
             $uiLiveHint.Text='请检查本机端口 5200 是否被其他程序占用，释放后再拨打。'
@@ -1234,6 +1393,14 @@ function Receive-State($item) {
     }
 }
 function Stop-Bridge {
+   $script:phoneAction=''
+   $script:phoneMenu=$null
+   $uiPhoneToken.Clear()
+   $uiPhoneHost.Clear()
+   $uiPhoneQuick.IsChecked=$true
+   $uiPhonePort.Text='5201'
+   $uiPhoneExternal.IsChecked=$false
+   Set-PhoneNotice ''
    Receive-Bili @{phase='idle';signed=$false}
    Stop-VoiceSample
    Update-LiveView 'idle'
@@ -1323,7 +1490,7 @@ $timer.Add_Tick({
        if($showRequest.WaitOne(0)){Show-AstraPanel}
        if($releaseStop.WaitOne(0)){
            # Recheck inside the UI thread in case a call began since the CLI checked.
-           if($script:state -notin $script:working -and !$script:pendingUpdate -and
+           if($script:state -notin $script:working -and !$script:pendingUpdate -and !$script:phoneAction -and
               $script:callPhase -notin @('opening','ready','connecting','active') -and
               $script:biliPhase -notin @('qr','checking','scanned','opening')){
                Exit-AstraPanel
@@ -1360,6 +1527,26 @@ $uiBiliResume.Add_Click({Send-BiliAction 'resume'})
 $uiLiveTab.Add_Checked({if($script:tab -notin @('Live','LiveOptions')){Show-View 'Live'}})
 $uiLiveTab.Add_Click({if($script:tab -eq 'LiveOptions'){Show-View 'Live'}})
 $uiOpenCallSettings.Add_Click({Show-View 'LiveOptions'})
+$uiPhoneQuick.Add_Checked({if(!$script:phoneLoading){$uiPhoneToken.Clear();Edit-PhoneSettings}})
+$uiPhoneFixed.Add_Checked({
+    if($script:phoneLoading){return}
+    Edit-PhoneSettings
+    if($script:tab -eq 'LiveOptions'){Show-CallSection $uiPhoneCard}
+})
+$uiPhoneExternal.Add_Checked({if(!$script:phoneLoading){$uiPhoneToken.Clear();Edit-PhoneSettings}})
+$uiPhoneExternal.Add_Unchecked({Edit-PhoneSettings})
+$uiPhoneHost.Add_TextChanged({Edit-PhoneSettings})
+$uiPhonePort.Add_TextChanged({Edit-PhoneSettings})
+$uiPhoneToken.Add_PasswordChanged({Edit-PhoneSettings})
+$uiPhoneSave.Add_Click({Send-PhoneSettings 'save'})
+$uiPhoneTest.Add_Click({
+    if($script:phoneAction -eq 'test'){Send-PhoneSettings 'cancel'}else{Send-PhoneSettings 'test'}
+})
+$uiPhoneClear.Add_Click({
+    if([Windows.MessageBox]::Show($window,'清除本机保存的域名、端口和令牌，并切回临时隧道？Cloudflare 中的隧道会保留。','清除固定配置','YesNo','Question','No') -eq 'Yes'){
+        Send-PhoneSettings 'clear'
+    }
+})
 foreach($button in @($uiOpenAvatarStudio,$uiEditAvatar)){
     $button.Add_Click({
         if(!$script:worker -or !$script:connected -or [datetime]::UtcNow -lt $script:avatarRequestUntil){return}
