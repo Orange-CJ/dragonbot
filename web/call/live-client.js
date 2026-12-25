@@ -91,19 +91,23 @@ function liveDirection(content){
 // Appended instructions stay in Live history. Attach the shared rules to the
 // first real opportunity only. One data channel spans camera and RVC switches.
 const livePrompts=new WeakMap();
-const topicRules='以下只管主动搭话，不影响正常对话。每次应用提示只在当下有效，最多一句，不念提示。'+
-  '平时接这通电话里的细节或梗，也可想起最近私聊、上次通话或共同回忆。偶尔跳出前文，分享自己的奇思妙想。'+
-  '没聊过什么时，自己起个全新话题。试着把两件不相干的小事连起来，或改一条常识，直接说出你想到的有趣后果。'+
-  '别寒暄、问想聊什么、复述人设或编造经历。换题时另想一件不相关的事，只分享，不提问、不催回应。'+
+const topicRules=ideas=>'以下只管主动搭话，不影响正常对话。每次应用提示只在当下有效，最多一句，不念提示。'+
+  (ideas?
+    '平时接这通电话里的细节或梗，也可想起最近私聊、上次通话或共同回忆。偶尔跳出前文，分享自己的奇思妙想。'+
+    '没聊过什么时，自己起个全新话题。试着把两件不相干的小事连起来，或改一条常识，直接说出你想到的有趣后果。'+
+    '别寒暄、问想聊什么、复述人设或编造经历。换题时另想一件不相关的事，只分享，不提问、不催回应。':
+    '优先接这通电话没聊完的细节或梗，也可想起最近私聊、上次通话或共同回忆。换题时聊另一件事，不追问、不催回应。')+
   '纯语音没有画面，不猜环境。新画面只聊看清的有趣变化，忽略滚动和抖动。不读屏、不翻隐私、不委托任务。'+
   '没新意、他在忙、话没说完、要求安静或开始说话时就沉默，过后不补说。';
 function offerLive(id,scene,unanswered){
   const prior=livePrompts.get(events);
+  const ideas=topics.ideas===true;
   const source=!sharing?'纯语音':videoSource==='screen'?'屏幕':'镜头';
-  const cue=scene?source+'新画面，'+(unanswered?'只说新感想，不提问。':'有趣才聊一句。'):
-    source+(unanswered?'，换题，分享个新想法。':'，随口聊一句。');
+  const cue=source+(scene?'新画面，'+(unanswered?'只说新感想，不提问。':'有趣才聊一句。'):
+    ideas?(unanswered?'，换题，分享个新想法。':'，随口聊一句。'):
+      (unanswered?'，换题，只说感想。':'，有话接一句。'));
   const language=liveLocal&&!converted?(selection==='ja'?'用日语。':'用普通话。'):'';
-  const request=liveDirection(prior?cue:topicRules+language+'\n'+cue);
+  const request=liveDirection(prior?cue:topicRules(ideas)+language+'\n'+cue);
   if(!request)return false;
   livePrompts.set(events,{first:prior?.first??request,request,id});
   if(liveLocal&&!converted)liveCue={id,until:performance.now()+14000};

@@ -112,7 +112,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       return {out:result.out,ja:result.ja};
     },
     async delegate({question,history,alive,hybrid=false,language='ja',signal,frame,screen=false,proactive=false,
-      previousTopic='',opener='',scene=false,unanswered=false,audioOnly=false,topicContext}){
+      previousTopic='',opener='',scene=false,unanswered=false,audioOnly=false,topicContext,topicIdeas=false}){
       const version=privacyVersion,connection=generation;
       const ok=()=>canCall()&&alive()&&version===privacyVersion&&connection===generation;
       if(proactive){
@@ -130,12 +130,11 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
         const memories=seed?.notes?.filter(n=>safe(n?.text))
           .slice(0,4).map(n=>n.text.slice(0,100))||[];
         const lastCall=safe(seed?.callSummary)?seed.callSummary.slice(0,780):'';
-        // A verified pickup snapshot is sufficient even if it contains no
-        // history. Voice-only openers need neither invented turns nor images.
-        if(!frame&&!recent.length&&!seed)return null;
+        // Only opt-in free association can start from a verified but empty call.
+        if(!frame&&!recent.length&&!background.length&&!memories.length&&!lastCall&&!(topicIdeas===true&&seed))return null;
         calls++;
         const result=await ask(chatHistory(recent),'',{hybrid:true,proactive:true,language,frame,screen,signal,audioOnly,
-          background,memories,lastCall,time:localTime(now()),
+          topicIdeas:topicIdeas===true,background,memories,lastCall,time:localTime(now()),
           previousTopic,scene:scene===true,unanswered:unanswered===true,web:{reason:'off'}});
         tokens+=result.tokens||0;
         if(!ok())return null;

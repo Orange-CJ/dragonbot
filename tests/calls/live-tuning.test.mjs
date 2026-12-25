@@ -12,7 +12,7 @@ import {tunnelLifetime} from '../../src/calls/live-tunnel.mjs';
 import {createCalls} from '../../src/calls/live.mjs';
 
 const voices=[{id:'iro'},{id:'alto'},{id:'luna'}];
-const prefs={callMinutes:37,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,ttsZh:'alto',ttsJa:'luna',stopOnHide:false};
+const prefs={callMinutes:37,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,topicIdeas:true,ttsZh:'alto',ttsJa:'luna',stopOnHide:false};
 function sandbox(t){
   const folder=mkdtempSync(join(tmpdir(),'astra-calls-'));
   t.after(()=>rmSync(folder,{recursive:true,force:true}));
@@ -32,6 +32,11 @@ test('Call times accept all whole values in their range, with no implicit text o
   }
   for(const name of ['__proto__','toString','constructor','voicePath','referenceSha256'])assert(!acceptsCallOption(name,'iro',voices));
   assert(!acceptsCallOption('topicsEnabled',1));
+  assert.equal(defaults.topicIdeas,false);
+  for(const wrong of [0,1,'true','on',null,undefined,[],{}]){
+    assert.equal(acceptsCallOption('topicIdeas',wrong),false);
+    assert.equal(topicPolicy({topicIdeas:wrong}).ideas,false);
+  }
   for(const invalid of ['ja','zh','en','__proto__',null,42,[],['en'],{id:'zh'}]){
     assert(!acceptsCallOption('rvcLanguage',invalid));
     assert.deepEqual(callOptions({rvcLanguage:invalid}),defaults);
@@ -42,9 +47,9 @@ test('Call times accept all whole values in their range, with no implicit text o
     assert.equal(callOptions({stopOnHide:wrong}).stopOnHide,true);
   }
   const pacing={retryMs:[30000,90000,180000],sceneGapMs:60000};
-  assert.deepEqual(topicPolicy(),{enabled:true,quietMs:6000,intervalMs:30000,cooldownMs:30000,limit:30,...pacing});
+  assert.deepEqual(topicPolicy(),{enabled:true,ideas:false,quietMs:6000,intervalMs:30000,cooldownMs:30000,limit:30,...pacing});
   assert.equal(topicPolicy({topicInterval:15},3600000).limit,240);
-  assert.deepEqual(topicPolicy(prefs,37*60000),{enabled:false,quietMs:7000,intervalMs:23000,cooldownMs:83000,limit:97,...pacing});
+  assert.deepEqual(topicPolicy(prefs,37*60000),{enabled:false,ideas:true,quietMs:7000,intervalMs:23000,cooldownMs:83000,limit:97,...pacing});
   assert.equal(sessionBudget(125,3600000),500);
   assert.equal(sessionBudget(250),250);
   assert.equal(tunnelLifetime(),26*60000);
@@ -79,7 +84,9 @@ test('Call settings persist by owner, survive cold starts, and stay out of promp
   bot=start('b');assert.deepEqual(hooks.callTuning(),defaults);bot.disconnect();
   bot=start('a');assert.deepEqual(hooks.callTuning(),prefs);
   fail=true;assert.equal(bot.configure('callMinutes',1),'storage');bot.disconnect();
-  fail=false;bot=start('a');assert.deepEqual(hooks.callTuning(),prefs);bot.disconnect();
+  fail=false;bot=start('a');assert.deepEqual(hooks.callTuning(),prefs);
+  assert.equal(bot.configure('topicIdeas',false),'ok');bot.disconnect();
+  bot=start('a');assert.deepEqual(hooks.callTuning(),{...prefs,topicIdeas:false});bot.disconnect();
 });
 
 test('A single-language reference cannot cross over when restoring or changing the two TTS settings',()=>{
@@ -170,10 +177,11 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
     await post('warm',{language:'ja',revision:2});
     await post('warm',{language:'zh',revision:3});
     assert.deepEqual(spawned,[['ja','luna',true],['zh','alto',true],['ja','luna',true],['zh','alto',true]]);
-    const answer=await post('session',{sdp,pub,control,mode:'zh',duration:100,callMinutes:60,ttsZh:'luna'});
+    const answer=await post('session',{sdp,pub,control,mode:'zh',duration:100,callMinutes:60,ttsZh:'luna',topicIdeas:false});
     assert.equal(answer.remaining,data.duration);
     assert.equal(answer.realtime,mode==='live');
     assert.equal(connections[0].topicQuietMs,7000);
+    assert.equal(connections[0].topicIdeas,true);
     assert.deepEqual(usedTopics,mode==='live'?undefined:data.topics);
     assert.equal(connections[0].context,seed);
     assert.equal(receivedContext,mode==='live'?undefined:seed);
@@ -187,7 +195,8 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
     }
     time++;
     const second=await next('zh');
-    const fresh=await second('check',{stopOnHide:false});
+    const fresh=await second('check',{stopOnHide:false,topicIdeas:true});
+    assert.equal(fresh.topics.ideas,false);
     assert.equal(fresh.duration,300000);
     assert.equal(fresh.stopOnHide,true);
     assert.deepEqual(spawned.at(-1),['zh','iro',true]);

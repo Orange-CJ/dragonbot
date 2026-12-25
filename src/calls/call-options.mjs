@@ -6,7 +6,7 @@ export const callRanges=Object.freeze({
   topicCooldown:Object.freeze({min:0,max:600})
 });
 export const defaults=Object.freeze({
-  callMinutes:15,topicsEnabled:true,topicQuiet:6,topicInterval:30,topicCooldown:30,
+  callMinutes:15,topicsEnabled:true,topicIdeas:false,topicQuiet:6,topicInterval:30,topicCooldown:30,
   ttsZh:'iro',ttsJa:'iro',stopOnHide:true
 });
 export const defaultDuration=defaults.callMinutes*60000;
@@ -26,7 +26,7 @@ export function acceptsCallOption(name,value,voices=[]){
     const {min,max}=callRanges[name];
     return Number.isSafeInteger(value)&&value>=min&&value<=max;
   }
-  if(name==='topicsEnabled'||name==='stopOnHide')return typeof value==='boolean';
+  if(name==='topicsEnabled'||name==='topicIdeas'||name==='stopOnHide')return typeof value==='boolean';
   if(name==='ttsZh'||name==='ttsJa')
     return voices.some(v=>v.id===value&&supportsVoiceLanguage(v,name==='ttsJa'?'ja':'zh'));
   return false;
@@ -41,8 +41,8 @@ export function callOptions(data,voices){
 
 const retryMs=Object.freeze([30000,90000,180000]);
 export function topicPolicy(prefs={},duration=defaultDuration){
-  const {topicsEnabled,topicQuiet,topicInterval,topicCooldown}=callOptions(prefs);
+  const {topicsEnabled,topicIdeas,topicQuiet,topicInterval,topicCooldown}=callOptions(prefs);
   const intervalMs=topicInterval*1000;
-  return {enabled:topicsEnabled,quietMs:topicQuiet*1000,intervalMs,cooldownMs:topicCooldown*1000,retryMs,sceneGapMs:60000,
+  return {enabled:topicsEnabled,ideas:topicIdeas,quietMs:topicQuiet*1000,intervalMs,cooldownMs:topicCooldown*1000,retryMs,sceneGapMs:60000,
     limit:Math.ceil(Math.min(duration,longestDuration)/intervalMs)};
 }

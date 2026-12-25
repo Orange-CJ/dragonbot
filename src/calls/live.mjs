@@ -366,7 +366,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
             duration:c.duration,topics:c.topics,topicContext:context});
       }
       c.socket=await provider({key,sdp:data.sdp,context,remember,signal:c.abort.signal,delegate,hybrid:c.hybrid,
-        topicQuietMs:c.topics.quietMs,avatarMode,reactions,
+        topicQuietMs:c.topics.quietMs,topicIdeas:c.topics.ideas,avatarMode,reactions,
         getConversion:()=>c.conversion,
         onClosed:({graceful,turns})=>{
           if(active(c))stop(graceful?'ended':'failed');

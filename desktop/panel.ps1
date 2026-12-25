@@ -153,7 +153,7 @@ function Write-State([string]$phase) {
     } catch {}
 }
 $script:statNames='handled','bubbles','multiReply','webMode','searches','searchEngine','exaCalls','webCalls','calls','tokens','notes','turns','contextTurns','contextChars','contextWindow','contextTrigger','estimatedHistory','summaryTurns','compressions','lastInput','lastCached','lastWritten','lastTurns','lastMode','allInput','allCached','allWritten','temporary','summaryFailed','retrieval','hits','proactive','waiting','pushed','pushLimit','browsed','browseLimit','browseEnabled','result','code','browsePreference','voiceChoice','callMode','cameraMode','autoRecord','hasSilver','hasFrost','hasSugar','biliEnabled','biliSharing','biliReplies','biliComments','biliCount'
-$script:statNames+=@('callMinutes','topicsEnabled','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa','stopOnHide')
+$script:statNames+=@('callMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa','stopOnHide')
 $script:rvcStatNames=@('rvcModel','rvcIndex','rvcIndexRate','rvcPitch','rvcReady')
 $script:statNames+=$script:rvcStatNames
 $script:statNames+=@('qqVoice','qqVoiceReady','qqVoiceCaption','qqVoiceIssue','qqVoicePhase')
@@ -267,6 +267,7 @@ function Set-Available {
     $canEdit=$script:connected -and $script:hasReport -and (!$script:pendingUpdate -or $savingNumber) -and $script:state -notin $script:working
     foreach($control in $script:preferences){$control.IsEnabled=$canEdit}
     $uiTopicsEnabled.IsEnabled=$canEdit
+    $uiTopicIdeas.IsEnabled=$canEdit
     $uiStopOnHide.IsEnabled=$canEdit
     foreach($picker in $script:callPickers){
         $picker.IsEnabled=$canEdit -and $picker.Items.Count -gt 0
@@ -324,6 +325,7 @@ function Sync-Statistics {
         $uiQQVoice.IsChecked=[bool]$s.qqVoice
         $uiQQVoiceCaption.IsChecked=$s.qqVoiceCaption -ne $false
         $uiStopOnHide.IsChecked=![object]::Equals($s.stopOnHide,$false)
+        $uiTopicIdeas.IsChecked=[object]::Equals($s.topicIdeas,$true)
     }finally{$script:syncPreferenceSwitches=$false}
     $uiBrowse.IsChecked=if($null -eq $s.browsePreference){[bool]$s.browseEnabled}else{[bool]$s.browsePreference}
     $uiWebAuto.IsChecked=$s.webMode -eq 'auto'
@@ -1143,7 +1145,7 @@ function Receive-State($item) {
         elseif($script:pendingName -eq 'autoRecord'){Show-Feedback '录制设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -eq 'stopOnHide'){Show-Feedback '后台录制设置已保存，下次新建通话时生效'}
         elseif($script:pendingName -in $script:rvcStatNames){Show-Feedback '变声设置已保存，下次新建通话时生效'}
-        elseif($script:pendingName -in @('callMinutes','topicsEnabled','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')){Show-Feedback '通话设置已保存，下次拨打时生效'}
+        elseif($script:pendingName -in @('callMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')){Show-Feedback '通话设置已保存，下次拨打时生效'}
         else{Show-Feedback '设置已保存，下一条消息生效'}
         $script:pendingName=''
         $script:pendingValue=$null
@@ -1445,11 +1447,12 @@ function Set-PreferenceSwitch($sender){
         'QQVoice' {'qqVoice'}
         'QQVoiceCaption' {'qqVoiceCaption'}
         'StopOnHide' {'stopOnHide'}
+        'TopicIdeas' {'topicIdeas'}
         default {return}
     }
     Send-Preference $name ([bool]$sender.IsChecked)
 }
-foreach($field in @($uiQQVoice,$uiQQVoiceCaption,$uiStopOnHide)){
+foreach($field in @($uiQQVoice,$uiQQVoiceCaption,$uiStopOnHide,$uiTopicIdeas)){
     $field.Add_Checked({param($sender,$e) Set-PreferenceSwitch $sender})
     $field.Add_Unchecked({param($sender,$e) Set-PreferenceSwitch $sender})
 }

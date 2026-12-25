@@ -223,7 +223,7 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       if(!alive()||(!audioOnly&&!frame))return;
       clearFrame();
       const result=await delegate({proactive:true,hybrid:true,language,history:history.slice(-6),scene,unanswered:streak>0,
-        audioOnly,topicContext:scene?undefined:topicContext,previousTopic,frame,screen,signal:job.signal,alive});
+        audioOnly,topicIdeas:topics.ideas===true,topicContext:scene?undefined:topicContext,previousTopic,frame,screen,signal:job.signal,alive});
       if(!alive()||!validText(result?.out,100)||result.searchQuery)return;
       const line=chinese?mandarinLine(result.out):result.ja;
       if(!validText(line,95)||!(chinese?/[\p{L}\p{N}]/u:/[ぁ-んァ-ヿ]/u).test(line))return;

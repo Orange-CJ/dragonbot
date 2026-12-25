@@ -3,7 +3,7 @@
 // All modes share the same monotonic clock. nextAt enforces user settings;
 // ordinaryAt is the extra delay for unanswered remarks only.
 window.AstraTopics=function({offer,withdraw,ready,now=()=>performance.now(),makeId}){
-  let enabled=true,quietAt=now(),nextAt=0,pending=null,checks=0,loudSince=null;
+  let enabled=true,ideas=false,quietAt=now(),nextAt=0,pending=null,checks=0,loudSince=null;
   let ordinaryAt=0,unanswered=0,sceneUntil=0,sceneAt=0,sceneGapMs=60000,retryMs=[30000,90000,180000];
   let quietMs=6000,intervalMs=30000,cooldownMs=30000,limit=30,configured=false;
   let paused=false,words='',heardAt=-Infinity;
@@ -27,6 +27,7 @@ window.AstraTopics=function({offer,withdraw,ready,now=()=>performance.now(),make
     if(configured||checks||!policy)return;
     configured=true;
     enabled=policy.enabled!==false;
+    ideas=policy.ideas===true;
     const within=(n,min,max,fallback)=>Number.isSafeInteger(n)&&n>=min&&n<=max?n:fallback;
     quietMs=within(policy.quietMs,3000,60000,quietMs);
     intervalMs=within(policy.intervalMs,15000,300000,intervalMs);
@@ -104,7 +105,7 @@ window.AstraTopics=function({offer,withdraw,ready,now=()=>performance.now(),make
   }
   return {configure,cancel,caller,hear,clearWords,speaking,finished,tick,valid,
     toggle(){enabled=!available();clearWords();paused=false;cancel();return enabled;},
-    get paused(){return paused;},get enabled(){return available();}};
+    get ideas(){return ideas;},get paused(){return paused;},get enabled(){return available();}};
 };
 
 // Read a short live level locally, without recording, sending, or monitoring

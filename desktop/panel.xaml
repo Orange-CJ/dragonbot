@@ -864,6 +864,15 @@
                   <TextBox Name="TopicCooldown" Tag="topicCooldown" Style="{StaticResource CallNumber}" AutomationProperties.Name="说完后冷却" ToolTip="填 0 可取消额外冷却。你没接话时，她仍会逐渐放慢。"/>
                 </StackPanel>
               </Grid>
+              <Grid Margin="0,14,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock Text="奇思妙想" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Name="TopicIdeasHint" Style="{StaticResource Small}" Margin="17,0,10,0" VerticalAlignment="Center"
+                           Text="允许她在主动搭话时偶尔跳出当前话题，分享突发奇想。" TextWrapping="Wrap"/>
+                <CheckBox Grid.Column="2" Name="TopicIdeas" Style="{StaticResource Switch}" IsChecked="False"
+                          AutomationProperties.Name="奇思妙想" AutomationProperties.HelpText="{Binding Text, ElementName=TopicIdeasHint}"
+                          ToolTip="关闭后，她会优先聊刚才的话题、共同回忆或眼前的画面。仅在允许主动搭话时生效，不改变搭话频率。"/>
+              </Grid>
             </StackPanel>
           </Border>
           <Border Name="VoiceSettings" Style="{StaticResource Card}" Padding="20,17" Margin="0,14,0,0">

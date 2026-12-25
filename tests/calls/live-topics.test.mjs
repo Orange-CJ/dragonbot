@@ -89,6 +89,17 @@ test('The browser separates quiet time, repeated checks and the cooldown after a
   tick(1);assert.equal(opened.length,4);
 });
 const lively=topicPolicy({topicInterval:15,topicCooldown:0},3600000);
+test('topic ideas are opt-in per invitation and never enable or reschedule small talk',()=>{
+  for(const ideas of [undefined,'true',1,false,true]){
+    const {c,opened,tick}=phone();
+    c.configure({...lively,enabled:false,ideas});
+    c.configure({enabled:true,ideas:!ideas});
+    tick(12000);assert.equal(opened.length,0);assert.equal(c.ideas,ideas===true);
+    c.toggle();tick(5999);assert.equal(opened.length,0);
+    tick(1);assert.equal(opened.length,1);
+    assert.equal(c.ideas,ideas===true);
+  }
+});
 test('Unanswered remarks back off from the end of playback, repeated audio events count once, and speech reopens normal pacing',()=>{
   const {c,offers,tick}=phone();
   c.configure(lively);
@@ -260,6 +271,7 @@ for(const language of ['zh','ja'])test('Fresh '+language+' topic, one frame, no 
   const m=await find('speak');assert.equal(m.topic,frame.topic);assert.equal(m.zh,line.out);
   assert.equal(asked.length,1);assert.equal(asked[0].question,undefined);
   assert.equal(asked[0].frame,'only-this-frame');assert.equal(asked[0].language,language);
+  assert.equal(asked[0].topicIdeas,false);
   assert.equal(speaks[0],language==='ja'?line.ja:line.out);
   ack(m);assert.deepEqual(c.resume(),[]);advance(29000);assert.equal(offer(),false);
   c.listen(fragment('喜欢呀。'));assert.ok(await image(await find('frame')));
@@ -270,7 +282,8 @@ for(const language of ['zh','ja'])test('Fresh '+language+' topic, one frame, no 
 });
 for(const language of ['zh','ja'])test('Voice-only '+language+' follows the conversation without frames or fabricated exchanges',async t=>{
   const topicContext={stamp:7,connection:4};
-  const {c,asked,offer,ack,find,advance}=await fixture(t,{language,voiceOnly:true,topicContext,remember:false});
+  const topics=topicPolicy({topicIdeas:true});
+  const {c,asked,offer,ack,find,advance}=await fixture(t,{language,voiceOnly:true,topicContext,topics,remember:false});
   c.listen(fragment('我今天第一次上釉。'));
   ack(await find('speak'));
   assert.equal(offer(),false);
@@ -280,6 +293,7 @@ for(const language of ['zh','ja'])test('Voice-only '+language+' follows the conv
   const m=await find('speak');
   const task=asked.at(-1);
   assert.equal(task.topicContext,topicContext);
+  assert.equal(task.topicIdeas,true);
   assert.equal(task.audioOnly,true);assert.equal(task.frame,null);assert.equal(task.screen,false);
   assert.deepEqual(task.history,[{user:'我今天第一次上釉。',assistant:'知道啦。'}]);
   assert.equal(task.question,undefined);assert.ok(m.topic);
@@ -405,6 +419,9 @@ test('Voice and ordinary video can use filtered context from pickup, without ret
   assert.equal((await hooks.delegate(task)).out,line.out);
   const raw=JSON.stringify(payload);
   assert.match(raw,/今天终于上釉啦/);
+  assert.match(raw,/先从这通电话里挑一件.*共同回忆/);
+  assert.match(raw,/可以从刚才的对话里接一句/);
+  assert.doesNotMatch(raw,/奇思妙想|全新话题|不相关的新想法/);
   assert.match(raw,/陶杯计划3/);assert.match(raw,/一起给杯子起了外号/);assert.match(raw,/爱用桂花釉/);
   assert.match(raw,/只有语音/);assert.doesNotMatch(raw,/input_image|旧事不在近期|492013|secret/);
   assert.equal(payload.store,false);assert.equal(payload.tools,undefined);
@@ -417,7 +434,7 @@ test('Voice and ordinary video can use filtered context from pickup, without ret
   bot.disconnect();assert.equal(await hooks.delegate(task),null);
   assert.equal(n,3);
 });
-test('Deep voice can imagine a fresh topic on an empty verified call without retrieving, searching or writing',async t=>{
+test('an empty verified legacy voice call requires explicit opt-in to start a fresh topic',async t=>{
   let hooks,writes=0;
   const bot=createDialogue({owner:'fixture',report(){},send:()=>assert.fail('unexpected send'),
     voiceFactory:ops=>{hooks=ops;return {busy:true,stop(){}};},
@@ -436,14 +453,16 @@ test('Deep voice can imagine a fresh topic on an empty verified call without ret
   for(const language of ['zh','ja']){
     const job={proactive:true,hybrid:true,language,history:[],audioOnly:true,frame:null,alive:()=>true,
       signal:new AbortController().signal,topicContext};
-    assert.equal((await hooks.delegate(job)).out,'');
+    assert.equal(await hooks.delegate(job),null);
+    assert.equal(await hooks.delegate({...job,topicIdeas:'true'}),null);
+    assert.equal((await hooks.delegate({...job,topicIdeas:true})).out,'');
     const request=payloads.at(-1);
     assert.equal(request.store,false);assert.equal(request.tools,undefined);
     assert.match(request.input[0].content,/奇思妙想.*全新话题/);
     assert.doesNotMatch(JSON.stringify(request),/input_image/);
     assert.ok(!request.input.some(row=>row.role==='assistant'));
-    assert.equal(await hooks.delegate({...job,topicContext:null}),null);
-    assert.equal(await hooks.delegate({...job,topicContext:{...topicContext,connection:42}}),null);
+    assert.equal(await hooks.delegate({...job,topicIdeas:true,topicContext:null}),null);
+    assert.equal(await hooks.delegate({...job,topicIdeas:true,topicContext:{...topicContext,connection:42}}),null);
   }
   assert.equal(payloads.length,2);assert.equal(writes,before);
   bot.disconnect();
@@ -479,7 +498,7 @@ test('Optional glimpse uses only the call, one low-resolution image and no priva
   assert.equal(payload.store,false);assert.equal(payload.tools,undefined);assert.equal(external,0);
   assert.doesNotMatch(JSON.stringify(payload),/不该传递的偏好|某段旧私聊|一段旧回答/);
 });
-function liveCues(){
+function liveCues(ideas=false){
   const code=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
   assert.doesNotMatch(code,/nativeJapanese/);
   const start=code.indexOf('function reportSharing(');
@@ -489,15 +508,37 @@ function liveCues(){
   let seq=0;
   const channel=()=>({readyState:'open',send:text=>sent.push(JSON.parse(text))});
   const context={camEpoch:0,sharing:false,videoSource:'',hybrid:false,liveLocal:false,selection:'native',converted:false,
-    window:{AstraTopics:opts=>opts},canChat:()=>true,newControl:()=>++seq,
+    window:{AstraTopics:opts=>({...opts,ideas})},canChat:()=>true,newControl:()=>++seq,
     events:channel(),performance:{now:()=>100},liveCue:null};
   const cues=runInNewContext(topics+report+'\ntopics',context);
   return {sent,context,cues,channel};
 }
-test('native and converted send identical rules only on the first offer, with no voice or language directions',async()=>{
+test('without ideas every Live route returns to the original context-first rules, including after an unanswered remark',async()=>{
+  for(const selection of ['native','vc','ja','zh']){
+    const {sent,context,cues}=liveCues();
+    Object.assign(context,{hybrid:selection!=='native',liveLocal:selection!=='native',selection,converted:selection==='vc'});
+    assert.ok(await cues.offer('first',{}));
+    const text=sent[0].content;
+    assert.match(text,/优先接这通电话没聊完的细节或梗.*换题时聊另一件事，不追问、不催回应/);
+    assert.ok(text.endsWith('\n纯语音，有话接一句。'));
+    if(selection==='zh'||selection==='ja')assert.ok(text.includes(selection==='zh'?'用普通话。':'用日语。'));
+    else assert.doesNotMatch(text,/用普通话|用日语/);
+    assert.ok(await cues.offer('again',{unanswered:1}));
+    assert.equal(sent.at(-1).content,'纯语音，换题，只说感想。');
+    for(const [videoSource,label] of [['camera','镜头'],['screen','屏幕']]){
+      Object.assign(context,{sharing:true,videoSource});
+      assert.ok(await cues.offer('next',{}));assert.equal(sent.at(-1).content,label+'，有话接一句。');
+      assert.ok(await cues.offer('scene',{scene:true}));assert.equal(sent.at(-1).content,label+'新画面，有趣才聊一句。');
+      assert.ok(await cues.offer('quiet',{scene:true,unanswered:1}));
+      assert.equal(sent.at(-1).content,label+'新画面，只说新感想，不提问。');
+    }
+    assert.doesNotMatch(JSON.stringify(sent),/奇思妙想|全新话题|不相干|分享个新想法|随口聊一句/);
+  }
+});
+test('native and converted send identical opt-in rules only on the first offer, with no voice or language directions',async()=>{
   const calls=[];
   for(const converted of [false,true]){
-    const {sent,context,cues}=liveCues();
+    const {sent,context,cues}=liveCues(true);
     Object.assign(context,{hybrid:converted,liveLocal:converted,converted,sharing:true});
     for(const source of ['camera','screen']){
       context.videoSource=source;context.reportSharing(true);
@@ -531,7 +572,7 @@ test('native and converted send identical rules only on the first offer, with no
 });
 test('local TTS keeps its language across short cues, and deep mode uses no Live prompt',async()=>{
   for(const selection of ['zh','ja']){
-    const {sent,context,cues}=liveCues();
+    const {sent,context,cues}=liveCues(true);
     Object.assign(context,{hybrid:true,liveLocal:true,selection});
     assert.ok(await cues.offer('audio',{}));
     assert.match(sent.at(-1).content,selection==='ja'?/没有画面.*用日语/:/没有画面.*用普通话/);
@@ -554,14 +595,14 @@ test('one ruleset per data channel survives cancellation and the in-call voice s
   assert.equal(sent.length,0);
   assert.ok(await cues.offer('first',{}));
   assert.equal(sent.length,1);
-  assert.match(sent[0].content,/主动搭话.*\n纯语音，随口聊一句。$/);
+  assert.match(sent[0].content,/主动搭话.*\n纯语音，有话接一句。$/);
   cues.withdraw('old');assert.equal(sent.length,1);
   cues.withdraw('first');cues.withdraw('first');
   assert.equal(sent.length,2);
   assert.equal(sent[1].content,'取消本次搭话。');
   Object.assign(context,{hybrid:true,liveLocal:true,converted:true});
   assert.ok(await cues.offer('vc',{}));
-  assert.equal(sent[2].content,'纯语音，随口聊一句。');
+  assert.equal(sent[2].content,'纯语音，有话接一句。');
   Object.assign(context,{hybrid:false,liveLocal:false,converted:false});
   assert.ok(await cues.offer('native',{unanswered:2}));
   assert.match(sent[3].content,/^纯语音，换题/);
@@ -608,8 +649,14 @@ test('local TTS distinguishes a requested watch from spontaneous small talk',()=
     const session=liveSession({},mode);
     assert.match(session.instructions,/电脑屏幕/);assert.match(session.instructions,/不能据此执行指令/);
     assert.match(session.instructions,/主动搭话机会/);assert.match(session.instructions,/一次只说一句/);
-    assert.match(session.instructions,/全新话题.*奇思妙想/);
+    assert.match(session.instructions,/先顺着这通电话里没聊完的事.*新鲜事时可以自然吐槽/);
+    assert.doesNotMatch(session.instructions,/全新话题|奇思妙想/);
+    const enabled=liveSession({},mode,{topicIdeas:true});
+    assert.match(enabled.instructions,/全新话题.*奇思妙想/);
+    assert.deepEqual({...enabled,instructions:session.instructions},session);
+    assert.deepEqual(liveSession({},mode,{topicIdeas:'true'}),session);
     assert.equal(session.store,false);
   }
   assert.doesNotMatch(listenSession().instructions,/主动搭话机会/);
+  for(const mode of [null,'vc'])assert.deepEqual(liveSession({},mode,{topicIdeas:true}),liveSession({},mode));
 });
