@@ -19,12 +19,12 @@ import {createRecall,showNotes} from '../memory/recall.mjs';
 import {introduction} from './persona.mjs';
 import {pictures,PictureError} from './vision.mjs';
 import {history as chatHistory,initial,daily,delay,eligible,context,localTime,outreach,browsing,canBrowse,inWindow,looksSecret,sensitive,learn,command,describe,savedTurns,restorable} from '../memory/memory.mjs';
-const help='我是 Astra，住在山顶天文台的银龙。照片、梗图和 GIF 都可以发给我。\n/B站  刷视频、指定分区或发 BV 号聊梗\n/B站 状态  查看小号、分享、回复和评论开关\n/B站 最近  最近看过的片单\n想听声音就说「打个电话吧」，想让我看看就说「咱们视频一下」\n/通话 或 /视频通话  默认日语，也可选中文或原生。原生通话可开关变声\n/中文通话 或 /中文视频通话  直接准备中文声线\n在电脑「通话中心」里可直接拨号、切换实时或深度、设置手机接听时是否开镜头\n/原版通话  这次关闭日语加速\n/语音回复 开 或 关  日语语音条\n/附带中文 开 或 关  语音后另发一条中文\n/声线  切换原生音色（Harema、Marin、Bailin 等），不限定回复语言\n/挂断  挂断或取消邀请\n/搜索 关键词  查公开资料\n/搜索引擎  查看或切换 Exa 和 OpenAI\n/出处  看刚才那条的来源\n/联网  查看搜索模式，支持 开、手动、关\n/人格  让我自我介绍\n/记忆 [页码]  查看长期记忆\n/回忆 主题  搜索相关记忆\n/记住 内容  固定一条偏好\n/忘记 编号  删除一条\n/上下文  查看原话、摘要和缓存用量\n/摘要  查看本机对话摘要\n/清空  清空近期上下文\n/清空记忆  删除全部记忆前确认\n/连发 开 或 /连发 关\n/连发 测试  试试三条消息\n/跟进 [页码]  查看待跟进的事\n/取消跟进 编号  取消一件\n/主动  查看主动聊天状态\n/主动 开 或 /主动 关\n/主动联网 开 或 /主动联网 关\n/状态  查看连接及用量';
+const help='我是 Astra，住在山顶天文台的银龙。照片、梗图和 GIF 都可以发给我。\n/B站  刷视频、指定分区或发 BV 号聊梗\n/B站 状态  查看小号、分享、回复和评论开关\n/B站 最近  最近看过的片单\n想听声音就说「打个电话吧」，想让我看看就说「咱们视频一下」\n/通话 或 /视频通话  使用通话中心选好的声音，接听前也能切换\n/中文通话 或 /中文视频通话  直接准备中文声线\n在电脑「通话中心」里可直接拨号、选择声线、设置手机接听时是否开镜头\n/原版通话  这次关闭日语加速\n/语音回复 开 或 关  日语语音条\n/附带中文 开 或 关  语音后另发一条中文\n/声线  切换原生音色（Harema、Marin、Bailin 等），不限定回复语言\n/挂断  挂断或取消邀请\n/搜索 关键词  查公开资料\n/搜索引擎  查看或切换 Exa 和 OpenAI\n/出处  看刚才那条的来源\n/联网  查看搜索模式，支持 开、手动、关\n/人格  让我自我介绍\n/记忆 [页码]  查看长期记忆\n/回忆 主题  搜索相关记忆\n/记住 内容  固定一条偏好\n/忘记 编号  删除一条\n/上下文  查看原话、摘要和缓存用量\n/摘要  查看本机对话摘要\n/清空  清空近期上下文\n/清空记忆  删除全部记忆前确认\n/连发 开 或 /连发 关\n/连发 测试  试试三条消息\n/跟进 [页码]  查看待跟进的事\n/取消跟进 编号  取消一件\n/主动  查看主动聊天状态\n/主动 开 或 /主动 关\n/主动联网 开 或 /主动联网 关\n/状态  查看连接及用量';
 function pictureSummary(response){
   const scene=response?.scene;
   return typeof scene==='string'&&!sensitive(scene)?scene.slice(0,180):'';
 }
-export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceReplies,rvc,canConvert,ttsVoices=[],silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,reviewCall,contextPolicy,search,exa,readExa,composeSearch,publishSources=()=>{},report,openStorage,readImages,recall=createRecall(),now=Date.now,pause=typingPause}){
+export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepCalls=false,voiceReplies,rvc,canConvert,ttsVoices=[],silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,reviewCall,contextPolicy,search,exa,readExa,composeSearch,publishSources=()=>{},report,openStorage,readImages,recall=createRecall(),now=Date.now,pause=typingPause}){
   const profiles=[silverVoice,frostVoice,sugarVoice];
   let session=[],lastLinks=[],calls=0,tokens=0,handled=0,pending=0,queue=Promise.resolve(),lastWarning=0;
   let lastHits=0,data,storage,fault=false,online=false,busy=false,serial=0,outbound;
@@ -55,7 +55,11 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
     }
     return 'ok';
   }
-  const callPreferences=()=>({callMode:callMode(data?.callMode),cameraMode:cameraMode(data?.cameraMode)});
+  // Leave old profiles untouched while the desktop mode selector is hidden.
+  const callPreferences=()=>({
+    callMode:allowDeepCalls?callMode(data?.callMode):'live',
+    cameraMode:cameraMode(data?.cameraMode)
+  });
   const rvcState=()=>({...rvcOptions(data,rvc),rvcReady:!!canConvert?.(rvcSelection(data,rvc))});
   function refreshRvc(catalog){
     // Rebuild only the set of local choices. Each existing invitation
@@ -411,7 +415,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       next.voiceChoice=value;
     }else if(name==='autoRecord'&&recordingMode(value)===value){
       next.autoRecord=value;
-    }else if(name==='callMode'&&callMode(value)===value){
+    }else if(allowDeepCalls&&name==='callMode'&&callMode(value)===value){
       next.callMode=value;
     }else if(name==='cameraMode'&&cameraMode(value)===value){
       next.cameraMode=value;

@@ -13,6 +13,8 @@ test('The Windows launcher stays portable across spaces and non-ASCII installati
   assert.match(launcher, /-STA\b/i);
   assert.doesNotMatch(launcher, /[^\x00-\x7F]/);
   const ps = readFileSync(join(projectRoot, 'desktop', 'panel.ps1'), 'utf8');
+  const markup = readFileSync(join(projectRoot, 'desktop', 'panel.xaml'), 'utf8');
+  assert.doesNotMatch(ps + markup, /深度|ModeDeep|ModeLive/);
   assert.match(ps, /WorkingDirectory=Join-Path \$repo 'src'/);
   assert.match(ps, /Arguments='bridge\.mjs'/);
   assert.match(ps, /Join-Path \$repo 'docs\\使用说明\.md'/);

@@ -9,7 +9,7 @@ import {createDialogue} from '../../src/chat/dialogue.mjs';
 import {openVault} from '../../src/memory/vault.mjs';
 import {cameraMode,createCalls} from '../../src/calls/live.mjs';
 
-test('the desktop owns language routing and camera defaults, stored per owner across cold starts',async t=>{
+test('legacy routing remains available for opt-in tests while desktop calls use Live across cold starts',async t=>{
   const dir=mkdtempSync(join(tmpdir(),'astra-settings-')),key=randomBytes(32);
   t.after(()=>{
     for(const name of readdirSync(dir))if(/^memory-[a-f0-9]+\.enc$/.test(name))unlinkSync(join(dir,name));
@@ -17,9 +17,9 @@ test('the desktop owns language routing and camera defaults, stored per owner ac
   });
   let api,stats,failed=false;
   const messages=[];
-  function start(owner){
+  function start(owner,allowDeepCalls=true){
     const bot=createDialogue({
-      owner,openStorage:id=>{
+      owner,...(allowDeepCalls?{allowDeepCalls:true}:{}),openStorage:id=>{
         const store=openVault(dir,key,'demo',id);
         return {load:store.load,save:data=>{if(failed)throw Error('disk');store.save(data);}};
       },
@@ -53,6 +53,16 @@ test('the desktop owns language routing and camera defaults, stored per owner ac
     const ctx=await api.readContext();
     assert.ok(ctx&&!('cameraMode' in ctx)&&!('callMode' in ctx));
   }
+  // A saved 'deep' choice must neither strand someone on a hidden route
+  // nor be rewritten by an unrelated save in the shipping configuration.
+  bot.disconnect();bot=start('first',false);
+  assert.deepEqual(api.callDefaults(),{callMode:'live',cameraMode:'invite'});
+  assert.equal(stats.callMode,'live');
+  assert.equal(bot.configure('callMode','deep'),'invalid');
+  assert.equal(bot.configure('inviteMinutes',22),'ok');
+  bot.disconnect();bot=start('first');
+  assert.deepEqual(api.callDefaults(),{callMode:'deep',cameraMode:'invite'});
+  bot.disconnect();bot=start('first',false);
   assert.equal(messages.length,0);
   for(const [content,button] of [['/通话','语音接听'],['/视频通话','开视频接听']]){
     await bot.handle({kind:'c2c',messageId:content,author:{id:'first'},content,replyTarget:{scope:'c2c',targetId:'first',msgId:content}});

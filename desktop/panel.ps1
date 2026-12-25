@@ -238,7 +238,7 @@ $script:numberInputs=$script:timeInputs+$script:rvcInputs
 $script:updatingPickers=$false
 $script:voiceClips=@{}
 $script:sampleKind=''
-$script:preferences=@($uiProactive,$uiMulti,$uiWebAuto,$uiWebManual,$uiWebOff,$uiEngineExa,$uiEngineOpen,$uiBrowse,$uiVoiceSilver,$uiVoiceFrost,$uiVoiceSugar,$uiVoiceMarin,$uiVoiceHarema,$uiVoiceBailin,$uiModeLive,$uiModeDeep,$uiCameraOn,$uiCameraInvite,$uiCameraOff,$uiRecordOff,$uiRecordAudio,$uiRecordVideo,$uiBiliEnable,$uiBiliShare,$uiBiliReply,$uiBiliPost)
+$script:preferences=@($uiProactive,$uiMulti,$uiWebAuto,$uiWebManual,$uiWebOff,$uiEngineExa,$uiEngineOpen,$uiBrowse,$uiVoiceSilver,$uiVoiceFrost,$uiVoiceSugar,$uiVoiceMarin,$uiVoiceHarema,$uiVoiceBailin,$uiCameraOn,$uiCameraInvite,$uiCameraOff,$uiRecordOff,$uiRecordAudio,$uiRecordVideo,$uiBiliEnable,$uiBiliShare,$uiBiliReply,$uiBiliPost)
 $script:needsConnection=@('unbound','invalidProfile','paused','duplicateBot','loading','qr','refresh','pair','chooseBot','noKey','badLogin','badScan','badVault','blocked','failed','noNode','noDeps','disconnected','memoryError','retry','connecting')
 $script:errorStates=@('pictureError','pushError','browseBlocked','webError','apiError','sendError','noSources')
 $script:working=@('thinking','searching','reading','compressing','viewing','typing','speaking','considering','biliReading')
@@ -385,8 +385,6 @@ function Sync-Statistics {
     $uiVoiceHarema.IsChecked=$s.voiceChoice -eq 'harema'
     $uiVoiceBailin.IsChecked=$s.voiceChoice -eq 'bailin'
     $uiVoiceMarin.IsChecked=$s.voiceChoice -notin @('silver','frost','sugar','harema','bailin')
-    $uiModeLive.IsChecked=$s.callMode -cne 'deep'
-    $uiModeDeep.IsChecked=$s.callMode -ceq 'deep'
     $uiCameraOn.IsChecked=$null -eq $s.cameraMode -or $s.cameraMode -ceq 'on'
     $uiCameraInvite.IsChecked=$s.cameraMode -ceq 'invite'
     $uiCameraOff.IsChecked=!$uiCameraOn.IsChecked -and !$uiCameraInvite.IsChecked
@@ -878,10 +876,9 @@ function Sync-CallOptions([bool]$rvcOnly=$false){
         Update-RvcHint
     }finally{$script:updatingPickers=$false}
     if($rvcOnly){return}
-    $mode=if($s.callMode -ceq 'deep'){'深度'}else{'实时'}
     $camera=if($uiCameraOn.IsChecked){'手机默认开前摄'}elseif($uiCameraInvite.IsChecked){'仅视频邀请开前摄'}else{'手机默认关镜头'}
     $record=if($uiRecordVideo.IsChecked){'自动录视频'}elseif($uiRecordAudio.IsChecked){'自动录音'}else{'不自动录制'}
-    $uiLiveDefaults.Text="$mode   ·   $camera   ·   $record"
+    $uiLiveDefaults.Text="$camera   ·   $record"
     $native=switch($s.voiceChoice){'sugar'{'星糖'}'silver'{'银月'}'frost'{'霜羽'}'harema'{'Harema'}'bailin'{'Bailin'}default{'Marin'}}
     $zh=if($uiTtsZh.SelectedItem){$uiTtsZh.SelectedItem.Content}else{'未配置'}
     $ja=if($uiTtsJa.SelectedItem){$uiTtsJa.SelectedItem.Content}else{'未配置'}
@@ -1388,7 +1385,6 @@ function Receive-State($item) {
         $script:pendingUpdate=$null
         Set-Available
         if($script:pendingName -eq 'voiceChoice'){Show-Feedback '声线已保存，下次原生通话生效'}
-        elseif($script:pendingName -eq 'callMode'){Show-Feedback '回复方式已保存，下次接通时生效'}
         elseif($script:pendingName -eq 'cameraMode'){Show-Feedback '镜头设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -eq 'autoRecord'){Show-Feedback '录制设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -in $script:rvcStatNames){Show-Feedback '变声设置已保存，下次新建通话时生效'}
@@ -1714,8 +1710,6 @@ $uiVoiceSilver.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'silver
 $uiVoiceHarema.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'harema'})
 $uiVoiceBailin.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'bailin'})
 $uiVoiceMarin.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'marin'})
-$uiModeLive.Add_Click({Send-Preference 'callMode' 'live'})
-$uiModeDeep.Add_Click({Send-Preference 'callMode' 'deep'})
 $uiCameraOn.Add_Click({Send-Preference 'cameraMode' 'on'})
 $uiCameraInvite.Add_Click({Send-Preference 'cameraMode' 'invite'})
 $uiCameraOff.Add_Click({Send-Preference 'cameraMode' 'off'})
