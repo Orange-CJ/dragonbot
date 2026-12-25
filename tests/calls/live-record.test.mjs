@@ -332,6 +332,28 @@ function demoFilm(t,demo=true){
   }};
 }
 
+test('an animated portrait can only accompany a screen in demo mode and never covers its edges',t=>{
+  const dragon={width:370,height:420};
+  const normal=demoFilm(t,false);
+  normal.live.dragon=dragon;
+  normal.live.frame={displayWidth:1920,displayHeight:1080};
+  const regular=normal.draw();
+  assert.ok(regular.sources.some(([src])=>src===dragon));
+  assert.ok(!regular.sources.some(([src])=>src===normal.live.frame||src===normal.preview));
+  const {preview,live,draw}=demoFilm(t);
+  live.dragon=dragon;
+  const {sources}=draw();
+  const [,x,y,w,h]=sources.find(([src])=>src===preview);
+  assert.equal(w/h,16/9);assert.ok(x>=0&&y>=0&&y+h<=972);
+  assert.ok(sources.some(([src])=>src===dragon));
+  const panel=sources.find(([src])=>src!==preview&&src!==dragon);
+  assert.ok(panel&&panel[1]>=x+w);
+  live.sharing=false;
+  assert.ok(!draw().sources.some(([src])=>src===preview));
+  live.dragon=null;
+  assert.equal(draw().portrait,true);
+});
+
 test('only an explicit demo draws the full selected screen, with captions outside it and no mirroring',t=>{
   for(const value of [false,'true']){
     const normal=demoFilm(t,value);

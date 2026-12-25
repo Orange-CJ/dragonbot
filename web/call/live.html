@@ -8,6 +8,9 @@
   <title>Astra · 语音与视频</title>
   <link rel="icon" href="/favicon.ico">
   <link rel="stylesheet" href="/phone.css">
+  <link rel="stylesheet" href="/avatar.css">
+  <script defer src="/reactions.js"></script>
+  <script defer src="/avatar.js"></script>
   <script defer src="/film.js"></script>
   <script defer src="/record.js"></script>
   <script defer src="/scene.js"></script>
@@ -35,10 +38,17 @@
   <main>
     <header>
       <div class="wordmark"><svg aria-hidden="true"><use href="#spark"/></svg><span id="callKind">通话邀请</span></div>
+      <button id="appearance" type="button" aria-haspopup="dialog" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 14.6 9.4 22 12 14.6 14.6 12 22 9.4 14.6 2 12 9.4 9.4Z"/></svg>形象
+      </button>
       <button id="record" type="button" aria-haspopup="dialog" hidden><i aria-hidden="true"></i><span id="recordLabel">录制</span></button>
       <div class="time" id="clockBox" hidden><svg><use href="#clock"/></svg><span id="clockText"></span></div>
     </header>
     <section class="sky">
+      <div class="dragonStage" aria-hidden="true">
+        <div class="halo"><svg><use href="#spark"/></svg><svg><use href="#spark"/></svg></div>
+        <canvas id="dragon" width="1" height="1"></canvas>
+      </div>
       <div class="portrait" aria-hidden="true">
         <div class="orbit"><svg class="glint"><use href="#spark"/></svg></div>
         <div class="orbit secondary"></div>
@@ -113,6 +123,24 @@
       <noscript>请在手机浏览器打开并启用 JavaScript。</noscript>
     </section>
   </main>
+  <dialog id="appearanceSheet" aria-labelledby="appearanceTitle">
+    <section>
+      <h2 id="appearanceTitle">通话形象</h2>
+      <label class="option">
+        <span>动态银龙<small id="faceHint">眨眼、转头，跟着声音做口型</small></span>
+        <input id="dynamicFace" type="checkbox" role="switch" autocomplete="off" aria-label="动态银龙" aria-describedby="faceHint">
+        <span class="toggle"></span>
+      </label>
+      <label class="option" id="reactOption" hidden>
+        <span>随对话做表情<small id="reactHint">OpenAI Decisions 会根据通话转写判断表情，另计费用。关闭后用本地动作。</small></span>
+        <input id="reactFace" type="checkbox" role="switch" autocomplete="off" aria-label="随对话做表情" aria-describedby="reactHint">
+        <span class="toggle"></span>
+      </label>
+      <p>仅本次通话生效</p>
+      <button type="button" id="appearanceDone" class="primary" autofocus>完成</button>
+      <footer>原案 <a href="https://space.bilibili.com/4168597" rel="noreferrer" target="_blank">ZipZipPipe</a> · 模型 <a href="https://github.com/Sonata1015/aigirls-live2d-usmodels/tree/main/characters/astra" rel="noreferrer" target="_blank">Sonata1015</a> · <a href="https://github.com/Misakago/langcore-live2d-studio" rel="noreferrer" target="_blank">LangCore</a><br>非官方同人，限个人非商业使用</footer>
+    </section>
+  </dialog>
   <div id="recordNotice" role="status" hidden></div>
   <div id="syncMark" aria-hidden="true" hidden></div>
   <div id="recordModal" hidden>

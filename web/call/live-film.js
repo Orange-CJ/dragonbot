@@ -2,7 +2,7 @@
 // Only the caller's current shared source can enter a take. A desktop demo
 // opts in to screen frames for this take; regular videos remain camera-only.
 window.AstraCallFilm=function({avatar,preview,state,demo=false}){
-  const wide=demo===true,W=wide?1920:720,H=wide?1080:1280,fps=20;
+  const wide=demo===true,W=wide?1920:720,H=wide?1080:1280;
   const stageH=H-108; // Leave a fixed caption rail so the shared view never jumps.
   const make=()=>Object.assign(document.createElement('canvas'),{width:W,height:H});
   const canvas=make(),sky=make(),g=canvas.getContext('2d',{alpha:false}),b=sky.getContext('2d',{alpha:false});
@@ -65,12 +65,50 @@ window.AstraCallFilm=function({avatar,preview,state,demo=false}){
     face(360,y,180);
     write('Astra',360,736,'normal 80px Georgia,serif',light,'center');
   }
-  function camera(){
+  // Composite the same rendered frame (and only that frame) at the recorder's
+  // cadence. Never start another WebGL context, audio stream or camera track.
+  let layer,l;
+  function dragon(canvas,x,top,width,height){
+    if(!canvas?.width||!canvas.height)return false;
+    if(!layer){
+      layer=document.createElement('canvas');
+      l=layer.getContext('2d');
+    }
+    if(!l)return false;
+    if(layer.width!==width||layer.height!==height){
+      layer.width=width;layer.height=height;
+    }
+    const w=height*canvas.width/canvas.height;
+    l.clearRect(0,0,width,height);
+    l.globalCompositeOperation='source-over';
+    l.drawImage(canvas,(width-w)*.5,0,w,height);
+    l.globalCompositeOperation='destination-in';
+    const fade=l.createLinearGradient(0,height*.74,0,height);
+    fade.addColorStop(0,'black');fade.addColorStop(1,'transparent');
+    l.fillStyle=fade;l.fillRect(0,0,width,height);
+    const edge=l.createLinearGradient(0,0,width,0);
+    const start=Math.max(0,(width-w)/2/width);
+    edge.addColorStop(start,'transparent');edge.addColorStop(start+.065,'black');
+    edge.addColorStop(1-start-.065,'black');edge.addColorStop(1-start,'transparent');
+    l.fillStyle=edge;l.fillRect(0,0,width,height);
+    g.save();
+    const y=top+height*.46,r=Math.min(width*.44,height*.42);
+    for(let i=0;i<3;i++){
+      disc(g,x,y,r*(1+i*.065));
+      g.lineWidth=1;g.strokeStyle=i===1?'#e1deff70':'#dbdeff35';g.stroke();
+    }
+    star(g,x-r*.94,y-r*.48,height*.018,'#edeaff');
+    star(g,x+r*.82,y-r*.68,height*.012,'#dadaff');
+    g.drawImage(layer,x-width/2,top);
+    g.restore();return true;
+  }
+  function camera(compact=false,portraitVideo=false){
     const vw=preview.videoWidth,vh=preview.videoHeight;
-    const scale=Math.min(646/vw,660/vh),w=Math.round(vw*scale),h=Math.round(vh*scale);
+    const scale=Math.min((portraitVideo?328:646)/vw,(compact&&!portraitVideo?338:660)/vh);
+    const w=Math.round(vw*scale),h=Math.round(vh*scale);
     g.save();
     try{
-      g.translate(W/2,463);
+      g.translate(portraitVideo?188:W/2,compact&&!portraitVideo?279:463);
       if(preview.dataset.facing==='user')g.scale(-1,1);
       box(-w/2,-h/2,w,h,32);g.clip();
       g.drawImage(preview,-w/2,-h/2,w,h);
@@ -79,20 +117,20 @@ window.AstraCallFilm=function({avatar,preview,state,demo=false}){
   }
   // Draw one authorized source without cropping any screen pixels. The
   // recorder owns background frames; never cache one across source changes.
-  function sharedView({sharing,frame}){
+  function sharedView({sharing,frame},available=W){
     const facing=preview.dataset.facing;
     if(!sharing||!['screen','user','environment'].includes(facing))return false;
     if(!frame&&preview.readyState<2)return false;
     const width=frame?(frame.displayWidth??frame.width):preview.videoWidth;
     const height=frame?(frame.displayHeight??frame.height):preview.videoHeight;
     if(!(width>0&&height>0))return false;
-    const scale=Math.min(W/width,stageH/height);
+    const scale=Math.min(available/width,stageH/height);
     const w=Math.max(1,Math.round(width*scale)),h=Math.max(1,Math.round(height*scale));
     g.save();
     try{
-      if(facing==='user'){g.translate(W,0);g.scale(-1,1);}
+      if(facing==='user'){g.translate(available,0);g.scale(-1,1);}
       g.imageSmoothingQuality='high';
-      g.drawImage(frame??preview,Math.round((W-w)/2),Math.round((stageH-h)/2),w,h);
+      g.drawImage(frame??preview,Math.round((available-w)/2),Math.round((stageH-h)/2),w,h);
       return true;
     }catch{return false;}
     finally{g.restore();}
@@ -168,7 +206,12 @@ window.AstraCallFilm=function({avatar,preview,state,demo=false}){
   }
   function landscape(s){
     const y=stageH+54;
-    if(!sharedView(s)){
+    if(sharedView(s,s.dragon?W-464:W)){
+      if(s.dragon){
+        dragon(s.dragon,W-232,222,464,490);
+        write('Astra',W-232,735,'normal 57px Georgia,serif',light,'center');
+      }
+    }else if(!dragon(s.dragon,W/2,26,1120,930)){
       g.save();g.translate(W/2-360,stageH/2-450);
       portrait(s.elapsed,s.level);g.restore();
     }
@@ -181,8 +224,7 @@ window.AstraCallFilm=function({avatar,preview,state,demo=false}){
     else waveform(1840,y,s.elapsed,s.level,6,8);
     captions(s.caption);
   }
-  function render(){
-    const s=state();
+  function render(s=state()){
     // Start every frame with a clean canvas, even while switching sources.
     g.drawImage(sky,0,0);
     if(wide)return landscape(s);
@@ -191,11 +233,18 @@ window.AstraCallFilm=function({avatar,preview,state,demo=false}){
     if(picture){
       face(69,70,33);
       write('Astra',119,70,'normal 45px Georgia,serif');
-      try{camera();}catch{portrait(elapsed,level);}
+      try{
+        const tall=!!s.dragon&&preview.videoWidth<preview.videoHeight;
+        camera(!!s.dragon,tall);
+        if(tall)dragon(s.dragon,534,246,360,438);
+        else if(s.dragon)dragon(s.dragon,360,452,526,367);
+      }catch{portrait(elapsed,level);}
     }else{
       star(g,61,69,18,accent);
       write(preview.dataset.facing==='screen'?'屏幕共享':'语音通话',96,69,'500 26px '+fonts,accent);
-      portrait(elapsed,level);
+      if(dragon(s.dragon,360,102,720,681)){
+        write('Astra',360,753,'normal 68px Georgia,serif',light,'center');
+      }else portrait(elapsed,level);
     }
     write(clock,674,70,'500 27px '+fonts,accent,'right');
     const y=caption?820:925;
@@ -203,19 +252,41 @@ window.AstraCallFilm=function({avatar,preview,state,demo=false}){
     else waveform(360,y,elapsed,level,17,10);
     captions(caption);
   }
-  render();
+  const first=state(),fps=first.dragon?30:20;
+  render(first);
   const stream=canvas.captureStream(fps);
   const [track]=stream.getVideoTracks();
   if(!track)throw Error('no video');
-  let timer;
+  let timer,raf,prev=-Infinity,stopped=false;
+  const rafMode=fps===30&&typeof requestAnimationFrame==='function';
+  function halt(){
+    stopped=true;clearInterval(timer);
+    if(raf!==undefined)cancelAnimationFrame(raf);
+  }
   return {track,redraw(){render();track.requestFrame?.();},start(failed){
     render();
-    timer=setInterval(()=>{
-      try{if(track.readyState==='ended')throw Error('ended');render();}
-      catch{clearInterval(timer);failed();}
-    },1000/fps);
+    function draw(){
+      if(stopped)return;
+      try{
+        if(track.readyState==='ended')throw Error('ended');
+        render();
+        if(rafMode)track.requestFrame?.();
+      }catch{halt();failed();}
+    }
+    function visibleFrame(now){
+      if(stopped)return;
+      if(document.visibilityState!=='hidden'&&now-prev>=1000/fps-2){
+        prev=now;draw();
+      }
+      if(!stopped)raf=requestAnimationFrame(visibleFrame);
+    }
+    if(rafMode)raf=requestAnimationFrame(visibleFrame);
+    // The browser can suspend rAF in a background demo. Its existing
+    // recorder is the sole owner of background capture permission.
+    timer=setInterval(()=>{if(!rafMode||document.visibilityState==='hidden')draw();},1000/fps);
   },close(){
-    clearInterval(timer);track.stop();
+    halt();track.stop();
     sky.width=canvas.width=1;sky.height=canvas.height=1;layout=[];lastWords='';
+    if(layer){layer.width=layer.height=1;layer=l=null;}
   }};
 };

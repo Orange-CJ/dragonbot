@@ -7,6 +7,7 @@ const enc=new TextEncoder();
 const curve={name:'ECDH',namedCurve:'P-256'};
 const algorithm={name:'AES-GCM',length:256};
 const id=()=>randomBytes(12).toString('hex');
+const faceTone=tone=>['quiet','warm','tease','bright','soft'].includes(tone)?{tone}:{};
 const validText=(s,max)=>typeof s==='string'&&s.trim().length>0&&s.length<=max&&
   !/[\x00-\x1f<>\[\]\\]|https?:|trycloudflare\.com|data:(?:audio|image)/i.test(s)&&!sensitive(s);
 const validTurn=t=>validText(t?.user,1300)&&validText(t?.assistant,1050)&&restorable(t);
@@ -231,7 +232,7 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       const sound=await voice.speak(line.trim(),result.tone,job.signal);
       if(!alive())return;
       staged={id:id(),line:line.trim(),topic:slot.id,zh,started:false};
-      publish({type:'speak',id:staged.id,topic:slot.id,end:latestEnd,zh,...sound});
+      publish({type:'speak',id:staged.id,topic:slot.id,end:latestEnd,zh,...sound,...faceTone(result.tone)});
     })().catch(()=>{}).finally(()=>{
       // Poor visibility, a deliberate pass and a failed optional lookup are
       // all silence. Never show them as an error in the middle of a call.
@@ -265,7 +266,7 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       if(!alive())return;
       const zh=chinese?spoken:result.out.trim();
       staged={id:id(),line:spoken,pair:safe?{user:question,assistant:zh}:null,started:false};
-      publish({type:'speak',id:staged.id,end:latestEnd,zh,...sound});
+      publish({type:'speak',id:staged.id,end:latestEnd,zh,...sound,...faceTone(result.tone)});
     }catch{
       if(!alive())return;
       shift();publish({type:'error',kind:stage});

@@ -13,6 +13,7 @@ const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 let token=location.hash.slice(1),control='',localStream,pc,events,ctx,source,analyser,raf,wake;
 let expiry=0,deadline=0,started=0,beat=0,countdown,timeout,beatTimer,redeemed=false;
 let serial=0,muted=false,captions=false,imageUrl='';
+let actor=null;
 const subtitles=new Map();
 
 // Only the device and this one call's local worker hold the media relay key.
@@ -171,6 +172,7 @@ $('topics').onclick=()=>{
 const choices=[['chooseZh','zh'],['chooseJa','ja'],['chooseNative','native']];
 let selection='native',warmTarget='',warmRevision=0;
 const recorder=window.AstraRecorder?.(()=>({ctx,localStream,hybrid,localAudio,remote:speaker.srcObject,muted,captions,demo,
+  actor,
   track:demo?camTrack:null,
   sharing:(videoSource==='camera'||demo&&videoSource==='screen')&&sharing&&camTrack?.readyState==='live'&&!camTrack.muted}));
 let offeredRecording='off',pendingRecording='off',canRecordVideo=false;
@@ -242,7 +244,7 @@ async function prepare(lang,revision,switching){
 }
 function note(){
   if(mode()!=='active')return;
-  const holder=sharing?$('viewfinder'):$('liveSwitches');
+  const holder=sharing&&(!actor?.visible||videoSource==='screen')?$('viewfinder'):$('liveSwitches');
   if($('topics').parentNode!==holder)holder.append($('topics'));
   const enabled=cameraSlot?.currentDirection==='sendonly';
   const screen=videoSource==='screen',camera=videoSource==='camera';
@@ -473,6 +475,7 @@ function localCaptions(){
   $('captions').scrollTop=$('captions').scrollHeight;
 }
 function stopReply(){
+  actor?.phase('stop');
   playingId=captionId='';localPending=null;
   if(localAudio){
     localAudio.onended=null;
@@ -526,16 +529,18 @@ async function speakLocal(m){
     }
     const node=localAudio=ctx.createBufferSource();
     node.buffer=decoded;node.connect(ctx.destination);recorder?.tap(node);
-    if(!reduced){
+    if(!reduced||actor?.visible){
       if(!analyser){analyser=ctx.createAnalyser();analyser.fftSize=512;analyser.smoothingTimeConstant=.76;redraw();}
       node.connect(analyser);
     }
     node.onended=()=>{
       if(!valid())return;
       playingId='';localAudio=null;node.disconnect();voiceStatus('');topics.finished();
+      actor?.phase('stop');
       void action({action:'played',id:m.id});
     };
     node.start();liveCue=null;topics.speaking();captionId=m.id;replyCaption=m.zh;localCaptions();voiceStatus('正在说话');
+    actor?.speak(m);
     void action({action:'began',id:m.id});
   }catch{
     if(valid()){
@@ -545,6 +550,7 @@ async function speakLocal(m){
   }
 }
 function handleLocal(m,own){
+  if(!m.topic)actor?.phase(m.type);
   if(m.type!=='subtitle')topicBusy=!m.topic&&['thinking','rendering','frame'].includes(m.type);
   switch(m.type){
     case 'frame':if(!liveLocal){void sendFrame(m,own);if(!m.topic)voiceStatus('让我看看…');}break;
@@ -627,17 +633,20 @@ function setMode(m,msg){
   statusLine(msg);
 }
 const newControl=()=>Array.from(crypto.getRandomValues(new Uint8Array(24)),n=>n.toString(16).padStart(2,'0')).join('');
-async function post(path,body,limit=9000){
+async function post(path,body,limit=9000,cancel){
   const ac=new AbortController(),id=setTimeout(()=>ac.abort(),limit);
+  const abort=()=>ac.abort();
+  cancel?.addEventListener('abort',abort,{once:true});
   if(path==='next')pendingRead=ac;
   try{
     const r=await fetch('/api/'+path,{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify(body),signal:ac.signal,referrerPolicy:'no-referrer',cache:'no-store',redirect:'error'});
     if(path==='art'&&r.ok)return r.status===204?null:await r.blob();
+    if(path==='avatar'&&r.ok)return await r.arrayBuffer();
     const data=await r.json().catch(()=>null);
     if(!r.ok||!data)throw Object.assign(new Error('request'),{status:r.status,reason:data?.code});
     return data;
-  }finally{clearTimeout(id);if(pendingRead===ac)pendingRead=null;}
+  }finally{cancel?.removeEventListener('abort',abort);clearTimeout(id);if(pendingRead===ac)pendingRead=null;}
 }
 function removeHash(){
   token='';
@@ -690,6 +699,7 @@ function finish(msg='通话已结束',hint=fallback,notify=true){
   clearInterval(countdown);
   const duration=started?Math.max(1000,Date.now()-started):0;
   release();removeHash();
+  actor?.close();actor=null;
   say('advice',hint);setMode('ended',msg);
   if(duration){say('clockText',stamp(duration));show('clockBox',true);}
 }
@@ -773,7 +783,7 @@ function remote(e){
   recorder?.remote(stream);
   if(mode()==='active')watchQuiet();
   play();
-  if(!ctx||reduced)return;
+  if(!ctx||(reduced&&!actor?.visible))return;
   try{
     // Only observe the remote speaker. The original media element plays it once.
     source=ctx.createMediaStreamSource(stream);
@@ -781,7 +791,7 @@ function remote(e){
   }catch{}
 }
 function observeVoice(node){
-  if(reduced||!ctx)return;
+  if((reduced&&!actor?.visible)||!ctx)return;
   if(!analyser){
     analyser=ctx.createAnalyser();analyser.fftSize=512;analyser.smoothingTimeConstant=.76;
     redraw();
@@ -871,6 +881,7 @@ async function startConversion(){
 function onEvent({data}){
   let e;
   try{e=JSON.parse(data);}catch{return;}
+  if(actor&&mode()==='active')actor.event(e,hybrid&&!converted?(liveLocal?'tts':'deep'):'native');
   if(e.type==='error')rejectLivePrompt(events,e);
   // Subtitles are optional. Topic timing must keep working with them hidden.
   if(typeof e.delta==='string'&&e.delta.trim()){
@@ -999,6 +1010,7 @@ async function dial(){
     statusLine('正在接通…');
     control=newControl();
     const request={sdp,token,control,mode:selection,pub,remember:$('remember').checked};
+    if(actor?.metered)request.reactions=true;
     if(converted)request.conversion=true;
     if(joinWithVideo)request.autoCamera=true;
     if(pendingRecording!=='off')request.autoRecord=pendingRecording;
@@ -1006,6 +1018,7 @@ async function dial(){
     const result=await post('session',request,30500);
     if(own!==serial)return;
     liveLocal=hybrid&&result.realtime===true;
+    actor?.connect(result.reactions);
     if(result.autoCamera!==true)joinWithVideo=false;
     if(result.autoRecord!==pendingRecording)pendingRecording='off';
     deadline=Date.now()+result.remaining;
@@ -1131,6 +1144,18 @@ async function init(){
       imageUrl=URL.createObjectURL(blob);$('avatar').src=imageUrl;show('avatar',true);
     }).catch(()=>{});
     setMode('ready','');
+    if(result.avatar&&window.AstraAvatar&&window.AstraReactions){
+      try{
+        actor=window.AstraAvatar({
+          decisions:result.avatar.decisions===true,reduced,
+          load:signal=>post('avatar',{token},30000,signal),
+          changed:()=>{if(mode()==='active')note();},
+          read:()=>({active:mode()==='active',screen:sharing&&videoSource==='screen',
+            analyser:mode()==='active'&&ctx?.state==='running'&&
+              (hybrid?localAudio&&!localPending:!speaker.paused&&!speaker.muted)?analyser:null})
+        });
+      }catch{} // The call must still work with no renderer.
+    }
     const capable=!!(window.crypto?.subtle&&(window.AudioContext||window.webkitAudioContext));
     const ja=capable&&!!result.hybrid,zh=capable&&!!result.chinese;
     warmRevision=result.revision||0;

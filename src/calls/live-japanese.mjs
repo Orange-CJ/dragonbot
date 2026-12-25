@@ -31,11 +31,14 @@ function mandarinBoundary(text){
 // Keep the next sentence rendering while this one plays, but never replace
 // a speech packet on the wire before the phone has acknowledged it.
 export function liveJapanese(options){return liveConversation({...options,language:'ja'});}
-export function liveConversation({voice,signal,translate,language='ja',remember=false,settleMs=720,waitMs=9500,captionGrace=225,duration}){
+export function liveConversation({voice,signal,translate,language='ja',remember=false,reactions=false,settleMs=720,waitMs=9500,captionGrace=225,duration}){
   const maxSegments=sessionBudget(250,duration);
   if(!['ja','zh'].includes(language))throw new Error('unsupported language');
   const chinese=language==='zh';
   const feed=voiceFeed(waitMs),seen=new Set(),history=[],queue=[],gate=speechGate(language);
+  // Track fragment boundaries alongside the pending text. Local TTS can be
+  // multiple utterances behind Live, including two phrases in one delta.
+  const spans=[];
   let ended=false,started=false,privateCall=false,veto=privacyCheck(),latestInput=-1,lastOutput=-1;
   let request='',pending='',timer,playTimeout,rendering=null,shown=null,continuation=null;
   let epoch=new AbortController(),minute=Date.now(),count=0,total=0;
@@ -50,7 +53,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
   }
   function stopPending(){
     clearTimeout(timer);clearTimeout(playTimeout);
-    epoch.abort();pending='';queue.length=0;shown=null;continuation=null;
+    epoch.abort();pending='';spans.length=queue.length=0;shown=null;continuation=null;
   }
   function stop(){
     if(ended)return;
@@ -104,7 +107,9 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
       }
     }
     lastOutput=Math.max(lastOutput,e.end_ms);
-    pending+=e.delta.replace(/[\r\n\t]+/g,' ');
+    const part=e.delta.replace(/[\r\n\t]+/g,' ');
+    pending+=part;
+    if(reactions)spans.push({size:part.length,id:typeof e.event_id==='string'&&e.event_id.length<=160?e.event_id:''});
     clearTimeout(timer);
     // Delimit complete spoken phrases. A pause is the fallback for
     // unpunctuated speech. Never accumulate an unbounded spoken backlog.
@@ -122,7 +127,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
       flush(n);
     }
     if(pending.trim())timer=setTimeout(flush,splitWord()?settleMs*2:settleMs);
-    else pending='';
+    else{pending='';spans.length=0;}
   }
   // Live sometimes sends "。宝" or "。この" and pauses briefly before
   // "物" or "まま". Protect the fragment, never delay a finished sentence.
@@ -134,6 +139,13 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     clearTimeout(timer);
     const raw=pending.slice(0,n).trim();
     pending=pending.slice(n);
+    const cues=[];
+    for(let left=n;left>0&&spans.length;){
+      const s=spans[0],used=Math.min(left,s.size);
+      if(s.id)cues.push(s.id);
+      left-=used;s.size-=used;
+      if(!s.size)spans.shift();
+    }
     if(ended||!spoken.test(raw))return;
     const user=request.trim();request='';
     if(!textOK(raw,110)||queue.length>=5){continuation=null;return;}
@@ -146,7 +158,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     // The second sentence often carries the answer. Group only contiguous
     // speech after an explicit question, and only commit acknowledged clips.
     if(user)continuation=remember&&!privateCall?{pair:null}:null;
-    queue.push({id:randomUUID(),user,raw,turn:continuation,end:latestInput,signal:epoch.signal});
+    queue.push({id:randomUUID(),user,raw,cues:cues.slice(-24),turn:continuation,end:latestInput,signal:epoch.signal});
     pump();
   }
   function caption(job){
@@ -194,7 +206,8 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     if(first.clip&&!first.sent){
       first.sent=true;first.sentText=first.zh||first.line;
       shown=first;
-      feed.publish({type:'speak',id:first.id,end:first.end,zh:first.sentText,...first.clip});
+      feed.publish({type:'speak',id:first.id,end:first.end,zh:first.sentText,...first.clip,
+        ...(first.cues.length?{cues:first.cues}:{})});
       playTimeout=setTimeout(()=>control({action:'skipped',id:first.id}),first.clip.duration+18000);
     }
     if(rendering)return;

@@ -5,6 +5,7 @@ import {localRoot} from '../paths.mjs';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {once} from 'node:events';
 import {connectLive} from './live-model.mjs';
+import {loadAvatar} from './avatar.mjs';
 import {isStockVoice,voiceName} from './voice-settings.mjs';
 import {canSpeak,openSpeech} from './live-speech.mjs';
 import {conversation,exchange} from './live-hybrid.mjs';
@@ -39,6 +40,9 @@ const files=new Map([
   ['/', ['live.html','text/html; charset=utf-8']],
   ['/phone.css',['live.css','text/css; charset=utf-8']],
   ['/phone.js',['live-client.js','text/javascript; charset=utf-8']],
+  ['/avatar.css',['live-avatar.css','text/css; charset=utf-8']],
+  ['/avatar.js',['live-avatar.js','text/javascript; charset=utf-8']],
+  ['/reactions.js',['live-reactions.js','text/javascript; charset=utf-8']],
   ['/voice-stream.js',['live-vc-client.js','text/javascript; charset=utf-8']],
   ['/topics.js',['live-topics.js','text/javascript; charset=utf-8']],
   ['/scene.js',['live-scene.js','text/javascript; charset=utf-8']],
@@ -99,7 +103,7 @@ export const cameraMode=value=>value===undefined||value==='on'?'on':value==='inv
 export const cameraOn=(mode,video)=>mode==='on'||(mode==='invite'&&video===true);
 
 export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefault=()=>'off',onCommit=()=>{},onStatus=()=>{},delegate,translate,
-  provider=connectLive,expose=tunnel,verify=verifyOrigin,now=Date.now,artwork=loadArtwork,desktopPort=desktopCallPort,
+  provider=connectLive,expose=tunnel,verify=verifyOrigin,now=Date.now,artwork=loadArtwork,avatar=loadAvatar,desktopPort=desktopCallPort,
   available=canSpeak,speech=openSpeech,converterAvailable=canConvert,converter=openConverter,makeConversation=conversation,prewarm=false,
   inviteLifetime=invitationMs,maxDuration,callTuning=()=>defaults,conversionSettings=()=>undefined,previewVoice=()=>undefined,heartbeat=38000}){
   let current=null,lastAttempt=-Infinity;
@@ -251,7 +255,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       if(!file)return end(res,404);
       return end(res,200,file.bytes,file.type,path==='/'?c.origin:undefined,path==='/'&&c.desktop);
     }
-    if(req.method!=='POST'||req.headers.origin!==c.origin||!['/api/check','/api/watch','/api/art','/api/session','/api/ping','/api/end','/api/cancel','/api/warm','/api/conversion','/api/next','/api/action','/api/frame'].includes(path))
+    if(req.method!=='POST'||req.headers.origin!==c.origin||!['/api/check','/api/watch','/api/art','/api/avatar','/api/session','/api/ping','/api/end','/api/cancel','/api/warm','/api/conversion','/api/next','/api/action','/api/frame'].includes(path))
       return end(res,403);
     if(['/api/frame','/api/action','/api/next'].includes(path)&&(!c.hybrid||!c.socket||!c.control))return end(res,403);
     const data=await read(req,path==='/api/session'?64000:path==='/api/frame'?221500:750);
@@ -310,6 +314,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       return setTimeout(()=>{if(active(c))stop();},120).unref();
     }
     if(path==='/api/check')return end(res,200,{remaining:c.deadline-now(),duration:c.duration,topics:c.topics,video:c.video,...(c.desktop?{desktop:true}:{}),
+      ...(c.avatar?{avatar:{decisions:c.avatar.decisions===true}}:{}),
       autoRecord:suggestedRecording(),stopOnHide:c.stopOnHide,autoCamera:settings(c).autoCamera,
       hybrid:supports(c,'ja'),chinese:supports(c,'zh'),...(supports(c,'vc')?conversionInfo(previewVoice()):{}),
       preferred:c.preferred,revision:c.warmRevision});
@@ -326,6 +331,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       return end(res,200,{ready:!!c.warm,failed:!!(c.voice?.closed||c.warmFailed),requestedAcceleration:c.accelerated,accelerated:!!c.graphReady});
     }
     if(path==='/api/art')return end(res,c.art?200:204,c.art||'','image/jpeg');
+    if(path==='/api/avatar')return c.avatar?end(res,200,c.avatar.model,'application/octet-stream'):end(res,404);
     if(!valid(data.control)||!validOffer(data.sdp)||equal(data.token,data.control))return end(res,400);
 
     const converted=data.mode==='native'&&data.conversion===true;
@@ -341,6 +347,8 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     c.deadline=now()+40000;
     status(c,'connecting');
     const remember=data.remember===true;
+    const reactions=c.avatar?.decisions===true&&data.reactions===true;
+    c.avatar=null;
     try{
       const context=await readContext();
       if(!active(c)||!context||res.destroyed)throw new Error('cancelled');
@@ -351,12 +359,12 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
         if(converted){
           c.vcPub=data.pub;
           attachConverter(c);
-        }else c.hybrid=direct?liveConversation({language,voice:c.voice,signal:c.abort.signal,translate,remember,duration:c.duration}):
+        }else c.hybrid=direct?liveConversation({language,voice:c.voice,signal:c.abort.signal,translate,remember,reactions,duration:c.duration}):
           makeConversation({language,voice:c.voice,signal:c.abort.signal,delegate,remember,
             duration:c.duration,topics:c.topics,topicContext:context});
       }
       c.socket=await provider({key,sdp:data.sdp,context,remember,signal:c.abort.signal,delegate,hybrid:c.hybrid,
-        topicQuietMs:c.topics.quietMs,
+        topicQuietMs:c.topics.quietMs,reactions,
         getConversion:()=>c.conversion,
         onClosed:({graceful,turns})=>{
           if(active(c))stop(graceful?'ended':'failed');
@@ -378,6 +386,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       // If RVC failed during Live setup, the answer still carries the
       // negotiated WebRTC track. Let the browser keep this native call.
       end(res,201,{sdp:c.socket.sdp,remaining:c.duration,...(language&&c.box?{pub:c.box.publicKey,realtime:converted||direct}:{}),
+        ...(reactions?{reactions:c.socket.reactions===true}:{}),
         ...(converted&&c.conversion?conversionInfo(context.nativeVoice):{}),
         ...(camera?{autoCamera:true}:{}),
         ...(confirmed?{autoRecord:requested}:{})});
@@ -419,6 +428,8 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     try{
       for(const [path,[name,type]] of files)c.files.set(path,{type,bytes:readFileSync(new URL('../../web/call/'+name,import.meta.url))});
       c.art=artwork();
+      c.avatar=avatar();
+      if(c.avatar)c.files.set('/dragon-runtime.js',{type:'text/javascript; charset=utf-8',bytes:c.avatar.code});
       const server=c.server=http.createServer({maxHeaderSize:8192,headersTimeout:8500,requestTimeout:12000,
         keepAliveTimeout:3500},(req,res)=>{serve(c,req,res).catch(()=>end(res,400));});
       server.maxConnections=32;

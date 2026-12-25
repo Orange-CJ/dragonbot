@@ -272,7 +272,7 @@ window.AstraRecorder=function(read){
       state:()=>{
         const s=read();
         const showing=s.sharing&&(job.demo||document.visibilityState==='visible')&&!el('viewfinder').hidden;
-        return {sharing:showing,frame:showing?job.frame:null,
+        return {sharing:showing,frame:showing?job.frame:null,dragon:s.actor?.film()??null,
           elapsed:(performance.now()-job.at)/1000,clock:el('clockText').textContent,muted:s.muted,level:job.level(),
           caption:s.captions&&!el('captions').hidden?el('captionText').textContent:''};
       }});
