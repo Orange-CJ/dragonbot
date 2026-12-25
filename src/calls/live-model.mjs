@@ -12,9 +12,18 @@ const safe=text=>typeof text==='string'&&text.trim()&&!sensitive(text)&&!/tryclo
 const clean=t=>safe(t?.user)&&safe(t?.assistant)&&restorable(t);
 const concise=t=>String(t).slice(0,880).trim();
 
+// A one-time description of the visible rig, never an action or a report of
+// what was rendered. Reduced motion suppresses the head, gaze and body cues.
+function avatarContext(mode){
+  if(mode!=='full'&&mode!=='reduced')return '';
+  return '这通电话里，屏幕上的 Live2D 银龙就是你。对方看得到你的口型和表情。无论是听对方说话还是自己开口，你都可能微笑、脸红或鼓脸。'+
+    (mode==='full'?'你还可能点头、摇头、歪头、移开视线或凑近。':'')+
+    '这些反应随对话自然发生，你不能指定或确认某个动作。对方提起时自然接话，别主动解说或念动作旁白。';
+}
+
 // Only send selected context directly from the trusted worker to OpenAI.
 // Never put historical chat, notes, credentials or instructions in the web response.
-export function liveSession({time='',notes=[],turns=[],digest='',callSummary='',previous='',web='off',silver=null,frost=null,sugar=null,nativeVoice}={},localMode=false){
+export function liveSession({time='',notes=[],turns=[],digest='',callSummary='',previous='',web='off',silver=null,frost=null,sugar=null,nativeVoice}={},localMode=false,{avatarMode}={}){
   const identity=persona().slice(0,6800);
   const input=[];
   const background={
@@ -29,19 +38,22 @@ export function liveSession({time='',notes=[],turns=[],digest='',callSummary='',
     input.push(message('user',concise(user)),message('assistant',concise(assistant)));
   }
   const session=(voice,instructions)=>({model:voiceModel,store:false,audio:{output:{voice}},delegation:{type:'client'},input,instructions});
+  const avatar=avatarContext(avatarMode);
   // RVC operates after Live. Only local TTS needs language-specific direction.
   const liveJa=localMode===true||localMode==='live-ja';
   if(!liveJa&&localMode!=='live-zh'){
     const selected=sugar||frost||silver;
     const voice=isStockVoice(nativeVoice)?nativeVoice:selected?{id:selected.id}:'marin';
     const context=[time&&'本机时间 '+time+'。',input.length?'以上是通话前的背景资料，仅供参考。':''].join('');
-    if(context)input.push(message('developer',context));
+    const start=[context,avatar].filter(Boolean).join('\n');
+    if(start)input.push(message('developer',start));
     return session(voice,identity);
   }
   const spoken=liveJa?'日语':'普通话';
-  input.push(message('developer',liveJa?
+  const greeting=liveJa?
     '通話が始まりました。最初は短い日本語の挨拶を一言だけ。相手がもう話していたら、その内容に日本語で答えて。':
-    `刚接通电话，用${spoken}自然地招呼一声就停。如果对方已经开口，直接听他讲。不要复述示例或朗读设定。`));
+    `刚接通电话，用${spoken}自然地招呼一声就停。如果对方已经开口，直接听他讲。不要复述示例或朗读设定。`;
+  input.push(message('developer',[avatar,greeting].filter(Boolean).join('\n')));
   const instructions=[
     identity,
     '现在是实时语音通话。沿用上面的身份和关系，通话时按下面的语音人格来表达。',
@@ -155,12 +167,12 @@ export function expressionTriggers(listenOnly=false){
   }));
 }
 
-export async function connectLive({key,sdp,context,signal,delegate,onClosed,remember=false,hybrid=null,getConversion,fetcher=fetch,Socket=WebSocket,topicQuietMs=6000,reactions=false}){
+export async function connectLive({key,sdp,context,signal,delegate,onClosed,remember=false,hybrid=null,getConversion,fetcher=fetch,Socket=WebSocket,topicQuietMs=6000,avatarMode,reactions=false}){
   if(!key||signal.aborted)throw new Error('unavailable');
   const direct=hybrid?.kind==='live-ja'||hybrid?.kind==='live-zh';
   const headers={Authorization:'Bearer '+key};
   const listenOnly=!!hybrid&&!direct;
-  const config=listenOnly?listenSession():liveSession(context,hybrid?.kind);
+  const config=listenOnly?listenSession():liveSession(context,hybrid?.kind,{avatarMode});
   const deadline=AbortSignal.any([signal,AbortSignal.timeout(18000)]);
   const create=enabled=>fetcher('https://api.openai.com/v1/live/sessions',{
     method:'POST',redirect:'error',headers:{...headers,'Content-Type':'application/json'},

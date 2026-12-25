@@ -1010,6 +1010,7 @@ async function dial(){
     statusLine('正在接通…');
     control=newControl();
     const request={sdp,token,control,mode:selection,pub,remember:$('remember').checked};
+    if(actor?.visible)request.avatarMode=reduced?'reduced':'full';
     if(actor?.metered)request.reactions=true;
     if(converted)request.conversion=true;
     if(joinWithVideo)request.autoCamera=true;

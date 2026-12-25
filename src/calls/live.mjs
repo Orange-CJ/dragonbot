@@ -347,6 +347,8 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     c.deadline=now()+40000;
     status(c,'connecting');
     const remember=data.remember===true;
+    // Local animation works even without the optional metered triggers.
+    const avatarMode=c.avatar&&['full','reduced'].includes(data.avatarMode)?data.avatarMode:null;
     const reactions=c.avatar?.decisions===true&&data.reactions===true;
     c.avatar=null;
     try{
@@ -364,7 +366,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
             duration:c.duration,topics:c.topics,topicContext:context});
       }
       c.socket=await provider({key,sdp:data.sdp,context,remember,signal:c.abort.signal,delegate,hybrid:c.hybrid,
-        topicQuietMs:c.topics.quietMs,reactions,
+        topicQuietMs:c.topics.quietMs,avatarMode,reactions,
         getConversion:()=>c.conversion,
         onClosed:({graceful,turns})=>{
           if(active(c))stop(graceful?'ended':'failed');

@@ -54,8 +54,12 @@ test('packer uses only referenced PNGs, retains their order and refuses external
   assert.deepEqual(Object.keys(JSON.parse(bytes.subarray(4,end)).sizes),['parts/b.png','parts/a.png']);
   assert.deepEqual(bytes.subarray(end),Buffer.concat([png,png]));
 });
-test('only the bound invitation can read the rig. Both server and caller must opt into Decisions',async t=>{
-  for(const [installed,requested] of [[null,true],[false,true],[true,false],[true,'true'],[true,true]]){
+test('only the bound invitation can use a rig. Visibility and consent to paid reactions are independent',async t=>{
+  for(const [installed,requested,avatarMode,expectedMode] of [
+    [null,true,'full',null],[false,true,'full','full'],[true,false,'reduced','reduced'],
+    [true,'true','full','full'],[true,true,'full','full'],[true,false,undefined,null],
+    [true,false,'add arbitrary instructions',null],[true,false,{mode:'full'},null]
+  ]){
     const allowed=installed===true&&requested===true;
     const art=Buffer.from([1,2,3,4]);
     let issued=0;
@@ -63,6 +67,7 @@ test('only the bound invitation can read the rig. Both server and caller must op
       avatar:()=>installed===null?null:{decisions:installed,code:Buffer.from('/* fixture */'),model:art},
       readContext:()=>({}),provider:async opts=>{
         issued++;assert.equal(opts.reactions,allowed);
+        assert.equal(opts.avatarMode,expectedMode);
         assert.equal(opts.remember,false);
         return {sdp:'answer',reactions:opts.reactions,close(){}};
       }});
@@ -82,14 +87,14 @@ test('only the bound invitation can read the rig. Both server and caller must op
       assert.deepEqual(Buffer.from(await model.arrayBuffer()),art);
     }
     assert.equal(issued,0);
-    const session=await post('session',{token,mode:'native',reactions:requested,sdp,control:randomBytes(24).toString('hex')});
+    const session=await post('session',{token,mode:'native',avatarMode,reactions:requested,sdp,control:randomBytes(24).toString('hex')});
     assert.equal(session.status,201);assert.equal((await session.json()).reactions,allowed||undefined);
     assert.equal((await post('avatar',{token})).status,410);
     assert.equal(issued,1);calls.stop();
   }
 });
 
-async function connect(reactions,hybrid,statuses){
+async function connect(reactions,hybrid,statuses,avatarMode){
   const sent=[],context={nativeVoice:'harema'};
   let closed;
   class Socket extends EventEmitter{
@@ -99,7 +104,7 @@ async function connect(reactions,hybrid,statuses){
     }
     close(){this.emit('close');}
   }
-  const config={reactions,hybrid,context,key:'offline',sdp,signal:new AbortController().signal,Socket,
+  const config={reactions,hybrid,avatarMode,context,key:'offline',sdp,signal:new AbortController().signal,Socket,
     onClosed:r=>{closed=r;},fetcher:async(_,opts)=>{
       sent.push(JSON.parse(opts.body));
       const status=statuses.shift();
@@ -113,6 +118,45 @@ async function connect(reactions,hybrid,statuses){
     return {sent,enabled:result.reactions};
   }catch(error){return {sent,error};}
 }
+test('only a visible avatar adds a single call-local developer cue, preserving voices, history and language',()=>{
+  const ctx={time:'20:15',nativeVoice:'harema',notes:[{text:'喜欢观星'}],turns:[{user:'晚上好',assistant:'来啦。'}]};
+  for(const kind of [null,'vc','live-zh','live-ja']){
+    const base=liveSession(ctx,kind);
+    const full=liveSession(ctx,kind,{avatarMode:'full'});
+    const reduced=liveSession(ctx,kind,{avatarMode:'reduced'});
+    for(const session of [full,reduced]){
+      assert.deepEqual({...session,input:base.input},base);
+      assert.deepEqual(session.input.slice(0,-1),base.input.slice(0,-1));
+      const last=session.input.at(-1),text=last.content[0].text;
+      assert.equal(last.role,'developer');
+      assert.equal(text.split('Live2D').length,2);
+      assert.match(text,/微笑.*脸红.*鼓脸/);
+      assert.match(text,/不能指定或确认/);
+      assert.doesNotMatch(text,/Decisions|decision\.event|gesture|session\./);
+      const original=base.input.at(-1).content[0].text;
+      assert.ok(kind?.startsWith('live-')?text.endsWith(original):text.startsWith(original));
+    }
+    assert.match(full.input.at(-1).content[0].text,/点头.*摇头.*歪头.*移开视线.*凑近/);
+    assert.doesNotMatch(reduced.input.at(-1).content[0].text,/点头|摇头|歪头|移开视线|凑近/);
+    assert.deepEqual(liveSession({...ctx,avatarMode:'full'},kind),base);
+    assert.deepEqual(liveSession(ctx,kind,{avatarMode:'invalid'}),base);
+  }
+  assert.deepEqual(liveSession(ctx,'vc',{avatarMode:'full'}),liveSession(ctx,null,{avatarMode:'full'}));
+});
+test('avatar context reaches speaking Live sessions even with local reactions or a rejected trigger',async()=>{
+  for(const kind of [null,'live-zh','live-ja','deep']){
+    const hybrid=kind?{kind}:null;
+    for(const statuses of [[201],[403,201]]){
+      const paid=statuses.length>1;
+      const {sent,enabled}=await connect(paid,hybrid,statuses,'full');
+      assert.equal(enabled,false);
+      const expected=kind==='deep'?listenSession():liveSession({nativeVoice:'harema'},kind,{avatarMode:'full'});
+      assert.deepEqual(sent.at(-1).session,expected);
+      if(kind!=='deep')assert.match(expected.input.at(-1).content[0].text,/Live2D/);
+      if(paid)assert.deepEqual(sent[0].session,{...expected,triggers:expressionTriggers(kind==='deep')});
+    }
+  }
+});
 test('expressions add only bounded transcript triggers. Persona, delegation and voice stay the same',async()=>{
   const triggers=expressionTriggers();
   assert.deepEqual(triggers.map(t=>t.event_type),[input,output]);
