@@ -2,6 +2,7 @@
 // Use the invitation's device, not viewport dimensions. A narrow desktop
 // window still records in landscape and only desktop calls accept a screen.
 window.AstraCallFilm=function({avatar,preview,state,desktop=false}){
+  const companion=document.body?.dataset?.companion||'Astra';
   const wide=desktop===true,W=wide?1920:720,H=wide?1080:1280;
   const stageH=H-108; // Leave a fixed caption rail so the shared view never jumps.
   const make=()=>Object.assign(document.createElement('canvas'),{width:W,height:H});
@@ -20,7 +21,7 @@ window.AstraCallFilm=function({avatar,preview,state,desktop=false}){
     g.arcTo(x,y+h,x,y,r);g.arcTo(x,y,x+w,y,r);g.closePath();
   }
   function write(text,x,y,font,color=light,align='left'){
-    g.fillStyle=color;g.font=font;g.textAlign=align;g.textBaseline='middle';g.fillText(text,x,y);
+    g.fillStyle=color;g.font=font;g.textAlign=align;g.textBaseline='middle';g.fillText(text,x,y,text===companion?(wide?370:580):W);
   }
   function background(){
     const gradient=b.createLinearGradient(0,0,120,H);
@@ -63,7 +64,7 @@ window.AstraCallFilm=function({avatar,preview,state,desktop=false}){
       g.restore();
     }
     face(360,y,180);
-    write('Astra',360,736,'normal 80px Georgia,serif',light,'center');
+    write(companion,360,736,'normal 80px Georgia,serif',light,'center');
   }
   // Composite the same rendered frame (and only that frame) at the recorder's
   // cadence. Never start another WebGL context, audio stream or camera track.
@@ -169,8 +170,8 @@ window.AstraCallFilm=function({avatar,preview,state,desktop=false}){
       lastWords=text;layout=[];
       const chunks=text.trim().split('\n').filter(Boolean).slice(-2);
       for(const block of chunks){
-        const who=block.startsWith('你　')?'你':'Astra';
-        const value=block.replace(/^(?:你|Astra)　/u,'');
+        const who=block.startsWith('你　')?'你':companion;
+        const value=block.startsWith(who+'　')?block.slice(who.length+1):block;
         const font=(who==='你'?'400 31px ':'500 35px ')+fonts;
         const lines=[],width=wide?1420:535;let line='';g.font=font;
         for(const ch of value){
@@ -225,7 +226,7 @@ window.AstraCallFilm=function({avatar,preview,state,desktop=false}){
     if(sharedView(view,s.dragon?W-464:W)){
       if(s.dragon){
         dragon(s.dragon,W-232,222,464,490);
-        write('Astra',W-232,735,'normal 57px Georgia,serif',light,'center');
+        write(companion,W-232,735,'normal 57px Georgia,serif',light,'center');
       }
     }else if(!dragon(s.dragon,W/2,26,1120,930)){
       g.save();g.translate(W/2-360,stageH/2-450);
@@ -235,7 +236,7 @@ window.AstraCallFilm=function({avatar,preview,state,desktop=false}){
     g.fillStyle='#0c1028ed';g.fillRect(0,stageH,W,H-stageH);
     g.fillStyle='#c9ceff3d';g.fillRect(0,stageH,W,1);g.fillRect(229,y-30,1,60);
     face(60,y,36);
-    write('Astra',117,y-15,'normal 36px Georgia,serif');
+    write(companion,117,y-15,'normal 36px Georgia,serif');
     write(s.clock,119,y+22,'500 21px '+fonts,accent);
     if(s.muted)write('已静音',1840,y,'500 23px '+fonts,accent,'center');
     else waveform(1840,y,s.elapsed,s.level,6,8);
@@ -248,7 +249,7 @@ window.AstraCallFilm=function({avatar,preview,state,desktop=false}){
     if(wide)return landscape(s,view);
     const {elapsed,clock,muted,caption,level}=s;
     if(dragon(s.dragon,360,102,720,s.dragon?.dataset?.shot==='full'?601:681)){
-      write('Astra',360,753,'normal 68px Georgia,serif',light,'center');
+      write(companion,360,753,'normal 68px Georgia,serif',light,'center');
     }else portrait(elapsed,level);
     star(g,61,69,18,accent);
     if(view){

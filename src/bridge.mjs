@@ -1,3 +1,6 @@
+import {installCompanion,companion,contextPolicy,profileDir} from './companion.mjs';
+import {configureProvider} from './chat/provider.mjs';
+import {loadAvatar} from './calls/avatar.mjs';
 import { QQBot } from '@tencent-connect/qqbot-nodejs';
 import { startQrConnect } from '@tencent-connect/qqbot-connector';
 import {createBili} from './bilibili/bili.mjs';
@@ -9,7 +12,8 @@ import {openPhoneSettings,phoneControl} from './calls/phone-tunnel.mjs';
 import {probeFixed} from './calls/live-tunnel.mjs';
 import {openAvatarStudio} from './calls/avatar-studio.mjs';
 import { readSilver,readFrost,readSugar } from './calls/voice-settings.mjs';
-import {referenceCatalog} from './calls/voice-paths.mjs';
+import {installReferenceLibrary,referenceCatalog} from './calls/voice-paths.mjs';
+import {openReferenceLibrary} from './calls/voice-import.mjs';
 import {rvcCatalog,rvcMenu} from './calls/rvc-settings.mjs';
 import {canConvert} from './calls/live-vc-worker.mjs';
 import {callRanges} from './calls/call-options.mjs';
@@ -26,12 +30,12 @@ import { join } from 'node:path';
 
 // The only stdout reader is the GUI. No message text or exception bodies are logged.
 const emit=(type,extra={})=>process.stdout.write(JSON.stringify({type,...extra})+'\n');
-const key=process.env.OPENAI_API_KEY;
+let key=process.env.OPENAI_API_KEY;
 delete process.env.OPENAI_API_KEY;
 const recall=createRecall();
 let bot, endScan, configure, editMemory, localCall, localBili, disconnect, refreshRvc, active=false, memoryKey, testOnce=false, liveOnce=false;
-const folder=join(process.env.LOCALAPPDATA,'AstraQQ');
-let studio,phone;
+let folder=join(process.env.LOCALAPPDATA,'AstraQQ'),pendingLogin,pendingChoices,confirmBinding=false;
+let studio,phone,voiceLibrary,importVoice;
 const input=createInterface({input:process.stdin,terminal:false});
 const fatal=()=>{emit('failed');setTimeout(()=>process.exit(1),200);};
 process.stdout.on('error',()=>process.exit(0));
@@ -45,15 +49,33 @@ function showQR(link){
   if(new URL(link).origin!=='https://q.qq.com')throw new Error('Unexpected QR host');
   emit('qr',{matrix:matrixOf(link)});
 }
+function offerBinding(login){
+  pendingLogin=login;
+  pendingChoices=null;
+  emit('binding',{login});
+}
 function bind(){
   endScan=startQrConnect({
     onQrDisplayed:showQR, onQrExpired:()=>emit('refresh'),
     onSuccess:items=>{
-      const item=items[0];
-      if(!item?.appId||!item?.appSecret)return emit('badScan');
-      const login={appId:item.appId,appSecret:item.appSecret,userOpenid:item.userOpenid||''};
-      emit('vault',{login});
-      connect(login);
+      const choices=new Map();
+      for(const item of items??[]){
+        const appId=String(item?.appId??'');
+        if(!/^[a-zA-Z0-9_-]{1,64}$/.test(appId)||!item?.appSecret)continue;
+        choices.set(appId,{appId,appSecret:item.appSecret,userOpenid:item.userOpenid||''});
+      }
+      if(!choices.size)return emit('badScan');
+      if(confirmBinding&&choices.size>1){
+        pendingChoices=choices;
+        return emit('chooseBot',{apps:[...choices.keys()]});
+      }
+      const login=choices.values().next().value;
+      if(confirmBinding){
+        offerBinding(login);
+      }else{
+        emit('vault',{login});
+        connect(login);
+      }
     },
     onFailure:()=>emit('badScan')
   },{displayQrCodeToConsole:false});
@@ -68,6 +90,16 @@ function connect(login){
     notify:({qrURL,...visible})=>emit('biliState',{...visible,...(qrURL?{matrix:matrixOf(qrURL)}:{})})
   });
   const ttsVoices=referenceCatalog();
+  const ttsOptions=ttsVoices.map(({id,language})=>({id,language}));
+  importVoice=req=>{
+    const outcome=voiceLibrary.ingest(req,ttsVoices.filter(v=>!v.imported));
+    if(outcome.result==='ok'){
+      const voices=referenceCatalog();
+      ttsOptions.splice(0,ttsOptions.length,...voices.map(({id,language})=>({id,language})));
+      emit('voiceMenu',{voices});
+    }
+    return outcome;
+  };
   const rvc=rvcCatalog();
   // Private one-time panel message. Never add the file catalog to call
   // context, status.json, model instructions or the phone API.
@@ -78,9 +110,12 @@ function connect(login){
   phone=phoneControl({settings:openPhoneSettings(folder,memoryKey,login.appId),probe:probeFixed,
     busy:()=>!!calls?.busy,notify:data=>emit('phoneTunnel',data)});
   void phone.handle({action:'read'});
-  const dialogue=createDialogue({bili,voiceReplies,rvc,canConvert,ttsVoices:ttsVoices.map(({id,language})=>({id,language})),
+  const dialogue=createDialogue({bili,voiceReplies,rvc,canConvert,contextPolicy:contextPolicy(companion),ttsVoices:ttsOptions,
     owner:login.userOpenid,recall,silverVoice:readSilver(folder),frostVoice:readFrost(folder),sugarVoice:readSugar(folder),
-    voiceFactory:hooks=>calls=createCalls({key,...hooks,phoneRoute:phone.route,prewarm:true,onStatus:(phase,url,local,expiresAt)=>{
+    voiceFactory:!key?undefined:hooks=>calls=createCalls({key,...hooks,phoneRoute:phone.route,prewarm:true,
+      companionName:companion.name,avatar:()=>loadAvatar(undefined,companion.avatar),
+      ...(!companion.legacy?{artwork:()=>null}:{}),
+      onStatus:(phase,url,local,expiresAt)=>{
       if(phase==='opening')voiceReplies.call(true);
       if(['ended','expired','failed'].includes(phase))voiceReplies.call(false);
       // Only the panel's private pipe receives the loopback capability.
@@ -137,6 +172,17 @@ input.on('line',async line=>{
     if(line.length>100000)return;
     let item;
     try{item=JSON.parse(line);}catch{return;}
+    if(item?.type==='selectBot'&&pendingChoices){
+      const login=pendingChoices.get(item.appId);
+      if(login)offerBinding(login);
+      return;
+    }
+    if(item?.type==='confirmBinding'&&pendingLogin){
+      const login=pendingLogin;
+      pendingLogin=null;
+      if(item.accepted===true)connect(login);
+      return;
+    }
     if(item?.type==='memory'){
       if(!Number.isSafeInteger(item.request)||item.request<1)return;
       let response;
@@ -145,6 +191,16 @@ input.on('line',async line=>{
       return;
     }
     if(line.length>8192)return;
+    if(item?.type==='import'){
+      if(!Number.isSafeInteger(item.request)||item.request<1||!['preview','apply'].includes(item.action))return;
+      let response;
+      try{
+        if(item.kind==='memory')response=editMemory?.(item);
+        if(item.kind==='voice')response=importVoice?.(item);
+      }catch{response={result:'file'};}
+      emit('importResult',{request:item.request,...(response??{result:'offline'})});
+      return;
+    }
     if(item?.type==='phoneTunnel'){
       if(phone)await phone.handle(item);
       else emit('phoneTunnel',{result:'offline'});
@@ -179,11 +235,21 @@ input.on('line',async line=>{
   active=true;
   const config=JSON.parse(line);
   const {login}=config;
+  try{
+    installCompanion(config.profile);
+    folder=profileDir(folder,companion.id);
+    voiceLibrary=openReferenceLibrary(folder);
+    installReferenceLibrary(voiceLibrary);
+    confirmBinding=config.confirmBinding===true;
+    if(config.openaiKey!==undefined)key=config.openaiKey;
+    if(typeof key!=='string'&&key!=null||key&&!/^[\x21-\x7e]{1,4096}$/.test(key))throw Error('credential');
+    configureProvider(config.customKey);
+  }catch{return emit('invalidProfile');}
   memoryKey=Buffer.from(config.memoryKey,'base64');
   if(memoryKey.length!==32)return emit('memoryError');
   liveOnce=config.liveOnce===true&&!!login?.userOpenid;
   testOnce=!liveOnce&&config.testOnce===true && !!login?.userOpenid;
-  if(!key)return emit('noKey');
+  if(!key&&companion.protocol==='openai')return emit('noKey');
   await recall.warm();
   if(login?.appId&&login?.appSecret) connect(login); else bind();
 });

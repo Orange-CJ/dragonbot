@@ -6,7 +6,7 @@ import {voiceCommand,hasCallLink,fallback,inviteText,recordingMode,callMode,came
 import {callCandidate,mentionsCall,decision,acceptsCall,cancelsInvite} from '../calls/call-skill.mjs';
 import {randomInt} from 'node:crypto';
 import {browseTopics,browseQuery,reserveLookup,shareKey} from '../search/discover.mjs';
-import {model} from './model.mjs';
+import {companion} from '../companion.mjs';
 import {ExaError} from '../search/exa.mjs';
 import {createContext,readDigest,tailStart} from '../memory/context.mjs';
 import {createMemoryEditor} from '../memory/editor.mjs';
@@ -353,7 +353,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       ...memory.stats(session,data?.digest),retrieval:recall.mode,hits:lastHits,turns:data?.turns?.length??0,proactive:!!data?.enabled,waiting:!!data?.waiting,pushed:data?.pushed??0,pushLimit:outreach.limit,
       browsePreference:data?.browseEnabled!==false,browseEnabled:!!data&&browsing(data),browsed:data?.browsed??0,browseLimit:outreach.lookups,
       ...(bili&&data?{biliEnabled:biliOptions(data).enabled,biliSharing:biliOptions(data).sharing,biliReplies:biliOptions(data).replies,biliComments:biliOptions(data).comments,biliCount:data.biliLog?.length||0}:{}),
-      ...callPreferences(),...callOptions(data,ttsVoices),autoRecord:recordingMode(data?.autoRecord),
+      chatModel:companion.model,callAvailable:!!voice,...callPreferences(),...callOptions(data,ttsVoices),autoRecord:recordingMode(data?.autoRecord),
       ...rvcState(),
       qqVoice:qqVoiceOn(),qqVoiceCaption:withCaption(),qqVoiceReady:voiceReady(),qqVoiceIssue,qqVoicePhase:voiceReplies?.phase??'off',
       voiceChoice:effectiveVoice(data,...profiles),hasSilver:!!silverVoice,hasFrost:!!frostVoice,hasSugar:!!sugarVoice,
@@ -378,7 +378,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
         storage.save(next);
       }catch{return 'storage';}
       data=next;lastHits=0;privacyVersion++;
-      if(!change.notes){
+      if(!change.notes||change.turns||change.digest||change.callSummary){
         if(change.turns)session=change.turns.slice();
         callQuestion=null;lastLinks=[];publishSources([]);
         memory.reset();
@@ -405,6 +405,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
     else if(name==='webMode'&&['auto','manual','off'].includes(value)){
       webPlan(next,'/联网 '+({auto:'开',manual:'手动',off:'关'})[value],false);
     }else if(name==='searchEngine'&&['Exa','OpenAI'].includes(value)){
+      if(companion.protocol!=='openai'&&value==='OpenAI')return 'invalid';
       webPlan(next,'/搜索引擎 '+value,false);
     }else if(name==='voiceChoice'&&canUseVoice(value,...profiles)){
       next.voiceChoice=value;
@@ -434,6 +435,15 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       if(!Array.isArray(loaded.pendingCalls))loaded.pendingCalls=[];
       restoreFollowUps(loaded,now());
       data=loaded;
+      // A compatible model does not implicitly turn on an external search
+      // service. Remember the previous mode when switching providers.
+      const compatible=companion.protocol!=='openai';
+      if(compatible!==!!data.compatibleSearch){
+        const prior=data.webMode??'auto';
+        data.webMode=data.alternateWebMode??(compatible?'off':'auto');
+        data.alternateWebMode=prior;
+        data.compatibleSearch=compatible;
+      }
       // Migrate the selected engine once. A later explicit switch sticks.
       if(exa&&readExa&&data.searchEngine==null)data.searchEngine='exa';
       session=savedTurns(data.turns); // Existing v2 vaults without turns start empty.
@@ -703,6 +713,10 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
     // Only the next verified owner message may accept a recent question.
     // QQ puts the quoted message in msgElements on type 103.
     const quoted=msg.msgType===103||msg.refMsgIdx||msg.messageReference||msg.message_reference;
+    if(!voice&&!images.length&&!quoted&&voiceCommand(text)){
+      await reply(msg,'这个角色还没配置 OpenAI 通话密钥，请在电脑的「伙伴管理」中设置。',{version,connection});
+      state('online');return;
+    }
     const plain=!!voice&&!images.length&&!msg.attachments?.length&&!quoted;
     if(plain){
       let action=voiceCommand(text);
@@ -729,8 +743,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       text==='/上下文'?describeContext()+'\n按输入用量整理，保留最新的完整问答。发 /摘要 查看整理结果，/清空 会清除原话和摘要，保留长期记忆。':
       text==='/摘要'?showSummaries():
       text==='/连发 测试'||text==='/连发测试'?preview:
-      text==='/帮助'||text==='/help'?help:
-      text==='/状态'||text==='/status'?'Astra 在线 · '+model+'\n本次连接已调用 '+calls+' 次，共 '+tokens+' tokens。\n自然连发'+(multiEnabled(data)?'已开':'已关')+' · 已回复 '+handled+' 轮，共 '+bubbles+' 条。\n'+webSummary(data,searches)+'本次用 Exa 搜了 '+exaCalls+' 次。\n'+describeContext()+'\n记忆检索 · '+recall.mode+'，上次选中 '+lastHits+' 条。\n'+describe(data,now()):
+      text==='/帮助'||text==='/help'?(companion.legacy?help:help.replace(/^.*?。/,()=>introduction())):
+      text==='/状态'||text==='/status'?companion.name+' 在线 · '+companion.model+'\n本次连接已调用 '+calls+' 次，共 '+tokens+' tokens。\n自然连发'+(multiEnabled(data)?'已开':'已关')+' · 已回复 '+handled+' 轮，共 '+bubbles+' 条。\n'+webSummary(data,searches)+'本次用 Exa 搜了 '+exaCalls+' 次。\n'+describeContext()+'\n记忆检索 · '+recall.mode+'，上次选中 '+lastHits+' 条。\n'+describe(data,now()):
       web.local??multiCommand(data,text)??command(data,text,now(),clear);
     if(local===null&&text.startsWith('/回忆')){
       const query=text.slice(3).trim();
@@ -813,7 +827,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       if(fault)return state('memoryError');
       const problem=e instanceof ExaError?(
         e.reason==='private'?unsafeSearch:
-        ['limit','cooldown'].includes(e.reason)?'Exa 这会儿限流了。晚点再查，或者发 /搜索引擎 OpenAI 切回去。':
+        ['limit','cooldown'].includes(e.reason)?(companion.protocol==='openai'?'Exa 这会儿限流了。晚点再查，或者发 /搜索引擎 OpenAI 切回去。':'Exa 暂时限流了，晚点再查吧。'):
         e.reason==='timeout'?'Exa 这次查得有点久，先不瞎猜。':'这次没能从 Exa 拿到资料，普通聊天照常。'):
         e.http===401?'API 密钥不可用，请更新后再重启。':
         e.quota?'API 额度不足，请检查 API 账单。':

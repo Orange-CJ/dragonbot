@@ -116,7 +116,7 @@ export const cameraMode=value=>value===undefined||value==='on'?'on':value==='inv
 export const cameraOn=(mode,video)=>mode==='on'||(mode==='invite'&&video===true);
 
 export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefault=()=>'off',onCommit=()=>{},onStatus=()=>{},delegate,translate,
-  provider=connectLive,expose=tunnel,verify=verifyOrigin,phoneRoute=()=>null,now=Date.now,artwork=loadArtwork,avatar=loadAvatar,desktopPort=desktopCallPort,
+  companionName,provider=connectLive,expose=tunnel,verify=verifyOrigin,phoneRoute=()=>null,now=Date.now,artwork=loadArtwork,avatar=loadAvatar,desktopPort=desktopCallPort,
   available=canSpeak,speech=openSpeech,converterAvailable=canConvert,converter=openConverter,makeConversation=conversation,prewarm=false,
   inviteLifetime,maxDuration,callTuning=()=>defaults,conversionSettings=()=>undefined,previewVoice=()=>undefined,heartbeat=38000}){
   let current=null,lastAttempt=-Infinity;
@@ -330,7 +330,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       end(res,200);
       return setTimeout(()=>{if(active(c))stop();},120).unref();
     }
-    if(path==='/api/check')return end(res,200,{remaining:c.deadline-now(),duration:c.duration,topics:c.topics,video:c.video,...(c.desktop?{desktop:true}:{}),
+    if(path==='/api/check')return end(res,200,{...(companionName?{companionName}:{}),remaining:c.deadline-now(),duration:c.duration,topics:c.topics,video:c.video,...(c.desktop?{desktop:true}:{}),
       ...(c.avatar?{avatar:{decisions:c.avatar.decisions===true,...(c.avatar.settings?{
         kind:c.avatar.kind??'langcore',custom:c.avatar.custom===true,settings:renderProfile(c.avatar.settings),specials:enabledSpecials(c.avatar.settings)}: {})}}:{}),
       autoRecord:suggestedRecording(),autoCamera:settings(c).autoCamera,

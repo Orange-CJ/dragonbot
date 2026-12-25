@@ -71,6 +71,11 @@ export function readVoicePaths(root = localRoot) {
   };
 }
 export const voicePaths = Object.freeze(readVoicePaths());
+let library;
+export function installReferenceLibrary(next){
+  if(library)throw Error('library already active');
+  library=next;
+}
 
 // Only a configured, individually pinned local WAV can be used by a worker.
 // A selected ID is never interpreted as a filename from a caller.
@@ -78,6 +83,7 @@ export function referenceFor(id='iro', paths=voicePaths) {
   if (!paths.ttsHome) return null;
   const entry = id==='iro' ? {id:'iro',name:'Iro',sha256:paths.referenceSha256}
     : paths.referenceVoices?.find(item=>item.id===id);
+  if(!entry&&paths===voicePaths&&library)return library.reference(id);
   if (!entry?.sha256) return null;
   const dir=join(paths.ttsHome,'references');
   const file=join(dir,entry.id+'.wav');
@@ -93,6 +99,8 @@ export function referenceFor(id='iro', paths=voicePaths) {
 }
 
 export function referenceCatalog(paths=voicePaths) {
-  return ['iro',...(paths.referenceVoices??[]).map(v=>v.id)]
+  const shared=['iro',...(paths.referenceVoices??[]).map(v=>v.id)]
     .map(id=>referenceFor(id,paths)).filter(Boolean);
+  if(!library||paths!==voicePaths)return shared;
+  return [...shared,...library.catalog().filter(r=>!shared.some(v=>v.id===r.id))];
 }

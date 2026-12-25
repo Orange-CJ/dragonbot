@@ -97,7 +97,7 @@ function Update-MemoryDraft {
     $uiMemoryUndo.IsEnabled=$dirty -or !$row.id
     $uiMemoryHint.Foreground=if($problem){'#A73E34'}else{'#686B83'}
     $uiMemoryHint.Text=if($problem){'内容超过长度上限，请缩短后再保存。'}
-        elseif($note){'固定后，Astra 不会自动改写这条记忆。请避开隐私和密钥。'}
+        elseif($note){'固定后不会自动改写这条记忆。请避开隐私和密钥。'}
         elseif($turn){'只修改本机上下文，QQ 里的原消息和其他记忆会保留。'}
         elseif($row.id -eq 'previous'){'用于接续她上次主动发来的话。修改后不会重发消息。'}
         else{'修改只影响这份摘要，其他记忆和对话会保留。'}
@@ -130,7 +130,7 @@ function Show-MemoryRow($row){
         $script:memoryDirty=$false
         $uiMemoryEmptyTitle.Text=if($script:memoryFilter){'没找到相关内容'}else{'这里还没有记录'}
         $uiMemoryEmptyText.Text=if($script:memoryFilter){'试试别的关键词，或点「刷新」查看全部。'}
-            elseif($note){'可以先加一条希望 Astra 记住的事。'}
+            elseif($note){'可以先加一条希望她记住的事。'}
             elseif($turn){'这里会显示保留下来的 QQ 对话和通话文字。'}
             else{'较早的对话整理成摘要后，或者有通话回忆时，会出现在这里。'}
     }
@@ -156,7 +156,7 @@ function Show-MemoryPage($data){
             $preview=if($row.user){$row.user}else{$row.text}
             if($row.user -and $script:memoryFilter -and $preview.IndexOf($script:memoryFilter,[StringComparison]::OrdinalIgnoreCase) -lt 0){
                 $preview=$row.assistant
-                $title+='  ·  Astra'
+                $title+='  ·  '+$uiMemoryReplyLabelText.Text
             }
             $preview=($preview -replace '\s+',' ').Trim()
             $i=$uiMemoryList.Items.Add([pscustomobject]@{Title=$title;Preview=$preview})

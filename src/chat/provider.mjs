@@ -1,0 +1,155 @@
+import {companion,defaultModel,modelId,officialEndpoint,parseCompanion} from '../companion.mjs';
+import {roughText} from '../memory/context.mjs';
+
+function headers(secret){
+  if(secret&&(typeof secret!=='string'||!/^[\x21-\x7e]{1,4096}$/.test(secret)))throw Error('credential');
+  return {'Content-Type':'application/json',...(secret?{Authorization:'Bearer '+secret}:{})};
+}
+function fail(resp,error){
+  const e=new Error('api');e.http=resp.status;
+  if(['context_length_exceeded','too_many_input_tokens','array_above_max_length'].includes(error?.code))e.code=error.code;
+  if(resp.status===429)e.quota=['insufficient_quota','credit_balance_exhausted','billing_hard_limit_reached'].includes(error?.code);
+  throw e;
+}
+async function readJson(resp){
+  if(!resp.body?.getReader)return resp.json();
+  const reader=resp.body.getReader(),chunks=[];
+  let bytes=0;
+  try{
+    for(;;){
+      const {done,value}=await reader.read();
+      if(done)break;
+      if((bytes+=value.length)>8*1024*1024)throw Error('response size');
+      chunks.push(value);
+    }
+  }catch(e){await reader.cancel().catch(()=>{});throw e;}
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+function portableInput(input){
+  if(typeof input==='string')return [{role:'user',content:input}];
+  return input.map(msg=>!Array.isArray(msg.content)?msg:{...msg,content:msg.content.map(
+    ({prompt_cache_breakpoint,...part})=>part)});
+}
+function asMessages(input,format){
+  const system=[],messages=[];
+  for(const {role,content} of input){
+    if(role==='developer'||role==='system'){
+      system.push(typeof content==='string'?content:content.map(c=>c.text).join('\n'));continue;
+    }
+    if(typeof content==='string')messages.push({role,content});
+    else if(content.every(c=>c.type!=='input_image'))messages.push({role,content:content.map(c=>c.text).join('')});
+    else messages.push({role,content:content.map(c=>c.type==='input_image'?
+      {type:'image_url',image_url:{url:c.image_url,...(c.detail?{detail:c.detail}:{})}}:{type:'text',text:c.text})});
+  }
+  if(format?.schema)system.push(jsonRule(format));
+  if(system.length)messages.unshift({role:'system',content:system.join('\n\n')});
+  return messages;
+}
+function jsonRule(format){
+  return '只返回一个符合下列 JSON Schema 的 JSON 对象，不附带分析或 Markdown。可选内容没有时填空字符串、空数组、false 或 0。\n'+JSON.stringify(format.schema);
+}
+function normalizeReply(text,format){
+  if(typeof text!=='string')return '';
+  text=text.trim().replace(/^<think>[\s\S]*?<\/think>\s*/i,'').replace(/^`{3}(?:json)?\s*([\s\S]*?)\s*`{3}$/i,'$1').trim();
+  if(!format?.schema||!text)return text;
+  try{
+    const obj=JSON.parse(text);
+    if(typeof obj!=='string')return text;
+    text=obj;
+  }catch{}
+  // Plain conversation is useful on small models without structured outputs.
+  // Never turn prose into a command, a memory write, or a public comment.
+  if(['chat_reply','picture_reply'].includes(format.name)&&!/^[\[{<]/.test(text))return JSON.stringify({out:text});
+  return text;
+}
+function fromChat(result,format){
+  const choice=result.choices?.[0],msg=choice?.message;
+  if(!msg||msg.tool_calls?.length)throw Error('provider response');
+  const raw=Array.isArray(msg.content)?msg.content.map(c=>c.text||'').join(''):msg.content;
+  const text=normalizeReply(raw,format);
+  const usage=result.usage||{};
+  return {status:choice.finish_reason==='length'?'incomplete':'completed',
+    output:[{type:'message',content:[msg.refusal?{type:'refusal',refusal:msg.refusal}:{type:'output_text',text}]}],
+    usage:{total_tokens:usage.total_tokens??(usage.prompt_tokens||0)+(usage.completion_tokens||0),
+      input_tokens:usage.prompt_tokens,input_tokens_details:usage.prompt_tokens_details}};
+}
+function localCount(payload){
+  const text=JSON.stringify(payload,(key,value)=>key==='image_url'?'':value);
+  const images=portableInput(payload.input).flatMap(m=>Array.isArray(m.content)?m.content:[]).filter(c=>c.type==='input_image').length;
+  return {input_tokens:Math.ceil(roughText(text)*1.12)+images*1600};
+}
+export function createProvider(profile,customKey='',fetcher=(...args)=>fetch(...args)){
+  const {protocol,model,endpoint}=profile,official=protocol==='openai',chat=protocol==='chat';
+  const standard=official&&model===defaultModel;
+  let simple=false;
+  return async function request(openAIKey,payload,{count=false,timeout=85000,signal}={}){
+    // Provider credentials are never interchangeable, even when one is blank.
+    if(!official&&count)return localCount(payload);
+    if(!official&&payload.tools?.length)throw Error('unsupported search provider');
+    const path=chat?'/chat/completions':'/responses'+(count?'/input_tokens':'');
+    const url=(official?officialEndpoint:endpoint)+path;
+    const opts={method:'POST',redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout),
+      headers:headers(official?openAIKey:customKey)};
+    const format=payload.text?.format;
+    const send=async minimal=>{
+      let body;
+      if(standard)body={model,...(count?{}:{store:false}),reasoning:{effort:'low'},...payload};
+      else{
+        const {prompt_cache_options,reasoning,model:ignored,...rest}=payload;
+        const input=portableInput(payload.input);
+        if(chat){
+          body={model,messages:asMessages(input,format),stream:false};
+          if(!minimal&&format?.schema)body.response_format={type:'json_schema',
+            json_schema:{name:format.name,schema:format.schema,strict:true}};
+        }else{
+          body={...rest,model,input,...(count?{}:{store:false})};
+          if(minimal&&format?.schema){
+            delete body.text;
+            body.input=[{role:'developer',content:jsonRule(format)},...input];
+          }
+        }
+      }
+      const resp=await fetcher(url,{...opts,body:JSON.stringify(body)});
+      if(!resp.ok){
+        const error=(await readJson(resp).catch(()=>null))?.error;
+        if(!official&&!minimal&&format?.schema&&[400,422].includes(resp.status)&&
+           (!error||/response_format|text\.format|json[_ ]?schema|structured output|unsupported.*format/i.test(
+             [error.code,error.param,error.message,error].join(' ')))){
+          const result=await send(true);simple=true;return result;
+        }
+        fail(resp,error);
+      }
+      const result=await readJson(resp);
+      if(chat)return fromChat(result,format);
+      if(!official){
+        if(!result.output&&typeof result.output_text==='string'){
+          result.output=[{type:'message',content:[{type:'output_text',text:result.output_text}]}];
+        }
+        if(!result.status&&Array.isArray(result.output))result.status='completed';
+        for(const entry of result.output||[]){
+          if(entry.type==='message'&&entry.content?.length===1&&entry.content[0].text)
+            entry.content[0].text=normalizeReply(entry.content[0].text,format);
+        }
+      }
+      return result;
+    };
+    return send(simple);
+  };
+}
+let transport;
+export function configureProvider(customKey){
+  if(transport)throw Error('provider already configured');
+  transport=createProvider(companion,customKey);
+}
+export function request(...args){
+  return (transport??createProvider(companion))(...args);
+}
+export async function listModels(settings,credential,fetcher=fetch){
+  const profile=parseCompanion({...settings,model:defaultModel});
+  const resp=await fetcher(profile.endpoint+'/models',{headers:headers(credential),
+    redirect:'error',signal:AbortSignal.timeout(12000)});
+  if(!resp.ok)fail(resp);
+  const {data}=await readJson(resp);
+  if(!Array.isArray(data))throw Error('models');
+  return [...new Set(data.map(m=>m?.id).filter(modelId))].sort().slice(0,1500);
+}

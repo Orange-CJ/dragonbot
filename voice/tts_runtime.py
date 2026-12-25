@@ -1,4 +1,5 @@
 """Shared offline model environment for the two call-scoped TTS workers."""
+from pathlib import Path
 import hashlib
 import os
 import re
@@ -8,7 +9,14 @@ def setup(root):
     voice_id = os.environ.pop("ASTRA_REFERENCE_ID", "iro")
     if not re.fullmatch(r"[a-z][a-z0-9_-]{0,30}", voice_id):
         raise RuntimeError("Invalid local reference identifier.")
-    reference = root / "references" / (voice_id + ".wav")
+    private_dir = os.environ.pop("ASTRA_REFERENCE_DIR", "")
+    directory = root / "references"
+    if private_dir:
+        directory = Path(private_dir)
+        if (not re.fullmatch(r"u[0-9a-f]{24}", voice_id) or not directory.is_absolute()
+                or directory.name != "references" or directory.resolve() != directory):
+            raise RuntimeError("Invalid local reference directory.")
+    reference = directory / (voice_id + ".wav")
     expected = os.environ.pop("ASTRA_REFERENCE_SHA256", "")
     if (not expected or reference.resolve() != reference or not reference.is_file()
             or reference.stat().st_size > 32 * 1024 * 1024

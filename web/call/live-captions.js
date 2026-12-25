@@ -3,6 +3,7 @@
 // History belongs to this page and this call only. The recorder gets a short
 // live caption of its own, independent of where the listener is reading.
 window.AstraCaptions=function(){
+  const companion=()=>document.body?.dataset?.companion||'Astra';
   const el=id=>document.getElementById(id);
   const shell=el('captions'),scroll=el('captionScroll'),list=el('captionText');
   const latest=el('captionLatest'),expand=el('captionExpand');
@@ -100,7 +101,7 @@ window.AstraCaptions=function(){
     if(!input&&e.type!=='session.output_transcript.delta')return;
     const text=clean(e.delta);
     if(!text)return;
-    const who=input?'你':'Astra';
+    const who=input?'你':companion();
     if(typeof e.event_id==='string'&&e.event_id&&e.event_id.length<=160){
       const id=who+e.event_id;
       if(seen.has(id))return;
@@ -151,7 +152,7 @@ window.AstraCaptions=function(){
       // sentence together without losing the identity of either clip.
       const continuing=tail?.kind==='phrase'&&Date.now()-tail.at<6000&&
         tail.text.length<160&&/[，、：,;；:]\s*$/u.test(tail.text);
-      row=continuing?tail:startRow('Astra','phrase');
+      row=continuing?tail:startRow(companion(),'phrase');
       row.parts??=new Map();
       segments.set(id,row);
       if(segments.size>8)segments.delete(segments.keys().next().value);

@@ -4,6 +4,20 @@ const mode=()=>document.body.dataset.mode;
 const show=(id,on)=>{$(id).hidden=!on;};
 const say=(id,text)=>{$(id).textContent=text;};
 const statusLine=text=>say('status',text);
+let displayName='Astra';
+function labelCompanion(name){
+  if(typeof name!=='string'||!name.trim()||name.length>24||name==='Astra')return;
+  displayName=name;
+  document.body.dataset.companion=name;
+  document.title=name+' · 语音与视频';
+  for(const node of document.querySelectorAll('h1,.callName'))node.textContent=name;
+  for(const node of document.querySelectorAll('[title],[aria-description]')){
+    for(const attr of ['title','aria-description']){
+      const value=node.getAttribute(attr);
+      if(value?.includes('Astra'))node.setAttribute(attr,value.replaceAll('Astra',()=>name));
+    }
+  }
+}
 let desktop=false,fallback='想再聊，回 QQ 说「打个电话」就好。';
 const pad=n=>String(n).padStart(2,'0');
 const stamp=ms=>{
@@ -170,7 +184,7 @@ function watchQuiet(){
 }
 function syncTopics(){
   $('topics').setAttribute('aria-checked',String(topics.enabled));
-  $('topics').title=topics.paused?'已按你的要求暂停搭话，点此恢复':'允许 Astra 在安静时主动聊一句';
+  $('topics').title=topics.paused?'已按你的要求暂停搭话，点此恢复':'允许 '+displayName+' 在安静时主动聊一句';
   say('topicsLabel',topics.paused?'已暂停':'主动搭话');
   watchQuiet();
 }
@@ -325,7 +339,7 @@ function clearPreview(){
   v.pause();v.srcObject=null;delete v.dataset.facing;
   delete $('viewfinder').dataset.source;
   document.body.dataset.video='off';show('viewfinder',false);
-  if(desktop)document.title='Astra · 语音通话';
+  if(desktop)document.title=displayName+' · 语音通话';
 }
 function stopCamera(reason='',silent=false,keepPicker=false){
   if(!keepPicker){
@@ -404,7 +418,7 @@ async function openVideo(kind,desired=lens,flip=false){
     sharePreview?.use(screen?track:null);
     show('viewfinder',true);
     recorder?.sourceChanged();
-    if(desktop)document.title=screen?'正在共享屏幕 · Astra':'Astra · 视频通话';
+    if(desktop)document.title=screen?'正在共享屏幕 · '+displayName:displayName+' · 视频通话';
     reportSharing(!track.muted);note();voiceStatus();
     // A backgrounded preview can be paused independently of WebRTC.
     view.play().catch(()=>{
@@ -1126,13 +1140,13 @@ function desktopLayout(lifetime){
   desktop=true;
   sharePreview=window.AstraSharePreview();
   document.body.dataset.device='desktop';
-  document.title=cameraDefault?'Astra · 视频通话':'Astra · 语音通话';
+  document.title=cameraDefault?displayName+' · 视频通话':displayName+' · 语音通话';
   fallback='想再聊，回到 Astra 的「通话中心」就好。';
   try{history.replaceState(null,'',location.pathname);}catch{}
   show('flip',false);show('cancelDesktop',true);show('desktopHeading',true);
   say('backgroundHint','切到后台后，已开启的镜头、共享和录制会继续。');
   document.querySelector('#filmStart small').textContent='横屏画面、可见字幕和双方声音';
-  document.querySelector('#soundStart small').textContent='录下你和 Astra 的声音';
+  document.querySelector('#soundStart small').textContent='录下你和 '+displayName+' 的声音';
   // The local listener closing also ends this page, even before the mic opens.
   const closed=()=>{
     if(mode()==='ended')return;
@@ -1148,6 +1162,7 @@ async function init(){
   }
   try{
     const result=await post('check',{token});
+    labelCompanion(result.companionName);
     expiry=Date.now()+result.remaining;
     topics.configure(result.topics);
     $('topics').setAttribute('aria-checked',String(topics.enabled));

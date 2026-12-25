@@ -6,7 +6,7 @@ import {alive, boot, json, panelDir} from './store.mjs';
 import {safeEnv} from './build.mjs';
 
 const work = new Set(['thinking','searching','reading','compressing','viewing','typing','speaking','considering','biliReading']);
-const errors = new Set(['noNode','noDeps','noKey','badLogin','badScan','badVault','blocked','failed','memoryError']);
+const errors = new Set(['noNode','noDeps','noKey','badLogin','badScan','badVault','blocked','failed','memoryError','invalidProfile','duplicateBot']);
 const connected = new Set(['online','answered','sent','testSent',...work]);
 const powershell = () => join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe');
 const flags = ['-NoLogo','-NoProfile','-NonInteractive','-STA','-WindowStyle','Hidden','-Command'];
@@ -22,9 +22,13 @@ export function assertIdle(state) {
 
 export function healthy(state, id, pid, bound = true, running = alive) {
   if (!state || state.pid !== pid || !running(pid)) return false;
+  // An explicitly paused installation has no child to probe. Checking the
+  // release and panel is still necessary. A crashed worker is never 'paused'.
+  if (id !== 'legacy' && state.phase === 'paused' && state.bridgePid === 0)
+    return state.release === id && state.allPaused === true;
   if (id !== 'legacy' && (state.release !== id || !running(state.bridgePid))) return false;
   if (id === 'legacy' && state.release && state.release !== 'legacy') return false;
-  return connected.has(state.phase) || (!bound && ['qr', 'pair'].includes(state.phase));
+  return connected.has(state.phase) || (!bound && ['qr', 'pair', 'chooseBot'].includes(state.phase));
 }
 
 // Older standalone panels predate the cooperative stop signal. Use their
@@ -78,7 +82,7 @@ export function windowsHost(paths) {
         const s = json(status);
         if (!alive(s.pid) || s.phase === 'stopped') return null;
         const {pid,bridgePid,phase,callPhase,biliPhase,release,busy,updated} = s;
-        return {pid,bridgePid,phase,callPhase,biliPhase,release,busy,updated};
+        return {pid,bridgePid,phase,callPhase,biliPhase,release,busy,updated,allPaused:s.allPaused===true};
       } catch { await wait(80); }
     }
     throw Error('暂时读不到面板状态，未执行切换');

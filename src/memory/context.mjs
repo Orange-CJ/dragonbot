@@ -119,8 +119,8 @@ export function createContext({policy=limits,count,summarize,now=Date.now}={}){
     const view=()=>({...ctx,summary:digest?.text||''});
     let tried=false;
     function temporary(){
-      const budget=Math.max(1,boundary*0.8-overhead);
-      const at=tailStart(turns,budget,'ceiling');
+      const budget=Math.max(1,boundary*0.8-(policy.estimated?Math.min(overhead,boundary*0.35):overhead));
+      const at=tailStart(turns,budget,policy.estimated?'tokens':'ceiling');
       turns=turns.slice(at);
       metrics.temporary=true;
     }

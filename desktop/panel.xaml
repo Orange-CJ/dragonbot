@@ -346,6 +346,18 @@
         </Viewbox>
         <TextBlock Text="Astra QQ" FontFamily="Segoe UI Variable Text" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center" Margin="8,0,0,0"/>
       </StackPanel>
+      <Button Name="CompanionHub" Style="{StaticResource Tool}" VerticalAlignment="Top" HorizontalAlignment="Left"
+              Margin="146,10,0,0" Height="32" Foreground="#60529F" Background="#CAFFFFFF" BorderBrush="#DCD8EF"
+              Padding="11,3" AutomationProperties.Name="伙伴管理" ToolTip="管理多个 QQ 机器人、模型和密钥">
+        <StackPanel Orientation="Horizontal">
+          <Viewbox Width="16" Height="16" Margin="0,0,6,0">
+            <Canvas Width="24" Height="24">
+              <Path Data="M12 8 A4 4 0 1 1 4 8 A4 4 0 1 1 12 8 M1 20 Q1 14 8 14 Q15 14 15 20 M15 5 C20 5 20 11 15 11 M17 14 Q22 14 22 20" Stroke="#6756BC" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeThickness="1.9"/>
+            </Canvas>
+          </Viewbox>
+          <TextBlock Name="CompanionHubLabel" VerticalAlignment="Center" Text="伙伴管理"/>
+        </StackPanel>
+      </Button>
       <Border Name="CapBase" CornerRadius="8" VerticalAlignment="Top" HorizontalAlignment="Right" Margin="0,8,7,0">
         <StackPanel Name="Caps" Orientation="Horizontal">
         <Button Name="Minimize" Style="{StaticResource Caption}" ToolTip="最小化到托盘" AutomationProperties.Name="最小化到托盘"><Viewbox Width="17" Height="17" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M4 12 H20" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.55"/></Canvas></Viewbox></Button>
@@ -356,7 +368,7 @@
       </Border>
       <StackPanel Name="Intro" Margin="32,21,0,0" VerticalAlignment="Center" HorizontalAlignment="Left" IsHitTestVisible="False">
         <StackPanel Orientation="Horizontal">
-          <TextBlock Name="Wordmark" Text="Astra" FontFamily="Georgia" FontSize="46" VerticalAlignment="Center" Margin="-2,0,0,0" TextOptions.TextFormattingMode="Ideal"/>
+          <TextBlock Name="Wordmark" MaxWidth="235" TextTrimming="CharacterEllipsis" Text="Astra" FontFamily="Georgia" FontSize="46" VerticalAlignment="Center" Margin="-2,0,0,0" TextOptions.TextFormattingMode="Ideal"/>
           <Border Name="Badge" Margin="11,9,0,0" BorderThickness="1" BorderBrush="#CCDCD7ED" Background="#BFFFFFFF" VerticalAlignment="Center" CornerRadius="14" Padding="9,4">
             <StackPanel Orientation="Horizontal">
               <Ellipse Name="Dot" Fill="#FECC82" Width="7" Height="7" VerticalAlignment="Center" Margin="0,1,7,0"/>
@@ -366,7 +378,7 @@
         </StackPanel>
         <TextBlock Name="Greeting" Margin="1,9,0,0" Foreground="#43405B" Text="正在准备 QQ 连接…" FontSize="15" TextTrimming="CharacterEllipsis" MaxWidth="211" TextWrapping="Wrap" LineHeight="21" MaxHeight="43" HorizontalAlignment="Left"/>
         <StackPanel Name="Meta" Orientation="Horizontal" Margin="1,21,0,0" TextElement.Foreground="#58586F" TextElement.FontSize="12.5">
-          <Viewbox Width="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M6 5 H18 Q19 5 19 6 V18 Q19 19 18 19 H6 Q5 19 5 18 V6 Q5 5 6 5 Z M9 9 H15 V15 H9 Z M9 2 V5 M15 2 V5 M9 19 V22 M15 19 V22 M2 9 H5 M2 15 H5 M19 9 H22 M19 15 H22" Stroke="#58586F" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.65"/></Canvas></Viewbox><TextBlock Text="GPT-6.3 Astra" VerticalAlignment="Center"/>
+          <Viewbox Width="15" Height="15" Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M6 5 H18 Q19 5 19 6 V18 Q19 19 18 19 H6 Q5 19 5 18 V6 Q5 5 6 5 Z M9 9 H15 V15 H9 Z M9 2 V5 M15 2 V5 M9 19 V22 M15 19 V22 M2 9 H5 M2 15 H5 M19 9 H22 M19 15 H22" Stroke="#58586F" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.65"/></Canvas></Viewbox><TextBlock Name="ChatModelName" MaxWidth="170" TextTrimming="CharacterEllipsis" Text="GPT-6.3 Astra" VerticalAlignment="Center"/>
           <Border Background="#C1BFD2" Width="1" Height="11" Margin="10,0"/>
           <Viewbox Width="15" Height="15" Margin="0,0,5,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M7 10 V7 A5 5 0 0 1 17 7 V10 M6 10 H18 Q20 10 20 12 V19 Q20 21 18 21 H6 Q4 21 4 19 V12 Q4 10 6 10 Z M12 14 V17" Stroke="#58586F" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.7"/></Canvas></Viewbox><TextBlock Text="仅本人私聊" VerticalAlignment="Center"/>
         </StackPanel>
@@ -545,6 +557,7 @@
               </StackPanel>
             </Border>
             <Button Name="MemoryAdd" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="＋ 新增" Padding="12,5" Foreground="#6756BC" Margin="8,0,0,0"/>
+            <Button Name="MemoryImport" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="导入" Padding="11,5" Margin="8,0,0,0" ToolTip="选择 Astra v2 JSON，或每行一条记忆的 TXT、Markdown 文件。预览后合并。"/>
             <Button Name="MemoryRefresh" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="刷新" ToolTip="清除搜索，读取最新记忆" Padding="12,5" Margin="8,0,0,0"/>
             <Border Style="{StaticResource MemoryBox}" Background="White" Margin="14,0,0,0">
               <DockPanel>
@@ -607,7 +620,7 @@
                   <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="46"/><RowDefinition Height="35"/>
                 </Grid.RowDefinitions>
                 <DockPanel>
-                  <CheckBox Name="MemoryPinned" Content="固定记忆" VerticalAlignment="Center" FontSize="13" Foreground="#6756BC" DockPanel.Dock="Right" ToolTip="固定后，Astra 不会自动改写这一条。"/>
+                  <CheckBox Name="MemoryPinned" Content="固定记忆" VerticalAlignment="Center" FontSize="13" Foreground="#6756BC" DockPanel.Dock="Right" ToolTip="固定后，这条记忆不会自动改写。"/>
                   <TextBlock Name="MemoryTitle" Style="{StaticResource Label}" VerticalAlignment="Center"/>
                 </DockPanel>
                 <DockPanel Grid.Row="1">
@@ -619,10 +632,10 @@
                 </Border>
                 <DockPanel Grid.Row="3" Name="MemoryReplyLabel" Height="29">
                   <TextBlock Name="MemoryReplyLength" Style="{StaticResource Small}" VerticalAlignment="Center" DockPanel.Dock="Right"/>
-                  <TextBlock Text="Astra" Style="{StaticResource Small}" VerticalAlignment="Center"/>
+                  <TextBlock Name="MemoryReplyLabelText" Text="Astra" Style="{StaticResource Small}" VerticalAlignment="Center"/>
                 </DockPanel>
                 <Border Name="MemoryReplyBox" Grid.Row="4" Style="{StaticResource MemoryBox}" Height="91">
-                  <TextBox Name="MemoryReply" Style="{StaticResource MemoryField}" AutomationProperties.Name="Astra 的原话"/>
+                  <TextBox Name="MemoryReply" Style="{StaticResource MemoryField}" AutomationProperties.Name="伙伴的原话"/>
                 </Border>
                 <TextBlock Name="MemoryHint" Grid.Row="5" FontSize="12" Style="{StaticResource Small}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
                 <DockPanel Grid.Row="6" LastChildFill="False">
@@ -721,6 +734,221 @@
             <StackPanel Name="Sources"/>
           </Border>
         </StackPanel>
+        <Grid Name="CompanionsView" Height="432" Visibility="Collapsed">
+          <Grid.Resources>
+            <Style x:Key="FieldShell" TargetType="Border">
+              <Setter Property="CornerRadius" Value="8"/>
+              <Setter Property="BorderThickness" Value="1"/>
+              <Setter Property="BorderBrush" Value="#DEDFED"/>
+              <Setter Property="Background" Value="#F8F8FC"/>
+              <Style.Triggers>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                  <Setter Property="Background" Value="White"/>
+                  <Setter Property="BorderBrush" Value="#9182D6"/>
+                </Trigger>
+              </Style.Triggers>
+            </Style>
+            <Style x:Key="Entry" TargetType="TextBox">
+              <Setter Property="BorderThickness" Value="0"/>
+              <Setter Property="Background" Value="Transparent"/>
+              <Setter Property="Padding" Value="9,5"/>
+              <Setter Property="VerticalContentAlignment" Value="Center"/>
+              <Setter Property="Foreground" Value="#373955"/>
+              <Setter Property="FontSize" Value="13"/>
+            </Style>
+            <Style x:Key="SecretEntry" TargetType="PasswordBox">
+              <Setter Property="BorderThickness" Value="0"/>
+              <Setter Property="Background" Value="Transparent"/>
+              <Setter Property="VerticalContentAlignment" Value="Center"/>
+              <Setter Property="MaxLength" Value="4096"/>
+              <Setter Property="Padding" Value="9,5"/>
+              <Setter Property="FontSize" Value="13"/>
+            </Style>
+            <Style x:Key="SectionText" TargetType="TextBlock" BasedOn="{StaticResource Small}">
+              <Setter Property="Foreground" Value="#464961"/>
+              <Setter Property="Margin" Value="0,11,0,6"/>
+            </Style>
+            <Style x:Key="FormCheck" TargetType="CheckBox">
+              <Setter Property="Foreground" Value="#555972"/>
+              <Setter Property="VerticalAlignment" Value="Center"/>
+              <Setter Property="FontSize" Value="12"/>
+              <Setter Property="VerticalContentAlignment" Value="Center"/>
+            </Style>
+          </Grid.Resources>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="188"/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <Border Style="{StaticResource Card}">
+            <DockPanel Margin="10,13,10,11">
+              <TextBlock Name="CompanionCount" Text="我的伙伴" Style="{StaticResource Label}" Margin="7,2,0,12" DockPanel.Dock="Top"/>
+              <Button Name="CompanionNew" DockPanel.Dock="Bottom" Style="{StaticResource Tool}" Foreground="#6854BA" Height="35" Content="＋  添加伙伴" Margin="2,10,2,0" Padding="7,3"/>
+              <ListBox Name="CompanionList" BorderThickness="0" Background="Transparent" AutomationProperties.Name="已有伙伴" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                <ListBox.ItemContainerStyle>
+                  <Style TargetType="ListBoxItem">
+                    <Setter Property="Cursor" Value="Hand"/>
+                    <Setter Property="Template">
+                      <Setter.Value>
+                        <ControlTemplate TargetType="ListBoxItem">
+                          <Border x:Name="Entry" Background="Transparent" CornerRadius="9" Padding="10,7" Margin="0,0,0,4">
+                            <ContentPresenter/>
+                          </Border>
+                          <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Entry" Property="Background" Value="#F5F5FB"/></Trigger>
+                            <Trigger Property="IsSelected" Value="True"><Setter TargetName="Entry" Property="Background" Value="#EEEBFF"/></Trigger>
+                          </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                      </Setter.Value>
+                    </Setter>
+                  </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                  <DataTemplate>
+                    <StackPanel>
+                      <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Foreground="#383453" FontSize="14" TextTrimming="CharacterEllipsis"/>
+                      <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                        <Ellipse Width="7" Height="7" Fill="{Binding Color}" Margin="0,1,7,0"/>
+                        <TextBlock Text="{Binding Status}" Foreground="#646680" FontSize="12"/>
+                      </StackPanel>
+                    </StackPanel>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+            </DockPanel>
+          </Border>
+          <Border Grid.Column="2" Style="{StaticResource Card}">
+            <Grid>
+              <Grid.RowDefinitions><RowDefinition Height="58"/><RowDefinition/><RowDefinition Height="88"/></Grid.RowDefinitions>
+              <DockPanel Margin="16,0" VerticalAlignment="Center">
+                <Border Background="#EFEFF7" CornerRadius="10" Padding="3" HorizontalAlignment="Left" DockPanel.Dock="Left">
+                  <StackPanel Orientation="Horizontal">
+                    <RadioButton Name="CompanionIdentity" GroupName="ProfileSection" Style="{StaticResource Pill}" Content="角色资料" IsChecked="True"/>
+                    <RadioButton Name="CompanionApi" GroupName="ProfileSection" Style="{StaticResource Pill}" Content="模型与密钥"/>
+                  </StackPanel>
+                </Border>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+                  <TextBlock Text="启用" Style="{StaticResource Small}" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                  <CheckBox Name="CompanionEnabled" Style="{StaticResource Switch}" AutomationProperties.Name="启用伙伴" ToolTip="开启后随程序上线，关闭只暂停当前伙伴。"/>
+                </StackPanel>
+                <TextBlock Name="CompanionEditTarget" Margin="14,0" TextTrimming="CharacterEllipsis" Foreground="#6756BC" FontSize="13" VerticalAlignment="Center"/>
+              </DockPanel>
+              <ScrollViewer Grid.Row="1" Name="CompanionScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False" PanningMode="VerticalOnly">
+                <StackPanel Margin="18,0,18,4">
+                  <StackPanel Name="CompanionIdentityForm">
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="164"/><ColumnDefinition Width="14"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource SectionText}" Text="名字" Margin="0,2,0,6"/>
+                        <Border Style="{StaticResource FieldShell}" Height="34"><TextBox Name="CompanionName" Style="{StaticResource Entry}" MaxLength="24" AutomationProperties.Name="伙伴名字"/></Border>
+                      </StackPanel>
+                      <StackPanel Grid.Column="2">
+                        <TextBlock Style="{StaticResource SectionText}" Text="通话形象" Margin="0,2,0,6"/>
+                        <DockPanel>
+                          <Button Name="CompanionReloadAvatar" Style="{StaticResource Plain}" Content="刷新" Padding="9,4,0,4" DockPanel.Dock="Right"/>
+                          <ComboBox Name="CompanionAvatar" Style="{StaticResource CallPicker}" SelectedValuePath="Id" AutomationProperties.Name="通话形象">
+                            <ComboBox.ItemTemplate>
+                              <DataTemplate><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis"/></DataTemplate>
+                            </ComboBox.ItemTemplate>
+                          </ComboBox>
+                        </DockPanel>
+                      </StackPanel>
+                    </Grid>
+                    <DockPanel Margin="0,10,0,5">
+                      <Button Name="CompanionFile" DockPanel.Dock="Right" Style="{StaticResource Plain}" Foreground="#6756BC" Padding="6,0" Content="打开原文件" FontSize="12"/>
+                      <TextBlock Text="聊天人格" Style="{StaticResource SectionText}" Margin="0"/>
+                    </DockPanel>
+                    <Border Style="{StaticResource FieldShell}" Height="92">
+                      <Grid>
+                        <TextBlock Name="CompanionPersonaTip" Margin="11,7" Style="{StaticResource Small}" Foreground="#85859D" IsHitTestVisible="False" Text="描述她的身份、性格和说话习惯。"/>
+                        <TextBox Name="CompanionPersona" Style="{StaticResource Entry}" MaxLength="6000" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="聊天人格"/>
+                      </Grid>
+                    </Border>
+                    <DockPanel Margin="0,10,0,5">
+                      <Button Name="CompanionVoiceFile" DockPanel.Dock="Right" Style="{StaticResource Plain}" Foreground="#6756BC" Padding="6,0" Content="打开原文件" FontSize="12"/>
+                      <TextBlock Text="语音补充设定" Style="{StaticResource SectionText}" Margin="0"/>
+                    </DockPanel>
+                    <Border Style="{StaticResource FieldShell}" Height="55">
+                      <Grid>
+                        <TextBlock Name="CompanionVoiceTip" Margin="11,7" Style="{StaticResource Small}" Foreground="#85859D" Text="可选，例如说慢一点，偶尔开个小玩笑。" IsHitTestVisible="False"/>
+                        <TextBox Name="CompanionVoiceStyle" Style="{StaticResource Entry}" MaxLength="2400" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="语音补充设定"/>
+                      </Grid>
+                    </Border>
+                  </StackPanel>
+                  <StackPanel Name="CompanionApiForm" Visibility="Collapsed">
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="143"/></Grid.ColumnDefinitions>
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource SectionText}" Text="聊天接口" Margin="0,2,0,6"/>
+                        <ComboBox Name="CompanionProtocol" Style="{StaticResource CallPicker}" AutomationProperties.Name="聊天接口" SelectedValuePath="Tag">
+                          <ComboBoxItem Content="OpenAI 官方" Tag="openai"/>
+                          <ComboBoxItem Content="兼容 · Chat Completions" Tag="chat"/>
+                          <ComboBoxItem Content="兼容 · Responses" Tag="responses"/>
+                        </ComboBox>
+                      </StackPanel>
+                      <StackPanel Grid.Column="2">
+                        <TextBlock Style="{StaticResource SectionText}" Text="上下文窗口" Margin="0,2,0,6"/>
+                        <Border Style="{StaticResource FieldShell}" Height="34">
+                          <Grid>
+                            <TextBlock Name="CompanionWindowTip" Style="{StaticResource Small}" VerticalAlignment="Center" Margin="10,0" Text="自动" Foreground="#85859D" IsHitTestVisible="False"/>
+                            <TextBox Name="CompanionWindow" Style="{StaticResource Entry}" AutomationProperties.Name="上下文窗口 token 数" ToolTip="按模型填写，8192 至 2000000 tokens。留空时原版 Astra 沿用原值，其余模型按 32768 估算。"/>
+                          </Grid>
+                        </Border>
+                      </StackPanel>
+                    </Grid>
+                    <StackPanel Name="CompanionEndpointBlock">
+                      <TextBlock Text="接口地址 · Base URL" Style="{StaticResource SectionText}"/>
+                      <Border Height="34" Style="{StaticResource FieldShell}">
+                        <Grid>
+                          <TextBlock Name="CompanionEndpointTip" VerticalAlignment="Center" Margin="10,0" Style="{StaticResource Small}" Foreground="#85859D" Text="例如 http://127.0.0.1:11434/v1" IsHitTestVisible="False"/>
+                          <TextBox Name="CompanionEndpoint" MaxLength="512" Style="{StaticResource Entry}" AutomationProperties.Name="兼容接口地址"/>
+                        </Grid>
+                      </Border>
+                    </StackPanel>
+                    <TextBlock Text="聊天模型 · 可直接输入模型 ID" Style="{StaticResource SectionText}"/>
+                    <DockPanel>
+                      <Button Name="CompanionFetch" DockPanel.Dock="Right" Style="{StaticResource Tool}" Padding="12,3" Margin="9,0,0,0" Content="读取模型" ToolTip="仅向当前地址请求模型列表，不发送对话。"/>
+                      <Border Style="{StaticResource FieldShell}" Height="34">
+                        <DockPanel>
+                          <Button Name="CompanionPick" DockPanel.Dock="Right" Style="{StaticResource Plain}" Padding="12,2" Content="⌄" FontSize="17" AutomationProperties.Name="选择模型"/>
+                          <TextBox Name="CompanionModel" Style="{StaticResource Entry}" MaxLength="180" AutomationProperties.Name="聊天模型 ID"/>
+                        </DockPanel>
+                      </Border>
+                    </DockPanel>
+                    <ListBox Name="CompanionModels" Visibility="Collapsed" BorderBrush="#DFDFED" Margin="0,5,0,0" Padding="3" MaxHeight="134" FontSize="13" AutomationProperties.Name="可选模型"/>
+                    <StackPanel Name="CompanionCustomBlock">
+                      <DockPanel Margin="0,11,0,5">
+                        <CheckBox Name="CompanionCustomClear" DockPanel.Dock="Right" Content="清除已存密钥" Style="{StaticResource FormCheck}"/>
+                        <TextBlock Text="兼容接口 API Key" Style="{StaticResource SectionText}" Margin="0"/>
+                      </DockPanel>
+                      <Border Style="{StaticResource FieldShell}" Height="34">
+                        <Grid>
+                          <TextBlock Name="CompanionCustomTip" Margin="10,0" Style="{StaticResource Small}" Foreground="#85859D" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                          <PasswordBox Name="CompanionCustomKey" Style="{StaticResource SecretEntry}" AutomationProperties.Name="兼容接口密钥"/>
+                        </Grid>
+                      </Border>
+                      <TextBlock Style="{StaticResource Small}" Margin="0,6,0,0" FontSize="12" Text="选定的服务会收到对话、图片、相关记忆和需要处理的通话文字。请确认地址可信。"/>
+                    </StackPanel>
+                    <DockPanel Margin="0,11,0,5">
+                      <CheckBox Name="CompanionOpenClear" DockPanel.Dock="Right" Content="清除已存密钥" Style="{StaticResource FormCheck}"/>
+                      <TextBlock Name="CompanionOpenLabel" Text="OpenAI API Key" Style="{StaticResource SectionText}" Margin="0"/>
+                    </DockPanel>
+                    <Border Style="{StaticResource FieldShell}" Height="34">
+                      <Grid>
+                        <TextBlock Name="CompanionOpenTip" Margin="10,0" Style="{StaticResource Small}" Foreground="#85859D" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                        <PasswordBox Name="CompanionOpenKey" Style="{StaticResource SecretEntry}" AutomationProperties.Name="OpenAI 密钥"/>
+                      </Grid>
+                    </Border>
+                    <CheckBox Name="CompanionUseEnv" Content="没有单独填写时，使用本机的 OPENAI_API_KEY" Style="{StaticResource FormCheck}" Margin="0,10,0,4"/>
+                    <TextBlock Name="CompanionPrivacy" Style="{StaticResource Small}" Margin="0,4,0,0" FontSize="12" Text="密钥由当前 Windows 账户加密保存。原生音视频通话仍使用 GPT-Live 1.2。"/>
+                  </StackPanel>
+                </StackPanel>
+              </ScrollViewer>
+              <DockPanel Grid.Row="2" Margin="17,3,17,12">
+                <TextBlock Name="CompanionMessage" Height="38" FontSize="12" Style="{StaticResource Small}" DockPanel.Dock="Top" AutomationProperties.LiveSetting="Polite"/>
+                <Button Name="CompanionSave" DockPanel.Dock="Right" Style="{StaticResource Primary}" Padding="17,3" Content="保存并应用"/>
+                <Button Name="CompanionCancel" DockPanel.Dock="Right" Style="{StaticResource Plain}" Padding="9,3" Margin="0,0,8,0" Content="还原"/>
+                <Button Name="CompanionUse" Style="{StaticResource Tool}" Padding="13,3" HorizontalAlignment="Left" Content="打开面板"/>
+              </DockPanel>
+            </Grid>
+          </Border>
+        </Grid>
         <StackPanel Name="SettingsView" Visibility="Collapsed">
           <Border Style="{StaticResource Card}">
             <StackPanel>
@@ -764,7 +992,7 @@
               <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center"><Viewbox Width="20" Height="20" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M17 10 A7 7 0 1 1 3 10 A7 7 0 1 1 17 10 M15 15 21 21" Stroke="#777191" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox></StackPanel>
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,7,10,7">
                 <TextBlock Style="{StaticResource Label}" Text="搜索引擎"/>
-                <TextBlock Name="EngineHint" Style="{StaticResource Small}" Text="聊天始终使用 OpenAI" Margin="0,4,0,0"/>
+                <TextBlock Name="EngineHint" Style="{StaticResource Small}" Text="当前伙伴的联网搜索方式" Margin="0,4,0,0"/>
               </StackPanel>
               <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal"><Border CornerRadius="9" Padding="3" Background="#F1F0F7" VerticalAlignment="Center"><StackPanel Orientation="Horizontal"><RadioButton Style="{StaticResource Pill}" Name="EngineExa" GroupName="Engine" Content="Exa" ToolTip="提炼公开检索词交给 Exa，日常只回聊天正文"/><RadioButton Style="{StaticResource Pill}" Name="EngineOpen" GroupName="Engine" Content="OpenAI" ToolTip="用 OpenAI 内置搜索，回复带原文链接，可能额外计费"/></StackPanel></Border></StackPanel>
             </Grid>
@@ -1075,6 +1303,10 @@
           </Border>
           <Border Name="VoiceSettings" Style="{StaticResource Card}" Padding="20,17" Margin="0,14,0,0">
             <StackPanel>
+              <DockPanel Margin="0,0,0,12">
+                <Button Name="VoiceImport" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="＋ 导入声线" Padding="10,5" Foreground="#6756BC" ToolTip="导入你有权使用的 WAV 参考音，仅加入当前伙伴的本地声线库。"/>
+                <TextBlock Style="{StaticResource Small}" Text="本地配音  ·  用一段 1–60 秒的 WAV 作为参考音" VerticalAlignment="Center"/>
+              </DockPanel>
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <Grid Grid.Column="0">
@@ -1288,7 +1520,7 @@
               </StackPanel>
               <StackPanel Margin="0,0,0,10">
                 <TextBlock Text="隐私和费用" Style="{StaticResource Label}" Margin="0,0,0,4"/>
-                <TextBlock FontSize="13" Foreground="#536381" Text="记忆在本机加密。OpenAI 会收到私聊内容、图片和相关记忆。Exa 只接收公开检索词和日期。模型和内置搜索可能计费。" TextWrapping="Wrap" LineHeight="21"/>
+                <TextBlock FontSize="13" Foreground="#536381" Text="记忆在本机加密。所选模型服务会收到私聊内容、图片和相关记忆。Exa 只接收公开检索词和日期。模型和内置搜索可能计费。" TextWrapping="Wrap" LineHeight="21"/>
               </StackPanel>
               <StackPanel Orientation="Horizontal">
                 <Button Name="Manual" Style="{StaticResource Tool}" AutomationProperties.Name="打开完整说明" ><StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M13 4 H20 V11 M20 4 10 14 M9 5 H5 Q3 5 3 7 V19 Q3 21 5 21 H17 Q19 21 19 19 V15" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="打开完整说明"/></StackPanel></Button>
@@ -1302,7 +1534,12 @@
             <Border Name="ConnectGlyph" Background="#EBF0FC" CornerRadius="16" Width="50" Height="50" HorizontalAlignment="Center" Margin="0,0,0,12"><Viewbox Width="26" Height="26" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M9 15 15 9 M13 6 15 4 A4.2 4.2 0 0 1 21 10 L17 14 Q14 17 11 14 M11 18 9 20 A4.2 4.2 0 0 1 3 14 L7 10 Q10 7 13 10" Stroke="#4969CD" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.7"/></Canvas></Viewbox></Border>
             <TextBlock Name="ConnectTitle" TextAlignment="Center" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap" Text="正在连接 QQ"/>
             <Image Name="Qr" Margin="0,8,0,0" Visibility="Collapsed" HorizontalAlignment="Center" Stretch="Fill" RenderOptions.BitmapScalingMode="NearestNeighbor" />
+            <StackPanel Orientation="Horizontal" Name="BindChoices" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,14,0,5">
+              <ComboBox Name="BindBot" Width="260" Style="{StaticResource CallPicker}" AutomationProperties.Name="可绑定的 QQ 机器人"/>
+              <Button Name="BindConfirm" Content="确认绑定" Margin="10,0,0,0" Style="{StaticResource Primary}"/>
+            </StackPanel>
             <TextBlock Name="ConnectHint" TextWrapping="Wrap" Margin="0,9,0,0" HorizontalAlignment="Center" TextAlignment="Center" LineHeight="22" MaxWidth="460" Foreground="#475B78"/>
+            <Button Name="SetupCompanion" Style="{StaticResource Primary}" Visibility="Collapsed" HorizontalAlignment="Center" Height="36" Content="设置模型与密钥" Margin="0,14,0,0"/>
             <Button Name="Repair" Style="{StaticResource Tool}" AutomationProperties.Name="重新扫码" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,12,0,0"><StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M3 3 H9 V9 H3 Z M15 3 H21 V9 H15 Z M3 15 H9 V21 H3 Z M15 15 H18 V18 H21 V21 M15 21 H16 M21 15 H20.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="重新扫码"/></StackPanel></Button>
           </StackPanel>
         </Border>
@@ -1320,5 +1557,45 @@
         </StackPanel>
       </Grid>
     </Border>
+    <Grid Name="ImportShade" Grid.RowSpan="5" Panel.ZIndex="50" Background="#70202039" Visibility="Collapsed"
+          KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle">
+      <Border Style="{StaticResource Card}" Width="478" VerticalAlignment="Center" Padding="24,22">
+        <StackPanel>
+          <TextBlock Name="ImportTitle" FontWeight="SemiBold" FontSize="19" Text="导入记忆" TextTrimming="CharacterEllipsis"/>
+          <TextBlock Name="ImportFile" Margin="0,6,0,15" Foreground="#72758A" FontSize="13" TextTrimming="CharacterEllipsis"/>
+          <Border Background="#F5F4FC" CornerRadius="10" Padding="14,12">
+            <StackPanel>
+              <TextBlock Name="ImportSummary" Foreground="#4C418A" FontWeight="SemiBold" TextWrapping="Wrap"/>
+              <TextBlock Name="ImportDetail" Style="{StaticResource Small}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+              <TextBlock Name="ImportSample" TextWrapping="Wrap" Foreground="#46465C" FontSize="13" Margin="0,10,0,0" LineHeight="20" MaxHeight="80" TextTrimming="CharacterEllipsis"/>
+            </StackPanel>
+          </Border>
+          <Grid Name="ImportFields" Margin="0,16,0,0" Visibility="Collapsed">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition Width="146"/></Grid.ColumnDefinitions>
+            <StackPanel>
+              <TextBlock Text="声线名称" Style="{StaticResource Small}" Margin="0,0,0,6"/>
+              <Border BorderBrush="#DDDDEE" Background="#F9F9FD" BorderThickness="1" CornerRadius="8" Height="36" Padding="10,0">
+                <TextBox Name="ImportName" MaxLength="40" Background="Transparent" BorderThickness="0" VerticalContentAlignment="Center" AutomationProperties.Name="声线名称"/>
+              </Border>
+            </StackPanel>
+            <StackPanel Grid.Column="2">
+              <TextBlock Text="用于" Style="{StaticResource Small}" Margin="0,0,0,6"/>
+              <ComboBox Name="ImportLanguages" Style="{StaticResource CallPicker}" Height="36" SelectedIndex="0" AutomationProperties.Name="可用语言">
+                <ComboBoxItem Tag="both" Content="中文和日语"/>
+                <ComboBoxItem Tag="zh" Content="仅中文"/>
+                <ComboBoxItem Tag="ja" Content="仅日语"/>
+              </ComboBox>
+            </StackPanel>
+          </Grid>
+          <TextBlock Name="ImportHint" Style="{StaticResource Small}" Margin="0,14,0,0" LineHeight="20"/>
+          <TextBlock Name="ImportWarning" Style="{StaticResource Small}" Margin="0,8,0,0" Foreground="#A6403D"/>
+          <DockPanel Margin="0,14,0,0" LastChildFill="False">
+            <Button Name="ImportChoose" Content="重新选择" Style="{StaticResource Plain}" Padding="0,6,8,6" DockPanel.Dock="Left"/>
+            <Button Name="ImportConfirm" Content="确认导入" Style="{StaticResource Primary}" Height="36" MinWidth="106" DockPanel.Dock="Right"/>
+            <Button Name="ImportCancel" Content="取消" Style="{StaticResource Tool}" Height="36" Margin="0,0,10,0" DockPanel.Dock="Right"/>
+          </DockPanel>
+        </StackPanel>
+      </Border>
+    </Grid>
   </Grid>
 </Window>

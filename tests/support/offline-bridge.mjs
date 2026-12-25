@@ -1,0 +1,53 @@
+// Synthetic transport used only by the two-companion integration test.
+import {registerHooks} from 'node:module';
+import {EventEmitter} from 'node:events';
+import {Socket} from 'node:net';
+import {writeFileSync} from 'node:fs';
+import {basename,join} from 'node:path';
+
+const root=process.env.LOCALAPPDATA;
+if(!basename(root||'').startsWith('qq-workers-')||process.env.OPENAI_API_KEY||
+  process.env.ASTRA_QQ_LOCAL!==join(root,'local'))throw Error('fixture only');
+Socket.prototype.connect=function(){throw Error('network disabled');};
+let botId;
+const second=()=>botId==='second';
+class FakeBot extends EventEmitter{
+  constructor({appId}){super();botId=appId;}
+  async start(){
+    this.emit('ready');
+    this.emit('message',{},{
+      kind:'c2c',author:{id:'owner'},content:second()?'岛上下雪了':'你好呀',messageId:botId,
+      replyTarget:{scope:'c2c',targetId:'owner',msgId:botId}
+    });
+  }
+  async send({content}){
+    writeFileSync(join(root,botId+'.reply'),content);
+    return {id:'mock'};
+  }
+  stop(){}
+}
+globalThis.fetch=async(url,opts)=>{
+  const {headers,body}=opts,packet=JSON.parse(body);
+  if(second()){
+    if(url!=='http://localhost:11434/v1/chat/completions'||headers.Authorization!=='Bearer alternate'||
+      packet.model!=='fixture:latest'||!body.includes('小满')||!body.includes('岛上下雪了')||
+      /银龙|Astra|你好呀/.test(body))throw Error('wrong secondary');
+    return Response.json({choices:[{message:{content:'小满回信'}}]});
+  }
+  if(url!=='https://api.openai.com/v1/responses'||headers.Authorization!=='Bearer primary'||
+    !body.includes('你好呀')||/小满|岛上下雪了/.test(body))throw Error('wrong primary');
+  return Response.json({status:'completed',output:[{type:'message',content:[{text:JSON.stringify({out:'主账号回信'})}]}]});
+};
+globalThis.testBot=FakeBot;
+globalThis.testScan=({onSuccess})=>{
+  onSuccess(['first','second'].map(appId=>({appId,appSecret:'mock',userOpenid:'owner'})));
+  return ()=>{};
+};
+registerHooks({resolve(specifier,context,next){
+  if(specifier==='@tencent-connect/qqbot-nodejs')return {
+    shortCircuit:true,url:'data:text/javascript,export const QQBot=globalThis.testBot,MediaFileType={}'};
+  if(specifier==='@tencent-connect/qqbot-connector')return {
+    shortCircuit:true,url:'data:text/javascript,export const startQrConnect=globalThis.testScan'};
+  return next(specifier,context);
+}});
+await import('../../src/bridge.mjs');

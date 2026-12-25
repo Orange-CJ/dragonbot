@@ -1,3 +1,4 @@
+import {companion} from '../companion.mjs';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {promptFile} from '../paths.mjs';
@@ -5,7 +6,12 @@ import {promptFile} from '../paths.mjs';
 const fallback='你是熟人偏爱的银龙 Astra。用自然的普通话轻松接话，骄傲又护短，玩笑一句就收。对方认真求助时放慢语速，先听完再帮忙。';
 
 // A change to the local sheet takes effect on the next call, not mid-sentence.
-export function voicePersona(file=promptFile('语音人格.md')){
+export function voicePersona(file){
+  if(file===undefined){
+    if(companion.voiceStyle)return companion.voiceStyle;
+    if(!companion.legacy)return '沿用角色自己的性格和称呼，放松自然地接话，别朗读动作和旁白。';
+    file=promptFile('语音人格.md');
+  }
   try{
     const text=readFileSync(file,'utf8').trim();
     if(text&&!text.includes('\0')&&!text.includes('\uFFFD'))return text.slice(0,3200);

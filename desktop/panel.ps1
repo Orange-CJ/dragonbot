@@ -118,10 +118,11 @@ function Show-AstraPanel {
     Write-State $script:state
 }
 function Hide-AstraPanel {
+    if($script:importPanel -and !(Close-FileImport)){return}
     if($script:quitting){return}
-    if($script:tab -eq 'Memory'){
+    if($script:tab -in @('Memory','Companions')){
         Show-View 'Home'
-        if($script:tab -eq 'Memory'){return}
+        if($script:tab -in @('Memory','Companions')){return}
     }
     $script:allowAutoOpen=$false
     Stop-VoiceSample
@@ -136,7 +137,7 @@ $openItem.Add_Click({Show-AstraPanel})
 $liveItem.Add_Click({Show-View 'Live';Show-AstraPanel})
 $biliItem.Add_Click({Show-View 'Bili';Show-AstraPanel})
 $prefsItem.Add_Click({Show-View 'Settings';Show-AstraPanel})
-$exitItem.Add_Click({if(Confirm-MemoryDiscard){Exit-AstraPanel}})
+$exitItem.Add_Click({if((Confirm-MemoryDiscard) -and (Confirm-CompanionDiscard) -and (Confirm-OtherWork)){Exit-AstraPanel}})
 $tray.Add_MouseClick({
     param($sender,$mouse)
     if($mouse.Button -eq [Windows.Forms.MouseButtons]::Left){Show-AstraPanel}
@@ -156,12 +157,13 @@ function Write-State([string]$phase) {
     $script:state=$phase
     try {
         $childPid=if($script:worker -and !$script:worker.HasExited){$script:worker.Id}else{0}
-        $record=@{phase=$phase;pid=$PID;bridgePid=$childPid;release=$releaseId;busy=[bool]($script:pendingUpdate -or $script:phoneAction -or $script:memoryDirty -or $script:memoryFlight);updated=[DateTime]::UtcNow.ToString('o');counts=$script:stats;callPhase=$script:callPhase;callDesktop=$script:callDesktop;callDelivery=$script:callDelivery;biliPhase=$script:biliPhase;biliSigned=$script:biliSigned;panel=$window.IsVisible;tray=$tray.Visible}
+        $paused=$phase -eq 'paused' -and !($script:book | Where-Object {$_.enabled})
+        $record=@{phase=$phase;pid=$PID;bridgePid=$childPid;allPaused=$paused;release=$releaseId;busy=[bool]($script:pendingUpdate -or $script:phoneAction -or $script:memoryDirty -or $script:memoryFlight -or $script:profileDirty -or $script:importPanel -or (Test-PeerBusy));updated=[DateTime]::UtcNow.ToString('o');counts=$script:stats;callPhase=$script:callPhase;callDesktop=$script:callDesktop;callDelivery=$script:callDelivery;biliPhase=$script:biliPhase;biliSigned=$script:biliSigned;panel=$window.IsVisible;tray=$tray.Visible}
         [IO.File]::WriteAllText($info,($record | ConvertTo-Json -Compress),$utf8)
     } catch {}
 }
 $script:statNames='handled','bubbles','multiReply','webMode','searches','searchEngine','exaCalls','webCalls','calls','tokens','notes','turns','contextTurns','contextChars','contextWindow','contextTrigger','estimatedHistory','summaryTurns','compressions','lastInput','lastCached','lastWritten','lastTurns','lastMode','allInput','allCached','allWritten','temporary','summaryFailed','retrieval','hits','proactive','waiting','pushed','pushLimit','browsed','browseLimit','browseEnabled','result','code','browsePreference','voiceChoice','callMode','cameraMode','autoRecord','hasSilver','hasFrost','hasSugar','biliEnabled','biliSharing','biliReplies','biliComments','biliCount'
-$script:statNames+=@('callMinutes','inviteMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')
+$script:statNames+=@('chatModel','callAvailable','callMinutes','inviteMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')
 $script:rvcStatNames=@('rvcModel','rvcIndex','rvcIndexRate','rvcPitch','rvcReady')
 $script:statNames+=$script:rvcStatNames
 $script:statNames+=@('qqVoice','qqVoiceReady','qqVoiceCaption','qqVoiceIssue','qqVoicePhase')
@@ -173,6 +175,7 @@ $chrome.UseAeroCaptionButtons=$false
 $chrome.CornerRadius='0'
 [Windows.Shell.WindowChrome]::SetWindowChrome($window,$chrome)
 [Windows.Shell.WindowChrome]::SetIsHitTestVisibleInChrome($uiCaps,$true)
+[Windows.Shell.WindowChrome]::SetIsHitTestVisibleInChrome($uiCompanionHub,$true)
 function Fit-Panel([double]$width,[double]$height){
     $scale=[Math]::Min(1.0,[Math]::Max(0.4,($width-16)/752.0))
     $window.Width=[Math]::Round(752*$scale)
@@ -180,8 +183,11 @@ function Fit-Panel([double]$width,[double]$height){
     $uiCanvasRoot.LayoutTransform=[Windows.Media.ScaleTransform]::new($scale,$scale)
     $hero=[Math]::Min(238.0,[Math]::Max(140.0,[Math]::Floor($window.Height/$scale-478)))
     if($script:state -in @('qr','refresh')){$hero=[Math]::Min(165.0,$hero)}
-    $dense=$script:tab -in @('Live','LiveOptions','Settings','Memory')
+    $dense=$script:tab -in @('Live','LiveOptions','Settings','Memory','Companions')
     if($dense){$hero=[Math]::Min(140.0,$hero)}
+    if($script:tab -eq 'Companions'){
+        $uiCompanionsView.Height=[Math]::Max(236.0,[Math]::Min(432.0,[Math]::Floor($window.Height/$scale-$hero-138)))
+    }
     if($script:tab -eq 'Memory'){
         # Leave the page controls in view. The list and long messages scroll independently.
         $heightForEditor=[Math]::Max(344.0,[Math]::Min(428.0,[Math]::Floor($window.Height/$scale-$hero-138)))
@@ -195,13 +201,14 @@ function Fit-Panel([double]$width,[double]$height){
     foreach($row in @($uiQuickRow1,$uiQuickRow2,$uiQuickRow3)){$row.MinHeight=if($compact){62}else{69}}
     $uiViewPadding.Margin=if($dense){'24,10,24,10'}elseif($compact){'22,12,22,12'}else{'24,18,24,18'}
     $uiMeta.Visibility=if($hero -lt 183){'Collapsed'}else{'Visible'}
+    $uiWordmark.MaxWidth=if($hero -ge 208 -and $uiArt.Source){148}else{235}
     $uiWordmark.FontSize=if($hero -lt 184){35}else{46}
     # Keep the optional banner at its original aspect ratio in compact layouts.
     $uiCapBase.Background=if($hero -lt 234){'#E8F8F7FB'}else{'Transparent'}
     $uiArt.Height=$hero
     $uiArt.Width=$hero*(1179.0/491.0)
     $uiIntro.Margin=if($hero -lt 184){'25,36,0,0'}else{'26,21,0,0'}
-    $uiGreeting.MaxWidth=[Math]::Max(202.0,700.0-$uiArt.Width*0.88)
+    $uiGreeting.MaxWidth=if($uiArt.Source){[Math]::Max(202.0,700.0-$uiArt.Width*0.88)}else{365}
 }
 function Fit-WorkArea {
     $area=[Windows.SystemParameters]::WorkArea
@@ -231,7 +238,7 @@ $script:updatingPickers=$false
 $script:voiceClips=@{}
 $script:sampleKind=''
 $script:preferences=@($uiProactive,$uiMulti,$uiWebAuto,$uiWebManual,$uiWebOff,$uiEngineExa,$uiEngineOpen,$uiBrowse,$uiVoiceSilver,$uiVoiceFrost,$uiVoiceSugar,$uiVoiceMarin,$uiVoiceHarema,$uiVoiceBailin,$uiModeLive,$uiModeDeep,$uiCameraOn,$uiCameraInvite,$uiCameraOff,$uiRecordOff,$uiRecordAudio,$uiRecordVideo,$uiBiliEnable,$uiBiliShare,$uiBiliReply,$uiBiliPost)
-$script:needsConnection=@('loading','qr','refresh','pair','noKey','badLogin','badScan','badVault','blocked','failed','noNode','noDeps','disconnected','memoryError','retry','connecting')
+$script:needsConnection=@('unbound','invalidProfile','paused','duplicateBot','loading','qr','refresh','pair','chooseBot','noKey','badLogin','badScan','badVault','blocked','failed','noNode','noDeps','disconnected','memoryError','retry','connecting')
 $script:errorStates=@('pictureError','pushError','browseBlocked','webError','apiError','sendError','noSources')
 $script:working=@('thinking','searching','reading','compressing','viewing','typing','speaking','considering','biliReading')
 function Show-Feedback([string]$text,[bool]$problem=$false){
@@ -245,7 +252,15 @@ function Clear-Feedback {
     $uiFooterText.Text=if($script:connected){'记忆已在本机加密保存'}else{'关闭窗口后继续在托盘运行'}
 }
 function Show-View([string]$name,[bool]$reset=$true){
+    if($script:importPanel -and $name -ne $script:tab -and !(Close-FileImport)){return}
     if($name -eq 'Memory' -and !$script:connected){$name='Home'}
+    if($script:tab -eq 'Companions' -and $name -ne 'Companions'){
+        if(!(Confirm-CompanionDiscard)){
+            foreach($key in 'Home','Usage','Settings','Memory','Live','Bili'){$window.FindName($key+'Tab').IsChecked=$false}
+            return
+        }
+        Clear-CompanionEditor
+    }
     if($script:tab -eq 'Memory' -and $name -ne 'Memory'){
         if(!(Confirm-MemoryDiscard)){$uiMemoryTab.IsChecked=$true;return}
         Clear-MemoryView
@@ -264,15 +279,16 @@ function Show-View([string]$name,[bool]$reset=$true){
     $uiBiliTab.IsChecked=$name -eq 'Bili'
     $uiHelp.Foreground=if($name -eq 'Help'){'#6756BC'}else{'#536584'}
     $page=if(($name -eq 'Home' -or $name -eq 'Usage') -and !$script:connected){'Connect'}else{$name}
-    foreach($key in @('Home','Memory','Usage','Settings','Live','LiveOptions','Bili','Help','Connect')){
+    foreach($key in @('Home','Memory','Usage','Settings','Live','LiveOptions','Bili','Help','Connect','Companions')){
         $control=$window.FindName($key+'View')
         $control.Visibility=if($key -eq $page){'Visible'}else{'Collapsed'}
     }
     $uiCallSettingsBar.Visibility=$uiLiveOptionsView.Visibility
-    $uiNotice.Visibility=if($script:state -in $script:errorStates -or
+    $uiNotice.Visibility=if($name -eq 'Companions'){'Collapsed'}elseif($script:state -in $script:errorStates -or
       ($script:state -eq 'answered' -and $script:stats.temporary) -or
       ($page -ne 'Connect' -and !$script:connected -and $name -ne 'Help')){'Visible'}else{'Collapsed'}
     if($reset){$uiViewport.ScrollToTop()}
+    if($name -eq 'Companions' -and $refit){Open-CompanionEditor $script:activeId}
     if($name -eq 'Memory' -and $refit){Clear-Feedback;Open-MemorySection 'notes'}
     if($name -eq 'Settings' -and $reset){Read-AutoStart}
 }
@@ -290,6 +306,9 @@ function Set-Available {
     foreach($control in $script:preferences){$control.IsEnabled=$canEdit}
     $uiTopicsEnabled.IsEnabled=$canEdit
     $uiMemoryTab.IsEnabled=$script:connected -and $script:hasReport
+    $uiVoiceImport.IsEnabled=$canEdit -and !$script:pendingUpdate
+    $uiMemoryImport.IsEnabled=$canEdit
+    $uiEngineOpen.IsEnabled=$canEdit -and (Get-Companion).protocol -eq 'openai'
     $uiOpenAvatarStudio.IsEnabled=$script:connected
     $uiEditAvatar.IsEnabled=$script:connected
     $uiTopicIdeas.IsEnabled=$canEdit
@@ -534,13 +553,18 @@ function Open-AstraDocument([string]$file){
 function Set-Display($title,$detail){
     $phase=$script:state
     $script:connected=$phase -notin $script:needsConnection
+    $title=$title.Replace('Astra 正在',($uiWordmark.Text+' 正在'))
+    $uiBindChoices.Visibility=if($phase -eq 'chooseBot'){'Visible'}else{'Collapsed'}
+    if($phase -ne 'chooseBot'){$uiBindBot.Items.Clear()}
     $uiDetail.Text=$detail
     $uiConnectGlyph.Visibility=if($phase -eq 'qr'){'Collapsed'}else{'Visible'}
     $uiConnectTitle.Text=$title
     $uiConnectHint.Text=$detail
-    $uiRepair.Visibility=if($phase -in @('badVault','badLogin','badScan','blocked')){'Visible'}else{'Collapsed'}
-    $uiHead.Text=if($script:connected){'QQ 在线'}elseif($phase -in @('qr','refresh','pair')){'待绑定'}elseif($phase -in @('loading','connecting','retry')){'连接中'}else{'需处理'}
-    $uiDot.Fill=if($script:connected){'#16AD7B'}elseif($phase -in @('qr','refresh','pair','loading','connecting','retry')){'#C6832B'}else{'#D04A5A'}
+    $uiSetupCompanion.Visibility=if($phase -in @('noKey','invalidProfile','paused')){'Visible'}else{'Collapsed'}
+    $uiSetupCompanion.Content=if($phase -eq 'paused'){'管理伙伴'}else{'设置模型与密钥'}
+    $uiRepair.Visibility=if($phase -in @('badVault','badLogin','badScan','blocked','duplicateBot')){'Visible'}else{'Collapsed'}
+    $uiHead.Text=if($script:connected){'QQ 在线'}elseif($phase -in @('qr','refresh','pair','chooseBot')){'待绑定'}elseif($phase -in @('loading','connecting','retry')){'连接中'}else{'需处理'}
+    $uiDot.Fill=if($script:connected){'#16AD7B'}elseif($phase -in @('qr','refresh','pair','chooseBot','loading','connecting','retry')){'#C6832B'}else{'#D04A5A'}
     $uiGreeting.Text=switch($phase){
         'online' {if($script:stats.waiting){'还等着你接话呢。'}else{'靠窗的位置，给你留着呢。'}}
         'answered' {if($script:stats.temporary){'这回只带了近期对话。'}else{'回好啦。还有什么新鲜事？'}}
@@ -560,15 +584,15 @@ function Set-Display($title,$detail){
         'qr' {'用手机 QQ 扫一下，来找我。'}
         default {$title}
     }
-    $tray.Text="Astra QQ · $title"
+    $tray.Text=($uiWordmark.Text+' · '+$title)
     $trayStatus.Text=$title
     if(!$script:connected){
         Reset-PendingPreferences
         if($phase -notin @('connecting','loading')){Set-SourceLinks @()}
     }
     Fit-WorkArea
-    $jump=$phase -in @('qr','pair','badScan','badLogin','badVault','failed','noKey','noNode','noDeps','memoryError','blocked')
-    if($jump -or ($script:tab -eq 'Usage' -and !$script:connected)){Show-View 'Home'}
+    $jump=$phase -in @('qr','pair','chooseBot','badScan','badLogin','badVault','failed','noKey','noNode','noDeps','memoryError','blocked')
+    if(($jump -and $script:tab -ne 'Companions') -or ($script:tab -eq 'Usage' -and !$script:connected)){Show-View 'Home'}
     else{Show-View $script:tab $false}
     if([datetime]::UtcNow -ge $script:feedbackUntil){Clear-Feedback}
     Set-Available
@@ -605,13 +629,13 @@ function Paint-QR($rows,[bool]$live=$false,[bool]$bili=$false) {
     $uiQr.Height=$uiQr.Width
     $uiQr.Visibility='Visible'
 }
-function Get-MemoryKey {
-    $path=Join-Path $dir 'memory-key.dpapi'
+function Get-MemoryKey([string]$folder=$dir){
+    $path=Join-Path $folder 'memory-key.dpapi'
     $scope=[Security.Cryptography.DataProtectionScope]::CurrentUser
     if([IO.File]::Exists($path)){
         $bytes=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($path),$null,$scope)
     } else {
-        if([IO.Directory]::GetFiles($dir,'memory-*.enc').Length -gt 0){throw 'Missing key'}
+        if([IO.Directory]::GetFiles($folder,'memory-*.enc').Length -gt 0){throw 'Missing key'}
         $bytes=[byte[]]::new(32)
         $rng=[Security.Cryptography.RandomNumberGenerator]::Create()
         try{$rng.GetBytes($bytes)}finally{$rng.Dispose()}
@@ -624,19 +648,19 @@ function Get-MemoryKey {
         return [Convert]::ToBase64String($bytes)
     } finally {[Array]::Clear($bytes,0,$bytes.Length)}
 }
-function Read-Login {
-    if(!(Test-Path -LiteralPath $vault)){return $null}
-    $payload=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($vault),$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)
+function Read-Login([string]$file=$vault){
+    if(!(Test-Path -LiteralPath $file)){return $null}
+    $payload=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($file),$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)
     try { return ($utf8.GetString($payload) | ConvertFrom-Json) } finally {[Array]::Clear($payload,0,$payload.Length)}
 }
-function Save-Login($data) {
-    $payload=$utf8.GetBytes(($data | ConvertTo-Json -Compress))
+function Save-Login($data,[string]$file=$vault){
+    $payload=$utf8.GetBytes(($data | ConvertTo-Json -Depth 8 -Compress))
     try {
         $sealed=[Security.Cryptography.ProtectedData]::Protect($payload,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser)
-        $temp=$vault+'.tmp'
+        $temp=$file+'.tmp'
         [IO.File]::WriteAllBytes($temp,$sealed)
-        if([IO.File]::Exists($vault)){[IO.File]::Replace($temp,$vault,[NullString]::Value)}
-        else{[IO.File]::Move($temp,$vault)}
+        if([IO.File]::Exists($file)){[IO.File]::Replace($temp,$file,[NullString]::Value)}
+        else{[IO.File]::Move($temp,$file)}
     } finally {[Array]::Clear($payload,0,$payload.Length)}
 }
 function Set-SourceLinks($links) {
@@ -1028,7 +1052,7 @@ function Send-PhoneSettings([string]$action){
     }catch{
         $script:phoneAction=''
         Update-LiveButtons
-        Set-PhoneNotice '暂时无法连接 Astra，请稍后重试。' $true
+        Set-PhoneNotice '暂时无法连接伙伴，请稍后重试。' $true
     }finally{$request.Remove('token')}
 }
 function Receive-PhoneSettings($item){
@@ -1085,6 +1109,10 @@ function Update-LiveButtons {
         $button.Visibility=if($busy){'Collapsed'}else{'Visible'}
         $button.IsEnabled=$script:connected -and !$busy -and $script:hasReport -and !$script:pendingDesktop -and !$script:pendingUpdate
     }
+    if($script:stats.callAvailable -eq $false -and $script:hasReport){
+        foreach($button in @($uiDesktopVoice,$uiDesktopVideo,$uiLiveStart)){$button.IsEnabled=$false}
+        if(!$busy){$uiLiveHint.Text='通话需要 OpenAI 密钥。可以在「伙伴管理」中单独填写，聊天模型保持不变。'}
+    }
     if($script:phoneAction){$uiLiveStart.IsEnabled=$false}
     $uiLiveStart.ToolTip=if($script:phoneAction -in @('test','cancel')){'正在检测固定隧道'}elseif($script:phoneMenu.mode -eq 'fixed'){'用固定域名生成一次性通话码'}else{'生成一次性通话码，用手机相机扫码接听'}
     $uiLiveEnd.Visibility=if($busy){'Visible'}else{'Collapsed'}
@@ -1119,11 +1147,11 @@ function Update-LiveView([string]$phase,$rows=$null,[bool]$desktop=$false,[bool]
         'opening' {if($desktop){'正在打开通话页…'}else{'正在准备通话链接…'}}
         'ready' {if($desktop){'在浏览器中开始通话'}else{'用手机相机扫码'}}
         'connecting' {'正在接通…'}
-        'active' {'正在和 Astra 通话'}
+        'active' {'正在和 '+$uiWordmark.Text+' 通话'}
         'expired' {if($desktop){'通话页已过期'}else{'邀请已过期'}}
         'ended' {if($desktop -and $script:launchFailed){'无法打开通话页'}else{'通话已结束'}}
         'failed' {'这次没能接通'}
-        default {'和 Astra 打个电话'}
+        default {'和 '+$uiWordmark.Text+' 打个电话'}
     }
     $uiLiveHint.Text=switch($phase){
         'opening' {if($desktop){'正在这台电脑上准备通话。'}else{'正在检查临时网址能否打开，通常需要一分钟。邀请会从准备好时开始计时。'}}
@@ -1221,7 +1249,7 @@ function Receive-Bili($item){
         'checking' {'正在确认登录状态…'}
         default {'用哔哩哔哩 App 扫码，请先切到专用小号'}
     }
-    $uiBiliName.Text=if($item.signed){'已登录 · '+$item.name}else{'Astra 的 B 站小号'}
+    $uiBiliName.Text=if($item.signed){'已登录 · '+$item.name}else{$uiWordmark.Text+' 的 B 站小号'}
     $uiBiliStatus.Text=switch($item.phase){
         'signed' {'登录信息已在本机加密。QQ 私聊不会带到评论区。'}
         'listening' {'已检查新 @ 和直接回复。登录前的留言不会补回。'}
@@ -1312,7 +1340,7 @@ function Receive-State($item) {
             $uiLiveTitle.Text='电脑通话端口暂不可用'
             $uiLiveHint.Text='请检查本机端口 5200 是否被其他程序占用，释放后再拨打。'
         }
-        if($desktop -and $item.phase -eq 'ready'){
+        if(!$script:replaying -and $desktop -and $item.phase -eq 'ready'){
             Open-DesktopCall $item.localUrl ([bool]$item.video)
         }
         Write-State $script:state
@@ -1369,6 +1397,7 @@ function Receive-State($item) {
     $script:state=$phase
 
     switch($phase){
+        'chooseBot' {Show-BotChoices $item.apps}
         'qr' {Paint-QR $item.matrix;Set-Display '用手机 QQ 扫码' '在手机上确认绑定 QQ 机器人。页面可能显示「第三方机器人」。二维码过期后会自动更新。'}
         'refresh' {Set-Display '正在刷新二维码' '请稍等片刻。'}
         'connecting' {Set-Display '正在连接 QQ' '正在建立机器人长连接。'}
@@ -1398,7 +1427,14 @@ function Receive-State($item) {
         }
         'apiError' {Set-Display '模型请求未完成' ("请检查网络或 API 账单。状态码 "+$item.http+"（0 表示未取得响应）。")}
         'sendError' {Set-Display 'QQ 回复失败' '请尝试发送 /状态 检查连接。若仍然失败，请重新连接。'}
-        'noKey' {Set-Display '找不到 OpenAI 密钥' '请设置当前 Windows 用户的 OPENAI_API_KEY，然后点击重新连接。'}
+        'noKey' {Set-Display '还没有配置密钥' '可以填写 OpenAI API Key，或选择本地模型和其他兼容接口。'}
+        'invalidProfile' {
+            if($script:bookFault){Set-Display '无法读取伙伴配置' '请切回原来的 Windows 账户。为了保留原数据，已暂停所有连接和保存。'}
+            else{Set-Display '伙伴配置有误' '请在「伙伴管理」检查模型、地址和人格设置。'}
+        }
+        'paused' {Set-Display '已暂停' '在「伙伴管理」中开启这位伙伴，就能继续聊天。'}
+        'unbound' {Set-Display '等待绑定' '点「重新连接」，用手机 QQ 扫码绑定独立的机器人。'}
+        'duplicateBot' {Set-Display '这个 QQ 机器人已有伙伴在用' '原绑定没有变动。请重新扫码，选择另一个独立的 QQ 机器人。'}
         'badLogin' {Set-Display 'QQ 登录失败' '检查网络后重新连接。若原凭据已失效，请重新扫码。'}
         'badScan' {Set-Display '暂时无法取得二维码' '请确认能连接 q.qq.com，稍后点击重新扫码。'}
         'blocked' {Set-Display 'QQ 拒绝连接' '请在 QQ 开放平台检查机器人是否已上线或处于沙箱模式。'}
@@ -1407,42 +1443,50 @@ function Receive-State($item) {
         'noNode' {Set-Display '未找到 Node.js' '请安装 Node.js 22 或更新版本，再重新连接。'}
         default {Set-Display '连接已停止' '点击重新连接即可重试。'}
     }
-    if($script:allowAutoOpen -and $phase -in @('qr','pair','noKey','badLogin','badScan','badVault','blocked','failed','memoryError','noNode','noDeps','disconnected')){
+    if($script:allowAutoOpen -and $phase -in @('qr','pair','chooseBot','noKey','badLogin','badScan','badVault','blocked','failed','memoryError','noNode','noDeps','disconnected')){
         if(!$window.IsVisible){Show-AstraPanel}
     }
     Write-State $phase
-    if($phase -eq 'online' -and $script:biliOnce){
+    if($phase -eq 'online' -and $script:biliOnce -and $script:activeId -eq 'astra'){
         $script:biliOnce=$false
         Show-View 'Bili'
         Show-AstraPanel
         Send-BiliAction 'login'
     }
     # Apply a local launch choice once through the normal preference path.
-    if($phase -eq 'online' -and $script:voiceOnce){
+    if($phase -eq 'online' -and $script:voiceOnce -and $script:activeId -eq 'astra'){
         $requestedVoice=$script:voiceOnce
         $script:voiceOnce=$null
         if($requestedVoice -cin @('sugar','frost','silver','marin','harema','bailin')){Send-Preference 'voiceChoice' $requestedVoice}
     }
 }
-function Stop-Bridge {
+function Clear-BridgeDisplay {
+   if($script:importPanel){[void](Close-FileImport $true)}
    if($script:tab -eq 'Memory'){Clear-MemoryView;Show-View 'Home'}
    $script:phoneAction=''
    $script:phoneMenu=$null
    $uiPhoneToken.Clear()
-   $uiPhoneHost.Clear()
+   Set-MemoryField $uiPhoneHost ''
    $uiPhoneQuick.IsChecked=$true
    $uiPhonePort.Text='5201'
    $uiPhoneExternal.IsChecked=$false
    Set-PhoneNotice ''
    Receive-Bili @{phase='idle';signed=$false}
    Stop-VoiceSample
+   $script:updatingPickers=$true
+   try{
+       $script:voiceClips=@{}
+       foreach($picker in $script:callPickers){$picker.Items.Clear()}
+   }finally{$script:updatingPickers=$false}
    Update-LiveView 'idle'
    Set-SourceLinks @()
-   if($null -ne $script:worker){
-      try {$script:worker.StandardInput.Close(); if(!$script:worker.WaitForExit(1200)){$script:worker.Kill()}}catch{}
-      $script:worker.Dispose();$script:worker=$null
-   }
-   $script:readNext=$null
+   $script:pendingDesktop=''
+   $script:avatarRequestUntil=[datetime]::MinValue
+   $script:worker=$null
+}
+function Stop-Bridge {
+   Stop-CompanionWorker $script:activeId
+   Clear-BridgeDisplay
 }
 function Find-Runtime {
    $installed = Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -1452,8 +1496,8 @@ function Find-Runtime {
    if($installed){$candidates+=$installed.Source}
    foreach($candidate in $candidates){if([IO.File]::Exists($candidate) -and [Diagnostics.FileVersionInfo]::GetVersionInfo($candidate).FileMajorPart -ge 22){return $candidate}}
 }
-function Start-Bridge([bool]$fresh) {
-  Stop-Bridge
+function Initialize-BridgeDisplay {
+  Clear-BridgeDisplay
   $uiWarning.Visibility='Collapsed'
   Reset-PendingPreferences
   $script:hasReport=$false
@@ -1475,16 +1519,13 @@ function Start-Bridge([bool]$fresh) {
   $script:stats=@{handled=0;bubbles=0;calls=0;tokens=0}
   Write-State 'loading'
   Set-Display '正在连接' '正在准备 QQ 连接…'
-  $token=[Environment]::GetEnvironmentVariable('OPENAI_API_KEY','User')
-  if(!$token){Receive-State @{type='noKey'};return}
-  $account=$null
-  if(!$fresh){try{$account=Read-Login}catch{Receive-State @{type='badVault'};return}}
-  try{$memoryKey=Get-MemoryKey}catch{Receive-State @{type='memoryError'};return}
-  $exe=Find-Runtime
-  if(!$exe){Receive-State @{type='noNode'};return}
-  foreach($package in '@tencent-connect\qqbot-nodejs','@tencent-connect\qqbot-connector','qrcode-terminal','ws'){
-      if(![IO.File]::Exists((Join-Path $repo "node_modules\$package\package.json"))){Receive-State @{type='noDeps'};return}
-  }
+}
+function Start-Bridge([bool]$fresh) {
+  Stop-CompanionWorker $script:activeId
+  Initialize-BridgeDisplay
+  Start-CompanionWorker (Get-Companion) $fresh $true
+}
+function New-BridgeProcess([string]$exe){
   $config=New-Object Diagnostics.ProcessStartInfo
   $config.FileName=$exe
   $config.Arguments='bridge.mjs'
@@ -1495,21 +1536,16 @@ function Start-Bridge([bool]$fresh) {
   $config.RedirectStandardError=$true
   $config.StandardOutputEncoding=$utf8
   $config.CreateNoWindow=$true
-  $config.EnvironmentVariables['OPENAI_API_KEY']=$token
+  $config.EnvironmentVariables.Remove('OPENAI_API_KEY')
   $config.EnvironmentVariables['ASTRA_QQ_LOCAL']=$localRoot
   $config.EnvironmentVariables.Remove('ASTRA_FFMPEG')
   $ffmpeg=Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
   if($ffmpeg){$config.EnvironmentVariables['ASTRA_FFMPEG']=$ffmpeg.Source}
   $config.EnvironmentVariables.Remove('NODE_OPTIONS')
   $config.EnvironmentVariables.Remove('NODE_DEBUG')
-  $script:worker=[Diagnostics.Process]::Start($config)
-  $script:worker.StartInfo.EnvironmentVariables.Remove('OPENAI_API_KEY')
-  $script:worker.BeginErrorReadLine()
-  $script:worker.StandardInput.WriteLine((@{login=$account;memoryKey=$memoryKey;testOnce=$script:testOnce;liveOnce=$script:liveOnce}|ConvertTo-Json -Compress))
-  $script:liveOnce=$false
-  $script:testOnce=$false
-  $script:worker.StandardInput.Flush()
-  $script:readNext=$script:worker.StandardOutput.ReadLineAsync()
+  $proc=[Diagnostics.Process]::Start($config)
+  $proc.BeginErrorReadLine()
+  return $proc
 }
 function Invoke-Start([bool]$fresh) {
    try{Start-Bridge $fresh}catch{Stop-Bridge; Receive-State @{type='failed'}}
@@ -1524,7 +1560,7 @@ $timer.Add_Tick({
        if($releaseStop.WaitOne(0)){
            # Recheck inside the UI thread in case a call began since the CLI checked.
            if($script:state -notin $script:working -and !$script:pendingUpdate -and !$script:phoneAction -and
-              !$script:memoryDirty -and !$script:memoryFlight -and
+              !$script:memoryDirty -and !$script:memoryFlight -and !$script:profileDirty -and !$script:importPanel -and !(Test-PeerBusy) -and
               $script:callPhase -notin @('opening','ready','connecting','active') -and
               $script:biliPhase -notin @('qr','checking','scanned','opening')){
                Exit-AstraPanel
@@ -1536,18 +1572,12 @@ $timer.Add_Tick({
        }
        if($script:pendingUpdate -and [datetime]::UtcNow -gt $script:pendingUpdate){Reject-Update 'timeout'}
        if($script:feedbackUntil -ne [datetime]::MinValue -and [datetime]::UtcNow -gt $script:feedbackUntil){Clear-Feedback}
-       for($i=0;$i -lt 12 -and $script:readNext -and $script:readNext.IsCompleted;$i++){
-           $line=$script:readNext.Result
-           if ($null -eq $line) {
-               $script:readNext=$null
-               if($script:state -notin @('noKey','badLogin','blocked','failed','badScan')){Receive-State @{type='disconnected'}}
-               break
-           }
-           $script:readNext=$script:worker.StandardOutput.ReadLineAsync()
-           Receive-State ($line|ConvertFrom-Json)
-           $line=$null
+       if($script:importPanel.request -and [datetime]::UtcNow -ge $script:importPanel.until){
+           Receive-FileImport @{request=$script:importPanel.request;result='timeout'}
        }
-    }catch{Stop-Bridge;Receive-State @{type='failed'}}
+       Read-CompanionWorkers
+       Complete-CompanionLookup
+    }catch{Show-Feedback '面板暂时无法更新，请重试。' $true}
 })
 $uiHomeTab.Add_Checked({if($script:tab -ne 'Home'){Show-View 'Home'}})
 $uiSettingsTab.Add_Checked({if($script:tab -ne 'Settings'){Show-View 'Settings'}})
@@ -1594,7 +1624,7 @@ foreach($button in @($uiOpenAvatarStudio,$uiEditAvatar)){
             $script:worker.StandardInput.Flush()
         }catch{
             $script:avatarRequestUntil=[datetime]::MinValue
-            Show-Feedback '请等 Astra 上线后再打开形象设置' $true
+            Show-Feedback '请等这位伙伴上线后再打开形象设置' $true
         }
     })
 }
@@ -1633,13 +1663,13 @@ foreach($box in $script:numberInputs){
 # A dropdown that's open keeps standard list and keyboard navigation.
 $window.Add_PreviewMouseWheel({
     param($sender,$e)
-    if($script:tab -ne 'LiveOptions' -or $script:allCallPickers.IsDropDownOpen -contains $true){return}
+    if($script:importPanel -or $script:tab -ne 'LiveOptions' -or $script:allCallPickers.IsDropDownOpen -contains $true){return}
     $e.Handled=$true
     $uiViewport.ScrollToVerticalOffset($uiViewport.VerticalOffset-$e.Delta*0.6)
 })
 $window.Add_PreviewKeyDown({
     param($sender,$e)
-    if($script:tab -ne 'LiveOptions' -or $script:allCallPickers.IsDropDownOpen -contains $true){return}
+    if($script:importPanel -or $script:tab -ne 'LiveOptions' -or $script:allCallPickers.IsDropDownOpen -contains $true){return}
     if($e.Key -eq [Windows.Input.Key]::PageDown){$e.Handled=$true;$uiViewport.PageDown()}
     elseif($e.Key -eq [Windows.Input.Key]::PageUp){$e.Handled=$true;$uiViewport.PageUp()}
 })
@@ -1656,7 +1686,7 @@ $uiDesktopVoice.Add_Click({Send-LiveAction 'desktop-voice'})
 $uiDesktopVideo.Add_Click({Send-LiveAction 'desktop-video'})
 $uiLiveStart.Add_Click({Send-LiveAction 'new'})
 $uiLiveEnd.Add_Click({Send-LiveAction 'end'})
-$uiVoicePersona.Add_Click({Open-AstraDocument '语音人格.md'})
+$uiVoicePersona.Add_Click({Open-ActivePersona $true})
 $uiVoiceSugar.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'sugar'})
 $uiVoiceFrost.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'frost'})
 $uiVoiceSilver.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'silver'})
@@ -1685,6 +1715,7 @@ $window.Add_KeyDown({
     param($sender,$evt)
     if($evt.Key -eq 'Escape'){
         $evt.Handled=$true
+        if($script:importPanel){[void](Close-FileImport);return}
         if($script:tab -eq 'Help'){Show-View $script:back}else{Hide-AstraPanel}
     }
 })
@@ -1714,24 +1745,29 @@ $uiWebOff.Add_Click({Send-Preference 'webMode' 'off'})
 $uiEngineExa.Add_Click({Send-Preference 'searchEngine' 'Exa'})
 $uiEngineOpen.Add_Click({Send-Preference 'searchEngine' 'OpenAI'})
 $uiStartup.Add_Click({Change-AutoStart})
-$uiPersona.Add_Click({Open-AstraDocument '人格设定.md'})
+$uiPersona.Add_Click({Open-ActivePersona $false})
 $uiManual.Add_Click({Open-AstraDocument '使用说明.md'})
 function Confirm-Interrupt {
     if($script:callPhase -in @('opening','ready','connecting','active')){
         return [Windows.MessageBox]::Show($window,'继续会结束当前通话或使邀请失效。要继续吗？','Astra QQ','YesNo','Question','No') -eq 'Yes'
     }
     if($script:state -notin $script:working){return $true}
-    return [Windows.MessageBox]::Show($window,'Astra 正在处理消息，继续会打断这次回复。要继续吗？','Astra QQ','YesNo','Question','No') -eq 'Yes'
+    return [Windows.MessageBox]::Show($window,'当前伙伴正在处理消息，继续会打断这次回复。要继续吗？','Astra QQ','YesNo','Question','No') -eq 'Yes'
 }
 function Request-Rebind {
-    if((Test-Path -LiteralPath $vault) -and [Windows.MessageBox]::Show($window,'将断开当前机器人。扫码成功后，本地会保存新的绑定。要继续吗？','重新扫码','YesNo','Question','No') -ne 'Yes'){return}
+    if((Test-Path -LiteralPath $script:vault) -and [Windows.MessageBox]::Show($window,'将断开当前机器人。扫码成功后，本地会保存新的绑定。要继续吗？','重新扫码','YesNo','Question','No') -ne 'Yes'){return}
     Show-View 'Home'
     if($script:tab -eq 'Home'){Invoke-Start $true}
 }
-$uiQuit.Add_Click({if((Confirm-Interrupt) -and (Confirm-MemoryDiscard)){Exit-AstraPanel}})
+$uiQuit.Add_Click({if((Confirm-Interrupt) -and (Confirm-MemoryDiscard) -and (Confirm-CompanionDiscard) -and (Confirm-OtherWork)){Exit-AstraPanel}})
 $uiReconnect.Add_Click({if(Confirm-Interrupt){Show-View 'Home';if($script:tab -eq 'Home'){Invoke-Start $false}}})
 $uiRebind.Add_Click({Request-Rebind})
 $uiRepair.Add_Click({Request-Rebind})
+. ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'companions.ps1'))))
+. ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'companion-editor.ps1'))))
+. ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'imports.ps1'))))
+Read-CompanionBook
+Select-InitialCompanion
 Fit-WorkArea
 Show-View 'Home'
 Set-Available
@@ -1740,7 +1776,7 @@ Set-Available
 # keeps tray events, the QQ pipe and the reconnect timer alive until explicit exit.
 try {
   $tray.Visible=$true
-  if(!(Test-Path -LiteralPath $vault)){Show-AstraPanel}
+  if(!(Test-Path -LiteralPath $script:vault)){Show-AstraPanel}
   elseif($ShowCalls){
       Show-View 'Live'
       $window.ShowActivated=$false
@@ -1748,6 +1784,9 @@ try {
       $window.ShowActivated=$true
   }
   Invoke-Start $false
+  foreach($peer in $script:book){
+      if($peer.id -cne $script:activeId){Start-CompanionWorker $peer}
+  }
   $timer.Start()
   [Windows.Threading.Dispatcher]::PushFrame($frame)
 } finally {
@@ -1755,6 +1794,8 @@ try {
   $timer.Stop()
   $tray.Visible=$false
   Stop-Bridge
+  foreach($id in @($script:slots.Keys)){Stop-CompanionWorker $id}
+  Stop-CompanionLookup
   $window.Close()
   Write-State 'stopped'
   $tray.Dispose()

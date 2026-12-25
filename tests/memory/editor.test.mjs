@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,readdirSync,readFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,readdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomBytes} from 'node:crypto';
@@ -224,4 +224,85 @@ testWithBge('an edited note is retrievable by meaning from a new call without th
   assert.equal(notes[0]?.text,'家里有只猫叫麻薯');
   assert.ok(!notes.some(note=>note.text==='爱听室内乐'));
   assert.equal(recall.mode,'本地向量 + 关键词');
+});
+
+function fixture(t,body,ext='.json'){
+  const root=mkdtempSync(join(tmpdir(),'qq-import-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const file=join(root,'导入'+ext);
+  writeFileSync(file,typeof body==='string'||Buffer.isBuffer(body)?body:JSON.stringify(body));
+  return {type:'import',kind:'memory',file,action:'preview'};
+}
+
+test('v2 import stages only eligible memory, folds duplicate notes, appends no tasks and keeps local turns last',async t=>{
+  const a=setup(),b=setup(),before=structuredClone(a.saved());
+  const source={version:2,notes:[{text:'喜欢星空。'},{text:'喜欢苹果茶',pinned:true},{text:'喜欢苹果茶'},
+    {text:'主页 https://example.org'},{text:'很'.repeat(81)}],
+    turns:[{user:'上周去哪了？',assistant:'去山谷里看雪。',meta:'private'},
+      {user:'还有呢？',assistant:'野餐。'},{user:'看这个网页',assistant:'https://example.org'}],
+    digest:{text:'这份摘要不能覆盖本机的摘要'},callSummary:{text:'这份通话摘要也不能覆盖旧的'},
+    previous:'这不应进入上下文',enabled:false,followUps:[{topic:'危险安排'}],vectorIndex:{rows:{unsafe:'ignored'}}};
+  const req=fixture(t,source);
+  const preview=a.bot.editMemory(req);
+  assert.equal(preview.result,'preview');
+  assert.deepEqual(preview.counts,{notes:1,pinned:1,turns:1,summaries:0,skipped:3,duplicates:3,kept:2});
+  assert.deepEqual(a.saved(),before);
+  const apply={...req,action:'apply',revision:preview.revision};
+  assert.equal(b.bot.editMemory(apply).result,'conflict');
+  assert.equal(a.bot.editMemory(apply).result,'ok');
+  assert.equal(a.bot.editMemory(apply).result,'conflict');
+  assert.equal(a.bot.editMemory(req).result,'unchanged');
+  const m=a.saved();
+  assert.deepEqual(m.notes.at(-1),{text:'喜欢苹果茶',pinned:true});
+  assert.deepEqual(m.turns[0],{user:'上周去哪了？',assistant:'去山谷里看雪。'});
+  assert.deepEqual(m.turns.slice(1),before.turns);
+  for(const k of ['digest','callSummary','previous','enabled','followUps'])assert.deepEqual(m[k],before[k]);
+  assert(!JSON.stringify(m).includes('unsafe'));
+  assert.deepEqual(a.sent,[]);
+  assert.equal(b.saved().notes.length,2);
+  await a.incoming('再告诉我一点吧');
+  assert.equal(a.saved().turns[0].user,'上周去哪了？','the live session must also include merged history');
+});
+
+test('a changed import, intervening QQ reply, active call or write failure leaves prior memory intact',async t=>{
+  const a=setup();
+  const req=fixture(t,'- 喜欢桂花糕\n- 喜欢喝乌龙茶\n','.md');
+  const apply=()=>({...req,action:'apply',revision:a.bot.editMemory(req).revision});
+  const first=apply();
+  writeFileSync(req.file,'改成了另一份内容');
+  assert.equal(a.bot.editMemory(first).result,'conflict');
+  const second=apply();
+  await a.incoming('新消息');
+  assert.equal(a.bot.editMemory(second).result,'conflict');
+  const third=apply();
+  a.state.phase='active';
+  assert.equal(a.bot.editMemory(third).result,'calling');
+  a.state.phase='idle';
+  a.fail(true);
+  assert.equal(a.bot.editMemory(third).result,'storage');
+  assert.equal(a.list('notes').total,2);
+  a.fail(false);
+  assert.equal(a.bot.editMemory(third).result,'ok');
+  assert.equal(a.list('notes').total,3);
+});
+
+test('UTF-8 template accepts minimal AstraLink summaries, ignores preferences and blocks secrets and malformed input',t=>{
+  const a=setup({...initial(time),turns:[]});
+  const req=fixture(t,'\uFEFF'+JSON.stringify({version:2,notes:[],digest:{text:'我们去看了星星。',turns:3},
+    callSummary:{text:'一起计划了一次旅行。'},voiceChoice:'harema'}));
+  const {revision,counts}=a.bot.editMemory(req);
+  assert.equal(counts.summaries,2);
+  assert.equal(a.bot.editMemory({...req,action:'apply',revision}).result,'ok');
+  assert.equal(a.saved().digest.passes,1);
+  assert.equal(a.saved().callSummary.text,'一起计划了一次旅行。');
+  assert(!a.saved().voiceChoice);
+  for(const [raw,error] of [[{version:1,notes:[]},'format'],['{}','format'],['[]','format'],
+      [{version:2,notes:[{text:'密码是abcdef'}]},'secret'],[{version:2,notes:[{text:'茶壶',pinned:'false'}]},'format'],
+      [Buffer.of(0xff,0xff),'format'],[Buffer.alloc(4194305),'tooLarge']]){
+    assert.equal(a.bot.editMemory(fixture(t,raw)).result,error);
+  }
+  const txt=fixture(t,'秋天喜欢桂花\n秋天喜欢桂花\n喜欢风筝\n','.txt');
+  assert.equal(a.bot.editMemory(txt).counts.notes,2);
+  assert.equal(a.bot.editMemory({...txt,file:'relative.txt'}).result,'file');
+  assert.equal(a.saved().notes.length,0);
 });

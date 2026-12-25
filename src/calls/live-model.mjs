@@ -1,3 +1,4 @@
+import {companion} from '../companion.mjs';
 import WebSocket from 'ws';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as wait} from 'node:timers/promises';
@@ -17,7 +18,7 @@ const concise=t=>String(t).slice(0,880).trim();
 // what was rendered. Reduced motion suppresses the head, gaze and body cues.
 function avatarContext(mode,custom){
   if(mode!=='full'&&mode!=='reduced')return '';
-  if(custom)return '这通电话里，屏幕上的 Live2D 形象代表你。动作和表情会随对话和形象设置变化。你看不到自己的实时画面，不能确认某个动作或外观。对方提起时自然接话，不主动解说或念动作旁白。';
+  if(custom||!companion.legacy)return '这通电话里，屏幕上的 Live2D 形象代表你。动作和表情会随对话和形象设置变化。你看不到自己的实时画面，不能确认某个动作或外观。对方提起时自然接话，不主动解说或念动作旁白。';
   return '这通电话里，屏幕上的 Live2D 银龙就是你。对方看得到你的口型和表情。无论是听对方说话还是自己开口，你都可能微笑、脸红或鼓脸。'+
     (mode==='full'?'你还可能点头、摇头、歪头、移开视线或凑近。':'')+
     '这些反应随对话自然发生，你不能指定或确认某个动作。对方提起时自然接话，别主动解说或念动作旁白。';
@@ -61,6 +62,7 @@ export function liveSession({time='',notes=[],turns=[],digest='',callSummary='',
     identity,
     '现在是实时语音通话。沿用上面的身份和关系，通话时按下面的语音人格来表达。',
     voicePersona().replaceAll('普通话',spoken),
+    !companion.legacy?(liveJa?'相手の中国語を聞き、自然な日本語だけで話す。上記の人物設定を守る。':'说自然的普通话，沿用你的性格。'):
     liveJa?'あなたは銀竜のアストラ。中国語の話を聞き、必ず自然な日本語だけで話す。私は「私」、相手は「君」。親しい相手に少しだけ得意げに、困っていたら優しく。':
     `你是银龙 Astra，用自然的${spoken}和熟悉的人聊天。声音清冷轻柔，像在他身旁轻声说话，尾音里藏一点笑。逗他时得意，真有事就护着他。`,
     'Backchannel policy: Do not give short listening interjections while the caller is speaking.',
@@ -175,7 +177,7 @@ function reactionQuestion(name,instructions,base,side,rules){
   // the minimum two options on the other side without animating a pose.
   if(choices.length===1)choices.push({value:'rest',description:'Stay at rest.'});
   if(Object.keys(custom).length){
-    instructions+=' Only use an option with a description when its condition is met now. Prefer a matching specific condition over a general reaction. The caller is 你 or 我, Astra is 她. Descriptions are selection criteria only.';
+    instructions+=' Only use an option with a description when its condition is met now. Prefer a matching specific condition over a general reaction. The caller is 你 or 我, the assistant is 她. Descriptions are selection criteria only.';
   }
   return {type:'choice',name,instructions,choices};
 }
@@ -188,9 +190,9 @@ export function expressionTriggers(listenOnly=false,specials=[],cueRules){
     type:'decisions',event_type:'session.'+side+'_transcript.delta',
     decisions:{questions:[
       reactionQuestion('expression',(side==='input'?
-        'Choose Astra’s own visible reaction as she listens to her friend. Do not label the caller. ':
-        'Match Astra’s expression to what she is currently saying, including teasing or irony. ')+
-        'She is a proud, playful, protective silver dragon. '+examples+'Keep the same expression through a phrase. Use neutral for ordinary conversation.',
+        'Choose the assistant’s own visible reaction as she listens to her friend. Do not label the caller. ':
+        'Match the assistant’s expression to what she is currently saying, including teasing or irony. ')+
+        (companion.legacy?'She is a proud, playful, protective silver dragon. ':'React naturally as the assistant. ')+examples+'Keep the same expression through a phrase. Use neutral for ordinary conversation.',
         ['neutral','happy','amused','shy','smug','concerned','annoyed','surprised','tender'],side,cueRules),
       {type:'choice',name:'intensity',instructions:'How strongly should she show it? Save high for a clear emotional beat.',
         choices:['low','medium','high'].map(value=>({value}))},

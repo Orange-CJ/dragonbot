@@ -32,7 +32,9 @@ for (const name of ['@tencent-connect/qqbot-nodejs', '@tencent-connect/qqbot-con
   report(name, ok, '请运行 npm ci --ignore-scripts', true);
 }
 for (const name of ['desktop/panel.ps1', 'desktop/panel.xaml', 'desktop/memory-editor.ps1',
-                    'src/bridge.mjs', 'src/memory/editor.mjs', 'web/call/live.html',
+                    'desktop/companions.ps1', 'desktop/companion-editor.ps1', 'desktop/imports.ps1', 'src/companion-tools.mjs', 'src/companion.mjs', 'src/chat/provider.mjs',
+                    'src/bridge.mjs', 'src/desktop-import.mjs', 'src/memory/import.mjs', 'src/calls/voice-import.mjs',
+                    'src/memory/editor.mjs', 'web/call/live.html',
                     'prompts/人格设定.md', 'prompts/语音人格.md', 'skills/astra-call/SKILL.md', 'assets/astra.ico']) {
   report(name, existsSync(join(projectRoot, name)), '请检查源码是否完整', true);
 }

@@ -416,3 +416,6 @@ body[data-device=desktop] #styles:has(#vcOutput:not([hidden]))+.option{margin-to
   #styles #vcOutput{margin-top:2px;min-height:40px}
   #liveSwitches:has(> :not([hidden])){margin-bottom:8px}
 }
+
+body[data-companion] h1{max-width:min(84vw,540px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body[data-companion] .callName{max-width:24vw;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}

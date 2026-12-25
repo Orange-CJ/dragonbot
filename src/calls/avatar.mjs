@@ -127,11 +127,12 @@ export function saveCharacter(root,{id,label,settings,revision,activate},pending
   return avatarLibrary(root);
 }
 
-export function loadAvatar(root=localRoot){
+export function loadAvatar(root=localRoot,selection=''){
+  if(selection==='off')return null;
   let list;
   try{
     list=catalog(root);
-    const picked=list.models.find(m=>m.id===list.active);
+    const picked=list.models.find(m=>m.id===(selection||list.active));
     if(picked&&picked.id!==defaultId){
       const model=readCharacter(root,picked.id),decisions=hasDecisions(root);
       const scripts=avatarRuntimes(root);
@@ -142,6 +143,7 @@ export function loadAvatar(root=localRoot){
         return {model,decisions,custom:true,kind:'langcore',settings:picked.settings,code:scripts.get('/dragon-runtime.js').bytes};
     }
   }catch{} // A broken optional component must not prevent dialling.
+  if(selection&&selection!==defaultId)return null;
   const builtIn=silver(root);
   if(!builtIn)return null;
   return {...builtIn,decisions:hasDecisions(root),settings:profile(list?.models.find(m=>m.id===defaultId)?.settings)};

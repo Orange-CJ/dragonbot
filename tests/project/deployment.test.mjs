@@ -221,6 +221,10 @@ test('Health requires a matching panel, release, bridge and authenticated state.
   const state = {pid:20,bridgePid:21,release:'candidate',phase:'online'};
   const live = pid => pid === 20 || pid === 21;
   assert(healthy(state,'candidate',20,true,live));
+  const offline={...state,bridgePid:0,phase:'paused',allPaused:true};
+  assert(healthy(offline,'candidate',20,true,live));
+  assert(!healthy(offline,'other',20,true,live));
+  assert(!healthy({...offline,allPaused:false},'candidate',20,true,live));
   assert(!healthy(state,'candidate',30,true,live));
   assert(!healthy(state,'other',20,true,live));
   assert(!healthy({...state,bridgePid:99},'candidate',20,true,live));
