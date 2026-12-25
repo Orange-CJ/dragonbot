@@ -16,7 +16,7 @@ def send(kind, **fields):
     PIPE.flush()
 
 
-def encode(samples, sr, np, sf):
+def encode(samples, sr, np, sf, wave_only=False):
     if samples.ndim != 1 or sr != 48000 or not .23 * sr < len(samples) < 24 * sr or not np.isfinite(samples).all():
         raise ValueError('audio')
     peak = float(np.max(np.abs(samples)))
@@ -32,7 +32,7 @@ def encode(samples, sr, np, sf):
     out = io.BytesIO()
     sf.write(out, samples, sr, format='WAV', subtype='PCM_16')
     buf, fmt = out.getvalue(), 'wav'
-    if FFMPEG and Path(FFMPEG).is_file():
+    if not wave_only and FFMPEG and Path(FFMPEG).is_file():
         try:
             p = subprocess.run([FFMPEG, '-nostdin', '-v', 'error', '-i', 'pipe:0', '-map_metadata', '-1',
                                 '-f', 'mp3', '-c:a', 'libmp3lame', '-b:a', '160k', 'pipe:1'],
@@ -82,7 +82,7 @@ def start():
         except (ImportError, AttributeError, RuntimeError):
             pass
 
-    def synth(text):
+    def synth(text, wave_only=False):
         if not isinstance(text, str) or not 1 <= len(text) <= 110 or re.search(r'[\x00-\x1f<>\\\[\]]|https?:', text, re.I):
             raise ValueError('text')
         # Only this worker supplies style directives. Keep the original
@@ -105,7 +105,7 @@ def start():
             if len(samples) >= int(lm.sample_rate) * .16 * max_patches:
                 continue
             try:
-                return dict(accelerated=accelerated, **encode(samples, int(lm.sample_rate), np, sf))
+                return dict(accelerated=accelerated, **encode(samples, int(lm.sample_rate), np, sf, wave_only))
             except ValueError:
                 if seed == seeds[-1]:
                     raise
@@ -116,7 +116,7 @@ def start():
 def run():
     started = time.monotonic()
     synth = start()
-    send('ready', **synth(HELLO), ms=round((time.monotonic() - started) * 1000))
+    send('ready', **synth(HELLO, wave_only=os.environ.get('ASTRA_WAVE_GREETING') == '1'), ms=round((time.monotonic() - started) * 1000))
     for line in sys.stdin.buffer:
         if len(line) > 2500:
             break

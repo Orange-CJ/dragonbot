@@ -135,6 +135,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     try{rvc=conversionSettings();}catch{rvc=null;}
     return {duration,waitMs,topics:topicPolicy(prefs,duration),checked:new Map(),
       rvc:rvc?{...rvc}:rvc,
+      defaultSound:acceptsCallOption('callSound',prefs.callSound)?prefs.callSound:defaults.callSound,
       voices:{zh:prefs.ttsZh??'iro',ja:prefs.ttsJa??'iro'}};
   }
   function supports(c,language){
@@ -258,7 +259,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
   }
   function suggest(c,language){
     c.preferred=language;
-    if(prewarm&&language&&supports(c,language))prepare(c,language);
+    if(prewarm&&language&&language!=='native'&&supports(c,language))prepare(c,language);
   }
   async function serve(c,req,res){
     if(!active(c)||!c.origin||req.headers.host!==c.host||
@@ -489,7 +490,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       // Only the bound QQ owner or the local panel can request an invitation.
       // Overlap GPU startup with opening the page or tunnel. A mere GET never
       // starts an API session or extends the original invitation deadline.
-      suggest(c,language??'ja');
+      suggest(c,language??c.defaultSound);
       const port=server.address().port;
       if(c.desktop){
         c.origin='http://127.0.0.1:'+port;

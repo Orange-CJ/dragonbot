@@ -32,9 +32,10 @@ for (const name of ['@tencent-connect/qqbot-nodejs', '@tencent-connect/qqbot-con
   report(name, ok, '请运行 npm ci --ignore-scripts', true);
 }
 for (const name of ['desktop/panel.ps1', 'desktop/panel.xaml', 'desktop/memory-editor.ps1',
-                    'desktop/companions.ps1', 'desktop/companion-editor.ps1', 'desktop/imports.ps1', 'src/companion-tools.mjs', 'src/companion.mjs', 'src/chat/provider.mjs',
+                    'desktop/companions.ps1', 'desktop/companion-editor.ps1', 'desktop/imports.ps1', 'desktop/call-center.ps1', 'src/companion-tools.mjs', 'src/companion.mjs', 'src/chat/provider.mjs',
                     'src/bridge.mjs', 'src/desktop-import.mjs', 'src/memory/import.mjs', 'src/calls/voice-import.mjs',
-                    'src/memory/editor.mjs', 'web/call/live.html',
+                    'src/memory/editor.mjs', 'src/memory/export.mjs', 'web/call/live.html',
+                    'web/studio/preview.html', 'web/studio/preview.css', 'web/studio/preview.js',
                     'prompts/人格设定.md', 'prompts/语音人格.md', 'skills/astra-call/SKILL.md', 'assets/astra.ico']) {
   report(name, existsSync(join(projectRoot, name)), '请检查源码是否完整', true);
 }
@@ -48,6 +49,10 @@ if (existsSync(modelRoot)) {
 }
 report('手机隧道 · 按需启动', await matches(tunnelExe, tunnelSha256), '按需启动需要指定版本的 local/bin/cloudflared.exe，已有连接器和电脑直连不受影响');
 report('个人插画', existsSync(join(localRoot, 'assets', 'astra-ns.jpg')), '未配置时使用默认界面');
+const previewDir=join(process.env.LOCALAPPDATA??'','AstraQQ','components','webview2','1.0.4443.33');
+const previewFiles=['Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.Wpf.dll','WebView2Loader.dll'];
+report('通话中心动态预览组件',!!process.env.LOCALAPPDATA&&previewFiles.every(name=>existsSync(join(previewDir,name))),
+  '可运行 npm run setup:preview，未安装时显示静态头像');
 const dragon=loadAvatar();
 const renderers=avatarRuntimes();
 report('LangCore 渲染组件',renderers.has('/dragon-runtime.js'),'安装方式见 docs/可选组件.md');

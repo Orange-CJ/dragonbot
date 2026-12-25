@@ -37,7 +37,7 @@ export function historySize(turns){
 }
 export function validSummary(s,policy=limits){
   return typeof s==='string'&&s.trim().length>=2&&Array.from(s).length<=policy.summaryChars&&
-    !looksSecret(s)&&!/(?:https?:\/\/|data:image\/|[\u0000-\u0008\u000b\u000c\u000e-\u001f]|[^\s@]+@[\p{L}\p{N}.-]+\.[\p{L}\p{N}]+|(?:\d[ .-]?){11,})/iu.test(s);
+    !looksSecret(s)&&!/(?:https?:\/\/|data:image\/|[\u0000-\u0008\u000b\u000c\u000e-\u001f]|[^\s@]@[\p{L}\p{N}.-]+\.[\p{L}\p{N}]+|(?:\d[ .-]?){11,})/iu.test(s);
 }
 export function readDigest(value,policy=limits){
   if(value==null)return null;

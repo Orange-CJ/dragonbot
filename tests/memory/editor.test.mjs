@@ -306,3 +306,87 @@ test('UTF-8 template accepts minimal AstraLink summaries, ignores preferences an
   assert.equal(a.bot.editMemory({...txt,file:'relative.txt'}).result,'file');
   assert.equal(a.saved().notes.length,0);
 });
+
+const transfer={type:'export',kind:'memory'};
+const previewRequest={...transfer,action:'preview'};
+const all=['notes','turns','digest','callSummary'];
+function saveRequest(revision,sections=all){
+  return {...transfer,action:'apply',sections,revision};
+}
+test('memory export is local, read-only, defaults to counts and round-trips the selected v2 fields only',t=>{
+  const seed=sample(),folder=mkdtempSync(join(tmpdir(),'astra-export-'));
+  t.after(()=>rmSync(folder,{recursive:true,force:true}));
+  seed.notes.push({text:'组队打游戏 🎮',pinned:false,extra:'private'});
+  seed.turns.push({user:'看星星？',assistant:'うん！🌠',raw:'private'});
+  const s=setup(seed),before=s.saved();
+  const snap=s.bot.editMemory(previewRequest);
+  assert.deepEqual(Object.keys(snap).sort(),['counts','result','revision']);
+  assert.deepEqual(snap.counts,{notes:3,turns:3,digest:1,callSummary:1,skipped:0});
+  s.fail(true); // the operation must not even try to save a vault
+  const exportData=sections=>{
+    const out=s.bot.editMemory(saveRequest(snap.revision,sections));
+    assert.equal(out.result,'ok');
+    const raw=Buffer.from(out.payload,'base64').toString('utf8');
+    assert.doesNotMatch(raw,/private|hidden-value|lastPush|previous|followUp|vectorIndex|passes/);
+    return JSON.parse(raw);
+  };
+  const notes=seed.notes.map(({text,pinned})=>({text,pinned}));
+  const turns=seed.turns.map(({user,assistant})=>({user,assistant}));
+  assert.deepEqual(exportData(['notes']),{version:2,notes,turns:[],digest:null,callSummary:null});
+  assert.deepEqual(exportData(['turns','callSummary']),{version:2,notes:[],turns,digest:null,callSummary:seed.callSummary});
+  const doc=exportData(all);
+  assert.deepEqual(doc,{version:2,notes,turns,digest:{text:seed.digest.text,turns:seed.digest.turns},callSummary:seed.callSummary});
+  assert.deepEqual(s.saved(),before);assert.equal(s.sent.length,0);
+  const file=join(folder,'test.json');
+  writeFileSync(file,JSON.stringify(doc));
+  const target=setup(initial(time)),read={type:'import',kind:'memory',file,action:'preview'};
+  const staged=target.bot.editMemory(read);
+  assert.equal(staged.result,'preview');
+  assert.equal(target.bot.editMemory({...read,action:'apply',revision:staged.revision}).result,'ok');
+  assert.deepEqual(target.saved().notes,notes);
+  assert.deepEqual(target.saved().turns,turns);
+  assert.deepEqual(target.saved().digest,{...doc.digest,passes:1});
+  assert.deepEqual(target.saved().callSummary,seed.callSummary);
+});
+test('export rejects unconfirmed, stale, cross-profile and unsupported selections; no payload on failure',()=>{
+  const a=setup(),b=setup();
+  const snap=a.bot.editMemory(previewRequest);
+  const req=saveRequest(snap.revision);
+  assert.deepEqual(b.bot.editMemory(req),{result:'conflict'});
+  assert.deepEqual(a.bot.editMemory({...req,revision:''}),{result:'conflict'});
+  for(const sections of [[],['notes','notes'],['previous'],['turns','followUps'],'notes',null]){
+    assert.deepEqual(a.bot.editMemory({...req,sections}),{result:'invalid'});
+  }
+  assert.equal(a.change(a.list('notes'),'delete','1').result,'ok');
+  assert.deepEqual(a.bot.editMemory(req),{result:'conflict'});
+  a.bot.disconnect();
+  assert.deepEqual(a.bot.editMemory(req),{result:'offline'});
+  const empty=setup(initial(time));
+  assert.deepEqual(empty.bot.editMemory(saveRequest(empty.bot.editMemory(previewRequest).revision)),{result:'empty'});
+});
+test('export skips sensitive rows and non-portable summaries without leaking contents in diagnostics',async()=>{
+  const {createMemoryEditor}=await import('../../src/memory/editor.mjs');
+  const edit=createMemoryEditor(),data=sample();
+  data.notes.push({text:'地址是 http://example.com'},{text:'密码是 secret-value'});
+  data.turns.push({user:'手机号是多少',assistant:'138 0000 0000'},{user:'这次别保存',assistant:'这是保密信息。'},
+    {user:'\u0001',assistant:'非法字符'});
+  data.callSummary.text='example@example.com';
+  data.digest.text='这是一个网址 https://example.com';
+  const snap=edit(data,previewRequest,1);
+  assert.deepEqual(snap.counts,{notes:2,turns:2,digest:0,callSummary:0,skipped:7});
+  const value=edit(data,saveRequest(snap.revision),1);
+  const doc=JSON.parse(Buffer.from(value.payload,'base64'));
+  assert.deepEqual(doc.turns,sample().turns);
+  assert.deepEqual(doc.notes,sample().notes);
+  assert.equal(doc.digest,null);assert.equal(doc.callSummary,null);
+  assert.deepEqual(edit(data,saveRequest(snap.revision,['digest']),1),{result:'empty'});
+});
+test('prevents partial exports beyond v2 row or UTF-8 size limits, while other sections remain available',async()=>{
+  const {createMemoryEditor}=await import('../../src/memory/editor.mjs');
+  const edit=createMemoryEditor(),data=sample();
+  data.notes=Array(4097).fill({text:'星星'});
+  data.turns=Array(140).fill({user:'星'.repeat(5800),assistant:'夜'.repeat(9000)});
+  const snap=edit(data,previewRequest,1);
+  for(const key of ['turns','notes'])assert.deepEqual(edit(data,saveRequest(snap.revision,[key]),1),{result:'tooLarge'});
+  assert.equal(edit(data,saveRequest(snap.revision,['digest']),1).result,'ok');
+});

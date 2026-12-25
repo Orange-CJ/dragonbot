@@ -126,6 +126,7 @@ function Hide-AstraPanel {
     }
     $script:allowAutoOpen=$false
     Stop-VoiceSample
+    Stop-CenterPreview
     $window.Hide()
     Write-State $script:state
 }
@@ -158,12 +159,12 @@ function Write-State([string]$phase) {
     try {
         $childPid=if($script:worker -and !$script:worker.HasExited){$script:worker.Id}else{0}
         $paused=$phase -eq 'paused' -and !($script:book | Where-Object {$_.enabled})
-        $record=@{phase=$phase;pid=$PID;bridgePid=$childPid;allPaused=$paused;release=$releaseId;busy=[bool]($script:pendingUpdate -or $script:phoneAction -or $script:memoryDirty -or $script:memoryFlight -or $script:profileDirty -or $script:importPanel -or (Test-PeerBusy));updated=[DateTime]::UtcNow.ToString('o');counts=$script:stats;callPhase=$script:callPhase;callDesktop=$script:callDesktop;callDelivery=$script:callDelivery;biliPhase=$script:biliPhase;biliSigned=$script:biliSigned;panel=$window.IsVisible;tray=$tray.Visible}
+        $record=@{phase=$phase;pid=$PID;bridgePid=$childPid;allPaused=$paused;release=$releaseId;busy=[bool]($script:pendingUpdate -or $script:phoneAction -or $script:memoryDirty -or $script:memoryFlight -or $script:profileDirty -or $script:importPanel -or $script:audition -or (Test-PeerBusy));updated=[DateTime]::UtcNow.ToString('o');counts=$script:stats;callPhase=$script:callPhase;callDesktop=$script:callDesktop;callDelivery=$script:callDelivery;biliPhase=$script:biliPhase;biliSigned=$script:biliSigned;panel=$window.IsVisible;tray=$tray.Visible}
         [IO.File]::WriteAllText($info,($record | ConvertTo-Json -Compress),$utf8)
     } catch {}
 }
 $script:statNames='handled','bubbles','multiReply','webMode','searches','searchEngine','exaCalls','webCalls','calls','tokens','notes','turns','contextTurns','contextChars','contextWindow','contextTrigger','estimatedHistory','summaryTurns','compressions','lastInput','lastCached','lastWritten','lastTurns','lastMode','allInput','allCached','allWritten','temporary','summaryFailed','retrieval','hits','proactive','waiting','pushed','pushLimit','browsed','browseLimit','browseEnabled','result','code','browsePreference','voiceChoice','callMode','cameraMode','autoRecord','hasSilver','hasFrost','hasSugar','biliEnabled','biliSharing','biliReplies','biliComments','biliCount'
-$script:statNames+=@('chatModel','callAvailable','callMinutes','inviteMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')
+$script:statNames+=@('chatModel','callAvailable','callMinutes','inviteMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','callSound','ttsZh','ttsJa')
 $script:rvcStatNames=@('rvcModel','rvcIndex','rvcIndexRate','rvcPitch','rvcReady')
 $script:statNames+=$script:rvcStatNames
 $script:statNames+=@('qqVoice','qqVoiceReady','qqVoiceCaption','qqVoiceIssue','qqVoicePhase')
@@ -267,9 +268,10 @@ function Show-View([string]$name,[bool]$reset=$true){
         Write-State $script:state
     }
     if($name -eq 'Help' -and $script:tab -ne 'Help'){$script:back=$script:tab}
-    if($name -ne 'LiveOptions' -and $script:sample){Stop-VoiceSample}
+    if($script:tab -ne $name -and ($script:sample -or $script:audition)){Stop-VoiceSample}
     $refit=$name -ne $script:tab
     $script:tab=$name
+    if($name -ne 'Live'){Stop-CenterPreview}
     if($refit){Fit-WorkArea}
     $uiHomeTab.IsChecked=$name -eq 'Home'
     $uiMemoryTab.IsChecked=$name -eq 'Memory'
@@ -308,6 +310,7 @@ function Set-Available {
     $uiMemoryTab.IsEnabled=$script:connected -and $script:hasReport
     $uiVoiceImport.IsEnabled=$canEdit -and !$script:pendingUpdate
     $uiMemoryImport.IsEnabled=$canEdit
+    $uiMemoryExport.IsEnabled=$canEdit
     $uiEngineOpen.IsEnabled=$canEdit -and (Get-Companion).protocol -eq 'openai'
     $uiOpenAvatarStudio.IsEnabled=$script:connected
     $uiEditAvatar.IsEnabled=$script:connected
@@ -375,7 +378,7 @@ function Sync-Statistics {
     $uiWebOff.IsChecked=$s.webMode -eq 'off'
     $uiEngineExa.IsChecked=$s.searchEngine -eq 'Exa'
     $uiEngineOpen.IsChecked=$s.searchEngine -eq 'OpenAI'
-    if($script:sample -and $script:sampleChoice -ne $s[$script:sampleKind]){Stop-VoiceSample}
+    if(($script:sample -or $script:audition) -and $script:sampleChoice -ne $s[$script:sampleKind]){Stop-VoiceSample}
     $uiVoiceSugar.IsChecked=$s.voiceChoice -eq 'sugar'
     $uiVoiceFrost.IsChecked=$s.voiceChoice -eq 'frost'
     $uiVoiceSilver.IsChecked=$s.voiceChoice -eq 'silver'
@@ -793,6 +796,7 @@ function Request-RvcRefresh {
     }catch{Reject-Update 'unavailable'}
 }
 function Set-CallChoices($menu){
+    $script:speechEngines=$menu.engines
     $script:updatingPickers=$true
     try{
         Set-RvcChoices $menu.rvc
@@ -837,7 +841,8 @@ function Update-QQVoiceHint {
     $s=$script:stats
     $issue=if($s.qqVoice -and $s.qqVoiceReady){$s.qqVoiceIssue}
     $phase=if($s.qqVoice -and $s.qqVoiceReady){$s.qqVoicePhase}
-    $uiQQVoiceHint.Text=if($phase -eq 'paused'){'通话期间先用文字回复，挂断后自动恢复。'}
+    $uiQQVoiceHint.Text=if($phase -eq 'paused' -and $script:audition){'正在合成试听，QQ 语音回复会优先处理。'}
+        elseif($phase -eq 'paused'){'通话期间先用文字回复，挂断后自动恢复。'}
         elseif($phase -eq 'loading'){'正在加载日语声线，第一次会稍久一点。'}
         elseif($phase -eq 'failed'){'本机声线加载失败，下次回复时会重试。'}
         elseif($issue -eq 'speech'){'日语合成失败，已改用文字。'}
@@ -895,9 +900,11 @@ function Stop-VoiceSample {
         try{$script:sample.Stop();$script:sample.Dispose()}catch{}
         $script:sample=$null
     }
-    foreach($glyph in @($uiPreviewGlyph,$uiGlyphZh,$uiGlyphJa)){$glyph.Data='M2 1 L12 7 L2 13 Z'}
-    foreach($label in @($uiPreviewText,$uiListenZh,$uiListenJa)){$label.Text='试听'}
+    Stop-LocalTrial
+    foreach($glyph in @($uiPreviewGlyph,$uiGlyphZh,$uiGlyphJa,$uiCenterGlyph)){$glyph.Data='M2 1 L12 7 L2 13 Z'}
+    foreach($label in @($uiPreviewText,$uiListenZh,$uiListenJa,$uiCenterListenText)){$label.Text='试听'}
     $script:sampleKind=''
+    $uiCenterListenText.Text=Get-SampleLabel
 }
 function Get-VoiceSamplePath {
     $file=switch($script:stats.voiceChoice){
@@ -911,8 +918,8 @@ function Get-VoiceSamplePath {
     return Join-Path $localAssets $file
 }
 function Invoke-VoiceSample([string]$kind) {
-    if($script:sample){
-        $same=$kind -eq $script:sampleKind
+    if($script:sample -or $script:audition){
+        $same=!$script:trialStream -and !$script:audition -and $kind -eq $script:sampleKind
         Stop-VoiceSample
         if($same){return}
     }
@@ -942,10 +949,15 @@ function Invoke-VoiceSample([string]$kind) {
         }finally{$reader.Dispose()}
         $script:sample=[System.Media.SoundPlayer]::new($path)
         $script:sample.Load()
+        if($script:centerPreview.phase -eq 'ready' -and $recording.Length -lt 8388608){
+            try{Send-VoiceEnvelope ([IO.File]::ReadAllBytes($path))}catch{}
+        }
         $script:sample.Play()
         $script:sampleUntil=[datetime]::UtcNow.AddSeconds(0.15+$recording.Length/$byteRate)
         $glyph.Data='M2 1 H14 V13 H2 Z'
         $label.Text='停止'
+        $uiCenterGlyph.Data=$glyph.Data
+        $uiCenterListenText.Text=$label.Text
     }catch{
         Stop-VoiceSample
         Show-Feedback '无法播放本地示例，请检查试听文件和声音输出。' $true
@@ -1100,9 +1112,9 @@ function Update-LiveButtons {
     $uiSampleZh.IsEnabled=$preview -and $null -ne $uiTtsZh.SelectedItem
     $uiSampleJa.IsEnabled=$preview -and $null -ne $uiTtsJa.SelectedItem
     $uiVoiceSample.ToolTip=if($sampleExists){'播放本机试听片段'}else{'尚未添加这条声线的本地试听片段'}
-    if($script:sample -and !$preview){Stop-VoiceSample}
+    if(($script:sample -or $script:audition) -and !$preview){Stop-VoiceSample}
     $busy=$script:callPhase -in @('opening','ready','connecting','active')
-    $uiLiveOverviewTitle.Text=if($busy){'下次通话偏好'}else{'通话偏好'}
+    $uiLiveOverviewTitle.Text=if($busy){'下次通话声音'}else{'通话声音'}
     if(!$busy -and $script:stats.callMinutes){$uiLiveLimit.Text="最长 $($script:stats.callMinutes) 分钟"}
     $uiCallSettingsHint.Text=if($busy){'下次新建通话时生效，不影响本次通话'}else{'隧道需单独保存，其他设置自动保存'}
     foreach($button in @($uiDesktopVoice,$uiDesktopVideo,$uiLiveStart)){
@@ -1117,6 +1129,7 @@ function Update-LiveButtons {
     $uiLiveStart.ToolTip=if($script:phoneAction -in @('test','cancel')){'正在检测固定隧道'}elseif($script:phoneMenu.mode -eq 'fixed'){'用固定域名生成一次性通话码'}else{'生成一次性通话码，用手机相机扫码接听'}
     $uiLiveEnd.Visibility=if($busy){'Visible'}else{'Collapsed'}
     $uiLiveEnd.Content=if($script:callPhase -in @('connecting','active')){'挂断电话'}elseif($script:callDesktop){'取消通话'}else{'取消邀请'}
+    Sync-CallCenter $busy
 }
 function Update-InviteClock {
     if($script:callPhase -ne 'ready' -or !$script:inviteUntil){return}
@@ -1135,12 +1148,13 @@ function Update-LiveView([string]$phase,$rows=$null,[bool]$desktop=$false,[bool]
     Update-InviteClock
     $busy=$phase -in @('opening','ready','connecting','active')
     $script:callDesktop=$desktop -and $busy
+    if($busy){Stop-CenterPreview;Stop-VoiceSample}
     if(!$busy){$script:pendingDesktop=''}
     if($phase -in @('opening','idle')){$script:callDelivery='';$script:launchFailed=$false}
     $uiLiveQr.Source=$null
     $uiLiveQr.Visibility='Collapsed'
     $uiLivePicture.Visibility='Visible'
-    $uiLiveArtHint.Text='中文 · 日语 · 原生'
+    $uiLiveArtHint.Text='通话形象'
     $uiLiveFoot.Text='请保持电脑唤醒'
     $uiLiveBadge.Text=if(!$busy){'电脑与手机'}elseif(!$desktop){'手机通话'}elseif($video){'电脑视频'}else{'电脑语音'}
     $uiLiveTitle.Text=switch($phase){
@@ -1151,7 +1165,7 @@ function Update-LiveView([string]$phase,$rows=$null,[bool]$desktop=$false,[bool]
         'expired' {if($desktop){'通话页已过期'}else{'邀请已过期'}}
         'ended' {if($desktop -and $script:launchFailed){'无法打开通话页'}else{'通话已结束'}}
         'failed' {'这次没能接通'}
-        default {'和 '+$uiWordmark.Text+' 打个电话'}
+        default {$uiWordmark.Text}
     }
     $uiLiveHint.Text=switch($phase){
         'opening' {if($desktop){'正在这台电脑上准备通话。'}else{'正在检查临时网址能否打开，通常需要一分钟。邀请会从准备好时开始计时。'}}
@@ -1378,7 +1392,7 @@ function Receive-State($item) {
         elseif($script:pendingName -eq 'cameraMode'){Show-Feedback '镜头设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -eq 'autoRecord'){Show-Feedback '录制设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -in $script:rvcStatNames){Show-Feedback '变声设置已保存，下次新建通话时生效'}
-        elseif($script:pendingName -in @('callMinutes','inviteMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')){Show-Feedback '通话设置已保存，下次拨打时生效'}
+        elseif($script:pendingName -in @('callMinutes','inviteMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','callSound','ttsZh','ttsJa')){Show-Feedback '通话设置已保存，下次拨打时生效'}
         else{Show-Feedback '设置已保存，下一条消息生效'}
         $script:pendingName=''
         $script:pendingValue=$null
@@ -1461,8 +1475,10 @@ function Receive-State($item) {
     }
 }
 function Clear-BridgeDisplay {
+   Stop-CenterPreview
    if($script:importPanel){[void](Close-FileImport $true)}
    if($script:tab -eq 'Memory'){Clear-MemoryView;Show-View 'Home'}
+   $script:speechEngines=$null
    $script:phoneAction=''
    $script:phoneMenu=$null
    $uiPhoneToken.Clear()
@@ -1556,11 +1572,15 @@ $timer.Add_Tick({
     try{
        Update-InviteClock
        if($script:sample -and [datetime]::UtcNow -ge $script:sampleUntil){Stop-VoiceSample}
+       if($script:audition -and [datetime]::UtcNow -gt $script:audition.until){
+           Stop-VoiceSample
+           Show-Feedback '试听超时，已停止本机合成。' $true
+       }
        if($showRequest.WaitOne(0)){Show-AstraPanel}
        if($releaseStop.WaitOne(0)){
            # Recheck inside the UI thread in case a call began since the CLI checked.
            if($script:state -notin $script:working -and !$script:pendingUpdate -and !$script:phoneAction -and
-              !$script:memoryDirty -and !$script:memoryFlight -and !$script:profileDirty -and !$script:importPanel -and !(Test-PeerBusy) -and
+              !$script:memoryDirty -and !$script:memoryFlight -and !$script:profileDirty -and !$script:importPanel -and !$script:audition -and !(Test-PeerBusy) -and
               $script:callPhase -notin @('opening','ready','connecting','active') -and
               $script:biliPhase -notin @('qr','checking','scanned','opening')){
                Exit-AstraPanel
@@ -1577,6 +1597,7 @@ $timer.Add_Tick({
        }
        Read-CompanionWorkers
        Complete-CompanionLookup
+       Update-CenterPreview
     }catch{Show-Feedback '面板暂时无法更新，请重试。' $true}
 })
 $uiHomeTab.Add_Checked({if($script:tab -ne 'Home'){Show-View 'Home'}})
@@ -1766,6 +1787,7 @@ $uiRepair.Add_Click({Request-Rebind})
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'companions.ps1'))))
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'companion-editor.ps1'))))
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'imports.ps1'))))
+. ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'call-center.ps1'))))
 Read-CompanionBook
 Select-InitialCompanion
 Fit-WorkArea
@@ -1796,6 +1818,7 @@ try {
   Stop-Bridge
   foreach($id in @($script:slots.Keys)){Stop-CompanionWorker $id}
   Stop-CompanionLookup
+  Stop-CenterPreview
   $window.Close()
   Write-State 'stopped'
   $tray.Dispose()

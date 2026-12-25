@@ -5,13 +5,19 @@ import {once} from 'node:events';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {localRoot} from '../paths.mjs';
-import {avatarLibrary,avatarRuntimes,readCharacter,saveCharacter} from './avatar.mjs';
+import {renderProfile} from '../../web/call/avatar-options.js';
+import {loadAvatar,avatarLibrary,avatarRuntimes,readCharacter,saveCharacter} from './avatar.mjs';
 import {maxBundle,openBundle} from './avatar-package.mjs';
 
-const routes=new Map([
-  ['/','studio/index.html'],['/studio.css','studio/studio.css'],['/studio.js','studio/studio.js'],
+const renderer=[
   ['/avatar.js','call/live-avatar.js'],['/avatar-options.js','call/avatar-options.js'],
   ['/cubism.js','call/live-cubism.js'],['/favicon.ico','../assets/astra.ico']
+];
+const routes=new Map([...renderer,
+  ['/','studio/index.html'],['/studio.css','studio/studio.css'],['/studio.js','studio/studio.js']
+]);
+const previewRoutes=new Map([...renderer,
+  ['/','studio/preview.html'],['/preview.css','studio/preview.css'],['/preview.js','studio/preview.js']
 ]);
 const mime={'html':'text/html; charset=utf-8','js':'text/javascript; charset=utf-8','css':'text/css; charset=utf-8','ico':'image/x-icon'};
 const safety={'Content-Security-Policy':"default-src 'none'; img-src 'self' blob:; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
@@ -37,14 +43,31 @@ async function payload(req,binary){
   return binary?bytes:JSON.parse(bytes);
 }
 
-export async function openAvatarStudio(root=localRoot,{idle=30*60000}={}){
-  const files=avatarRuntimes(root),token=randomBytes(24).toString('hex'),expected=Buffer.from('Bearer '+token);
-  const engines={cubism:files.has('/cubism-core.js'),langcore:files.has('/dragon-runtime.js')};
-  for(const [route,name] of routes)files.set(route,{type:mime[name.split('.').at(-1)],bytes:readFileSync(new URL('../../web/'+name,import.meta.url))});
-  let timer,host,pending,stopped=false,receiving=false;
+// The panel has its own capability, origin, script allowlist and process.
+// It can only read the exact model that the next call would display.
+export function openAvatarPreview(root=localRoot,selection=''){
+  const avatar=loadAvatar(root,selection);
+  if(!avatar)return null;
+  const files=new Map(),js='text/javascript; charset=utf-8';
+  if(avatar.code)files.set('/dragon-runtime.js',{bytes:avatar.code,type:js});
+  if(avatar.core){
+    files.set('/cubism-core.js',{bytes:avatar.core,type:js});
+    files.set('/cubism-framework.js',{bytes:avatar.framework,type:js});
+  }
+  return serveWindow(files,previewRoutes,90000,async (req,res)=>{
+    if(req.url==='/local/view')return reply(res,200,{kind:avatar.kind??'langcore',settings:renderProfile(avatar.settings)});
+    if(req.url==='/local/model')return reply(res,200,avatar.model,'application/octet-stream');
+    return reply(res,404);
+  });
+}
+
+async function serveWindow(files,pages,idle,onPost){
+  const token=randomBytes(24).toString('hex'),expected=Buffer.from('Bearer '+token);
+  for(const [route,name] of pages)files.set(route,{type:mime[name.split('.').at(-1)],bytes:readFileSync(new URL('../../web/'+name,import.meta.url))});
+  let timer,host,stopped=false;
   const close=()=>{
     if(stopped)return;
-    stopped=true;clearTimeout(timer);pending=null;
+    stopped=true;clearTimeout(timer);
     server.close();server.closeAllConnections();
   };
   const touch=()=>{clearTimeout(timer);timer=setTimeout(close,idle).unref();};
@@ -57,32 +80,7 @@ export async function openAvatarStudio(root=localRoot,{idle=30*60000}={}){
     const auth=Buffer.from(req.headers.authorization||'');
     if(req.method!=='POST'||req.headers.origin!=='http://'+host||auth.length!==expected.length||!timingSafeEqual(auth,expected))return reply(res,403);
     touch();
-    if(req.url==='/local/import'){
-      if(receiving)return reply(res,409,{message:'请等上一个模型导入完成'});
-      receiving=true;
-      try{
-        const pack=openBundle(await payload(req,true));
-        if(stopped)return;
-        if(!engines[pack.kind])throw Error('尚未安装对应的渲染组件');
-        pending=pack;
-        const {id,label,kind}=pack;
-        return reply(res,200,{id,label,kind});
-      }finally{receiving=false;}
-    }
-    const data=await payload(req,false);
-    if(!data||typeof data!=='object'||stopped)return reply(res,400);
-    if(req.url==='/local/list')return reply(res,200,{engines,...avatarLibrary(root)});
-    if(req.url==='/local/save'){
-      const result=saveCharacter(root,data,pending);
-      if(pending?.id===data.id)pending=null;
-      return reply(res,200,result);
-    }
-    if(req.url==='/local/model'){
-      const bytes=pending&&pending.id===data.id?pending.bytes:readCharacter(root,data.id);
-      return bytes?reply(res,200,bytes,'application/octet-stream'):reply(res,404);
-    }
-    if(req.url==='/local/close'){reply(res,200);setTimeout(close,80).unref();return;}
-    return reply(res,404);
+    return onPost(req,res,close,()=>stopped);
   }
   const server=createServer({maxHeaderSize:8192,headersTimeout:5500,requestTimeout:65000},(req,res)=>{
     serve(req,res).catch(e=>{
@@ -97,4 +95,38 @@ export async function openAvatarStudio(root=localRoot,{idle=30*60000}={}){
   server.on('error',close);
   server.unref();touch();
   return {url:'http://'+host+'/#'+token,close,get closed(){return stopped;}};
+}
+
+export async function openAvatarStudio(root=localRoot,{idle=30*60000}={}){
+  const files=avatarRuntimes(root);
+  const engines={cubism:files.has('/cubism-core.js'),langcore:files.has('/dragon-runtime.js')};
+  let receiving=false,pending;
+  return serveWindow(files,routes,idle,async (req,res,close,stopped)=>{
+    if(req.url==='/local/import'){
+      if(receiving)return reply(res,409,{message:'请等上一个模型导入完成'});
+      receiving=true;
+      try{
+        const pack=openBundle(await payload(req,true));
+        if(stopped())return;
+        if(!engines[pack.kind])throw Error('尚未安装对应的渲染组件');
+        pending=pack;
+        const {id,label,kind}=pack;
+        return reply(res,200,{id,label,kind});
+      }finally{receiving=false;}
+    }
+    const data=await payload(req,false);
+    if(!data||typeof data!=='object'||stopped())return reply(res,400);
+    if(req.url==='/local/list')return reply(res,200,{engines,...avatarLibrary(root)});
+    if(req.url==='/local/save'){
+      const result=saveCharacter(root,data,pending);
+      if(pending?.id===data.id)pending=null;
+      return reply(res,200,result);
+    }
+    if(req.url==='/local/model'){
+      const bytes=pending&&pending.id===data.id?pending.bytes:readCharacter(root,data.id);
+      return bytes?reply(res,200,bytes,'application/octet-stream'):reply(res,404);
+    }
+    if(req.url==='/local/close'){reply(res,200);setTimeout(close,80).unref();return;}
+    return reply(res,404);
+  });
 }

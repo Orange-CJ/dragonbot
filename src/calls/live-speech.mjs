@@ -11,7 +11,7 @@ const runners={
   ja:{entry:fileURLToPath(new URL('../../voice/live-irodori.py',import.meta.url)),exe:join(ROOT,'Irodori-TTS','.venv','Scripts','python.exe')},
   zh:{entry:fileURLToPath(new URL('../../voice/live-voxcpm.py',import.meta.url)),exe:join(ROOT,'VoxCPM','.venv','Scripts','python.exe')}
 };
-function hasModel(language){
+export function hasModel(language){
   if(!ROOT||(language!=='ja'&&language!=='zh'))return false;
   const {entry,exe}=runners[language];
   return [entry,exe,
@@ -38,12 +38,12 @@ const shape=m=>({sound:m.sound,fmt:m.fmt,duration:m.duration,accelerated:m.accel
 
 // A single process owns this call's weights. No HTTP server, dynamic paths or
 // persistent audio files. One running inference and at most one pending job.
-export function openSpeech({signal,accelerated=true,language='ja',voiceId='iro'}={}){
+export function openSpeech({signal,accelerated=true,language='ja',voiceId='iro',waveGreeting=false}={}){
   const reference=referenceFor(voiceId);
   if(!supportsVoiceLanguage(reference,language)||!hasModel(language)||signal?.aborted)throw new Error('voice missing');
   const {entry,exe}=runners[language];
   const child=spawn(exe,['-I','-B','-X','utf8','-u',entry,ROOT,...(accelerated===true?['--accelerated']:[])],{cwd:ROOT,windowsHide:true,
-    env:workerEnv(reference),stdio:['pipe','pipe','ignore']});
+    env:{...workerEnv(reference),...(waveGreeting?{ASTRA_WAVE_GREETING:'1'}:{})},stdio:['pipe','pipe','ignore']});
   let closed=false,warmed=false,pending,queued,id=0,resolve,reject,limit;
   const ready=new Promise((r,j)=>{resolve=r;reject=j;});
   ready.catch(()=>{});

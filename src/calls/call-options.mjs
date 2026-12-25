@@ -8,7 +8,7 @@ export const callRanges=Object.freeze({
 });
 export const defaults=Object.freeze({
   callMinutes:15,inviteMinutes:5,topicsEnabled:true,topicIdeas:false,topicQuiet:6,topicInterval:30,topicCooldown:30,
-  ttsZh:'iro',ttsJa:'iro'
+  callSound:'ja',ttsZh:'iro',ttsJa:'iro'
 });
 export const defaultInviteMs=defaults.inviteMinutes*60000;
 export const maxInviteMs=callRanges.inviteMinutes.max*60000;
@@ -29,6 +29,7 @@ export function acceptsCallOption(name,value,voices=[]){
     const {min,max}=callRanges[name];
     return Number.isSafeInteger(value)&&value>=min&&value<=max;
   }
+  if(name==='callSound')return ['ja','zh','native','vc'].includes(value);
   if(name==='topicsEnabled'||name==='topicIdeas')return typeof value==='boolean';
   if(name==='ttsZh'||name==='ttsJa')
     return voices.some(v=>v.id===value&&supportsVoiceLanguage(v,name==='ttsJa'?'ja':'zh'));

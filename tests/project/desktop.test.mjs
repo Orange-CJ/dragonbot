@@ -28,7 +28,7 @@ test('Windows PowerShell parses the panel and WPF binds every referenced control
       "$source=(Resolve-Path -LiteralPath 'desktop/panel.ps1').Path",
       '[void][System.Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)',
       'if($errors.Count){throw $errors[0].Message}',
-      "foreach($part in 'memory-editor','companions','companion-editor','imports'){",
+      "foreach($part in 'memory-editor','companions','companion-editor','imports','call-center'){",
       "$editor=(Resolve-Path -LiteralPath ('desktop/'+$part+'.ps1')).Path",
       '$editorTokens=$null',
       '[void][System.Management.Automation.Language.Parser]::ParseFile($editor,[ref]$editorTokens,[ref]$errors)',
@@ -84,7 +84,7 @@ test('Windows PowerShell parses the panel and WPF binds every referenced control
     t.diagnostic(result.stdout.trim());
   });
 
-test('desktop editor keeps drafts through stale replies, escapes a full Unicode turn and clears it on exit',
+test('desktop editor keeps drafts through stale replies, escapes a full Unicode turn clears it on exit and checks private export confirmation',
   {skip:process.platform!=='win32'},()=>{
     const check=String.raw`
 $ErrorActionPreference='Stop'
@@ -125,6 +125,45 @@ Receive-MemoryResult @{request=$post.request;result='conflict'}
 if(!$script:memoryDirty -or $script:memoryFlight -or $uiMemoryText.Text -cne $post.user){throw 'conflict'}
 Clear-MemoryView
 if($uiMemoryText.CanUndo -or $uiMemoryText.Text -or $uiMemoryReply.Text -or $script:memoryRow -or $script:memoryData -or $uiMemoryList.Items.Count){throw 'clear'}
+# No real user folder, dialog or worker is involved. Only the selected
+# account may receive the counts, and only the WPF side sees the path.
+function Get-Companion {return @{name='mock'}}
+function ConvertTo-BridgeLine($msg){return ($msg|ConvertTo-Json -Compress -Depth 5)}
+. ([ScriptBlock]::Create([IO.File]::ReadAllText((Resolve-Path 'desktop/imports.ps1').Path)))
+$script:activeId='one'
+[void]$writer.GetStringBuilder().Clear()
+Open-MemoryExport
+$preview=$writer.ToString()|ConvertFrom-Json
+if($preview.action -ne 'preview' -or $preview.type -ne 'export' -or $preview.file){throw 'snapshot request'}
+$snapshot=@{request=$preview.request;result='preview';revision='one';counts=@{notes=2;turns=1;digest=0;callSummary=1;skipped=0}}
+$script:activeId='two'
+Receive-FileImport $snapshot
+if($uiImportConfirm.IsEnabled){throw 'wrong account'}
+$script:activeId='one'
+Receive-FileImport $snapshot
+if(!$uiImportConfirm.IsEnabled -or !$uiExportNotes.IsChecked -or $uiExportTurns.IsChecked -or
+   $uiExportDigest.IsEnabled -or !$uiExportCall.IsEnabled -or $uiExportCall.IsChecked){throw 'unsafe selection'}
+$uiExportNotes.IsChecked=$false
+Update-ExportSelection
+if($uiImportConfirm.IsEnabled){throw 'empty export'}
+$uiExportTurns.IsChecked=$true
+Update-ExportSelection
+$script:path=[IO.Path]::Combine([IO.Path]::GetTempPath(),[IO.Path]::GetRandomFileName()+'.json')
+function Get-ExportFile {return $script:path}
+try{
+  [void]$writer.GetStringBuilder().Clear()
+  Save-MemoryExport
+  $req=$writer.ToString()|ConvertFrom-Json
+  if($req.action -ne 'apply' -or $req.sections.Count -ne 1 -or $req.sections[0] -ne 'turns' -or
+     $req.revision -ne 'one' -or $req.file -or [IO.File]::Exists($script:path)){throw 'export request'}
+  $payload=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{"version":2,"notes":[]}'))
+  Receive-FileImport @{request=$preview.request;result='ok';payload=$payload}
+  if([IO.File]::Exists($script:path)){throw 'stale export wrote a file'}
+  Receive-FileImport @{request=$req.request;result='ok';payload=$payload}
+  if($script:importPanel -or ![IO.File]::Exists($script:path)){throw 'missing export'}
+  Write-ExportFile @{file=$script:path;existed=$true} ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('updated')))
+  if([IO.File]::ReadAllText($script:path) -cne 'updated'){throw 'overwrite'}
+}finally{if([IO.File]::Exists($script:path)){[IO.File]::Delete($script:path)}}
 $window.Close()
 Write-Output 'editor-ok'
 `;

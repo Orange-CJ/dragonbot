@@ -22,13 +22,25 @@ async function handle(req){
   return {error:'invalid'};
 }
 const input=createInterface({input:process.stdin,terminal:false});
+let preview;
 for await(const line of input){
+  if(preview)break;
   let result;
-  try{result=await handle(JSON.parse(line.replace(/^\uFEFF/,'')));}
+  try{
+    const req=JSON.parse(line.replace(/^\uFEFF/,''));
+    if(req?.action==='preview'){
+      const {openAvatarPreview}=await import('./calls/avatar-studio.mjs');
+      preview=await openAvatarPreview(undefined,req.avatar);
+      result=preview?{url:preview.url}:{error:'missing'};
+    }else result=await handle(req);
+  }
   catch(e){
     result={error:[401,403].includes(e.http)?'auth':e.http?'http':e.message==='profile'?'profile':
       e.message==='endpoint'?'endpoint':'failed'};
   }
   process.stdout.write(JSON.stringify(result)+'\n');
-  break;
+  // A live stdin ties this read-only window to its parent. The desktop
+  // releases the helper as soon as the first WebGL frame has been painted.
+  if(!preview)break;
 }
+preview?.close();

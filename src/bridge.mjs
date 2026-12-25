@@ -16,6 +16,7 @@ import {installReferenceLibrary,referenceCatalog} from './calls/voice-paths.mjs'
 import {openReferenceLibrary} from './calls/voice-import.mjs';
 import {rvcCatalog,rvcMenu} from './calls/rvc-settings.mjs';
 import {canConvert} from './calls/live-vc-worker.mjs';
+import {hasModel} from './calls/live-speech.mjs';
 import {callRanges} from './calls/call-options.mjs';
 import { createDialogue } from './chat/dialogue.mjs';
 import { createExa } from './search/exa.mjs';
@@ -35,7 +36,7 @@ delete process.env.OPENAI_API_KEY;
 const recall=createRecall();
 let bot, endScan, configure, editMemory, localCall, localBili, disconnect, refreshRvc, active=false, memoryKey, testOnce=false, liveOnce=false;
 let folder=join(process.env.LOCALAPPDATA,'AstraQQ'),pendingLogin,pendingChoices,confirmBinding=false;
-let studio,phone,voiceLibrary,importVoice;
+let studio,phone,voiceLibrary,importVoice,voiceReplies;
 const input=createInterface({input:process.stdin,terminal:false});
 const fatal=()=>{emit('failed');setTimeout(()=>process.exit(1),200);};
 process.stdout.on('error',()=>process.exit(0));
@@ -103,8 +104,8 @@ function connect(login){
   const rvc=rvcCatalog();
   // Private one-time panel message. Never add the file catalog to call
   // context, status.json, model instructions or the phone API.
-  emit('callMenu',{ranges:callRanges,voices:ttsVoices,rvc:rvcMenu(rvc)});
-  const voiceReplies=createVoiceReplies({upload:(target,clip)=>uploadQQVoice(bot,target,clip),
+  emit('callMenu',{ranges:callRanges,voices:ttsVoices,rvc:rvcMenu(rvc),engines:{ja:hasModel('ja'),zh:hasModel('zh')}});
+  voiceReplies=createVoiceReplies({upload:(target,clip)=>uploadQQVoice(bot,target,clip),
     onPhase:phase=>emit('qqSpeech',{phase})});
   let calls;
   phone=phoneControl({settings:openPhoneSettings(folder,memoryKey,login.appId),probe:probeFixed,
@@ -191,12 +192,12 @@ input.on('line',async line=>{
       return;
     }
     if(line.length>8192)return;
-    if(item?.type==='import'){
+    if(item?.type==='import'||item?.type==='export'){
       if(!Number.isSafeInteger(item.request)||item.request<1||!['preview','apply'].includes(item.action))return;
       let response;
       try{
         if(item.kind==='memory')response=editMemory?.(item);
-        if(item.kind==='voice')response=importVoice?.(item);
+        if(item.type==='import'&&item.kind==='voice')response=importVoice?.(item);
       }catch{response={result:'file'};}
       emit('importResult',{request:item.request,...(response??{result:'offline'})});
       return;
@@ -207,6 +208,15 @@ input.on('line',async line=>{
       return;
     }
     if(line.length>160)return;
+    if(item?.type==='audition'){
+      if(item.cancel===true){voiceReplies?.cancelAudition();return;}
+      if(!Number.isSafeInteger(item.request)||item.request<1||typeof item.voiceId!=='string'||
+         !/^[a-z][a-z0-9_-]{0,30}$/.test(item.voiceId)||!['ja','zh'].includes(item.language))return;
+      let result;
+      try{result=await voiceReplies?.audition(item.language,item.voiceId);}catch{}
+      emit('auditionResult',{request:item.request,...(result??{result:'failed'})});
+      return;
+    }
     if(item?.type==='avatarStudio'){
       try{
         if(!studio||studio.closed)studio=await openAvatarStudio();

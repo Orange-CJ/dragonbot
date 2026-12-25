@@ -70,7 +70,12 @@ function updateOutput(original=vcOriginal,busy=false){
   const active=mode()==='active',ready=mode()==='ready';
   const picker=$('vcOutput');
   show('vcOutput',selection==='native'&&vcAvailable&&(ready||active));
-  if(picker.hidden)return;
+  if(picker.hidden){
+    // Keep the control state aligned when changing languages or falling
+    // back to the original track after a failed converter warm-up.
+    $('vcToggle').checked=false;
+    return;
+  }
   if(active&&picker.parentNode!==$('liveSwitches'))$('liveSwitches').prepend(picker);
   if(ready&&picker.parentNode!==$('styles'))$('styles').append(picker);
   picker.setAttribute('aria-busy',String(busy||!!vcLoading));
@@ -1197,8 +1202,14 @@ async function init(){
     if(vcAvailable)showSourceVoice(result.conversionVoice);
     show('chooseJa',ja);show('chooseZh',zh);
     const preferred=choices.find(([id,value])=>value===result.preferred&&!$(id).hidden);
-    language(preferred?.[1]??(ja?'ja':zh?'zh':'native'));
-    if(!ja&&!zh&&!vcAvailable)statusLine('这次用原生声线聊吧');
+    // Conversion remains the native switch on the call page. Set it before
+    // language() so a single warm-up targets exactly the requested engine.
+    if(result.preferred==='vc'){
+      converted=vcAvailable;
+      language('native');
+      if(!vcAvailable)statusLine('变声暂不可用，这次先用原声');
+    }else language(preferred?.[1]??(ja?'ja':zh?'zh':'native'));
+    if(!ja&&!zh&&!vcAvailable&&result.preferred!=='vc')statusLine('这次用原生声线聊吧');
     tick();countdown=setInterval(tick,500);
     await art;
   }catch(e){

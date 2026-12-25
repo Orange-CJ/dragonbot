@@ -7,7 +7,7 @@ import {randomBytes} from 'node:crypto';
 import {runInNewContext} from 'node:vm';
 import {digest,packFiles,resourceName,openBundle} from '../../src/calls/avatar-package.mjs';
 import {avatarLibrary,avatarRuntimes,loadAvatar,readCharacter,saveCharacter} from '../../src/calls/avatar.mjs';
-import {openAvatarStudio} from '../../src/calls/avatar-studio.mjs';
+import {openAvatarStudio,openAvatarPreview} from '../../src/calls/avatar-studio.mjs';
 import {cubismRuntime,cubismVersion} from '../../src/calls/cubism-runtime.mjs';
 import {createCalls} from '../../src/calls/live.mjs';
 import {expressionTriggers,liveSession} from '../../src/calls/live-model.mjs';
@@ -123,6 +123,8 @@ test('editor and call code can only use verified engines and exact package diges
   writeFileSync(join(dir,'characters.json'),data({active:p.id,revision:2,models:[{kind:'cubism',id:p.id,label:'x',settings:{view:'full'}}]}));
   assert.equal(avatarLibrary(root).models[0].settings.view,'full');
   assert.equal(loadAvatar(root),null);
+  assert.equal(openAvatarPreview(root,'off'),null);
+  assert.equal(openAvatarPreview(root,p.id),null);
 });
 test('editor is isolated on loopback. Its credentials are not in GETs and cannot authorise cross-origin calls',async t=>{
   const root=sandbox(t),s=await openAvatarStudio(root);
@@ -134,7 +136,7 @@ test('editor is isolated on loopback. Its credentials are not in GETs and cannot
   assert.equal(page.status,200);assert.ok(!(await page.text()).includes(hash.slice(1)));
   assert.match(page.headers.get('permissions-policy'),/microphone=\(\)/);
   assert.doesNotMatch(page.headers.get('content-security-policy'),/'unsafe-eval'|'unsafe-inline'/);
-  for(const path of ['/local/model','/local/list','/api/watch','/studio/index.html','/cubism-core.js','/dragon-runtime.js'])
+  for(const path of ['/local/model','/local/list','/api/watch','/studio/index.html','/preview.js','/preview.css','/cubism-core.js','/dragon-runtime.js'])
     assert.equal((await fetch(origin+path)).status,404);
   assert.equal((await post('/local/list',{origin:'https://example.org'})).status,403);
   assert.equal((await post('/local/list',{authorization:'Bearer '+randomBytes(24).toString('hex')})).status,403);

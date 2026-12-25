@@ -47,7 +47,7 @@ function Start-CompanionHelper($request){
         $proc.BeginErrorReadLine()
         $task=$proc.StandardOutput.ReadLineAsync()
         $proc.StandardInput.WriteLine((ConvertTo-BridgeLine $request))
-        $proc.StandardInput.Close()
+        if($request.action -ne 'preview'){$proc.StandardInput.Close()}
         return @{process=$proc;task=$task;until=[datetime]::UtcNow.AddSeconds(16)}
     }catch{
         try{$proc.Kill()}catch{}

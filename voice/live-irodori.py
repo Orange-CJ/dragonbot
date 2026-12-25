@@ -59,7 +59,7 @@ def start():
     # One worker serves one utterance at a time. Fall back for a busy GPU or
     # an unsupported driver, keeping the sample count and the encoder unchanged.
     graph_ok=(sys.argv[2:]==['--accelerated']) and not model.key.low_vram and torch.version.hip is None
-    def synth(text,tone):
+    def synth(text,tone,wave_only=False):
         nonlocal graph_ok
         if not isinstance(text,str) or not 1<=len(text)<=110 or re.search(r'[\[\]<>\\\x00-\x1f]',text):raise ValueError('text')
         text,tag,how=delivery(ref.stem,text,tone)
@@ -91,7 +91,7 @@ def start():
         sf.write(wav,samples,sr,format='WAV',subtype='PCM_16')
         payload=wav.getvalue()
         fmt='wav'
-        if ffmpeg and Path(ffmpeg).is_file():
+        if not wave_only and ffmpeg and Path(ffmpeg).is_file():
             try:
                 # Keep 48 kHz. No caller media enters the encoder.
                 p=subprocess.run([ffmpeg,'-hide_banner','-loglevel','error','-nostdin','-i','pipe:0',
@@ -107,7 +107,7 @@ def start():
 def run():
     t=time.monotonic()
     synth=start()
-    warm=synth('もしもし。……ふふ、待ってたよ。','warm')
+    warm=synth('もしもし。……ふふ、待ってたよ。','warm',wave_only=os.environ.get('ASTRA_WAVE_GREETING')=='1')
     emit(type='ready',**warm,ms=round((time.monotonic()-t)*1000))
     for line in sys.stdin.buffer:
         if len(line)>2500:break

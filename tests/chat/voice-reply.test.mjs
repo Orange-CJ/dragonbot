@@ -279,3 +279,58 @@ test('One model response contains both languages, preserving vision, memory, sea
     assert(!('ja' in bodies.at(-1).text.format.schema.properties));
   }
 });
+
+test('a desktop audition reuses the resident greeting, never uploads it, and restores QQ speech after auditioning Chinese',async t=>{
+  const created=[],phases=[];
+  const audio=createVoiceReplies({
+    available:(lang,id)=>id==='iro',
+    onPhase:phase=>phases.push(phase),
+    upload:()=>assert.fail('no upload'),
+    speech:({language})=>{
+      const worker={language,ready:Promise.resolve({fmt:'wav',sound:language,duration:1420}),
+        closed:false,close(){this.closed=true;},speak(){assert.fail('no free-form text');}};
+      created.push(worker);return worker;
+    }
+  });
+  t.after(()=>audio.close());
+  audio.select('iro');
+  assert.deepEqual(await audio.audition('ja','iro'),{result:'ok',sound:'ja',duration:1420});
+  assert.equal(created.length,1);assert.equal(created[0].closed,false);
+  assert.equal((await audio.audition('ja','bad-id')).result,'missing');
+  assert.equal((await audio.audition('vc','iro')).result,'missing');
+  assert.equal((await audio.audition('zh','iro')).sound,'zh');
+  await wait(0);
+  assert.deepEqual(created.map(w=>[w.language,w.closed]),[['ja',true],['zh',true],['ja',false]]);
+  assert.deepEqual(phases,['loading','ready','paused','loading','ready']);
+});
+test('calls, QQ replies, account changes and cancellation always take priority over a local warm-up preview',async t=>{
+  for(const event of ['call','message','switch','cancel','close']){
+    const created=[],sent=[];
+    const voice=createVoiceReplies({
+      available:()=>true,upload:async(_,clip)=>sent.push(clip),
+      speech:({language})=>{
+        const p=Promise.withResolvers();
+        const worker={ready:p.promise,closed:false,close(){this.closed=true;p.reject(Error('stopped'));},speak:async()=> 'actual reply'};
+        if(language==='ja')p.resolve({fmt:'wav',sound:'unpublished',duration:1220});
+        created.push(worker);return worker;
+      }});
+    t.after(()=>voice.close());
+    voice.select('iro');
+    const pending=voice.audition('zh','iro');
+    assert.equal((await voice.audition('ja','iro')).result,'busy');
+    if(event==='call')voice.call(true);
+    if(event==='message')await voice.prepare({},'iro',{text:'hello',tone:'soft'},new AbortController().signal);
+    if(event==='switch')voice.select('nagi');
+    if(event==='cancel')voice.cancelAudition();
+    if(event==='close')voice.close();
+    assert.deepEqual(await pending,{result:'cancelled'});
+    assert.equal(created[1].closed,true);
+    assert.deepEqual(sent,event==='message'?['actual reply']:[]);
+    if(event==='call'){
+      assert.deepEqual(await voice.audition('zh','iro'),{result:'busy'});
+      voice.call(false);
+      await wait(0);
+    }
+    assert.equal(created.filter(w=>!w.closed).length,event==='close'?0:1);
+  }
+});

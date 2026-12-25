@@ -1,4 +1,5 @@
 import {createHash,randomBytes} from 'node:crypto';
+import {exportMemory} from './export.mjs';
 import {importMemory} from './import.mjs';
 import {compact,valid,looksSecret} from './guards.mjs';
 import {noteKey,restorable,savedTurns} from './memory.mjs';
@@ -73,6 +74,7 @@ function update(data,req,row,policy){
 export function createMemoryEditor(policy){
   const instance=randomBytes(16);
   return function edit(data,req,generation,commit){
+    if(req.kind==='memory'&&req.type==='export')return exportMemory(data,req,policy,instance,generation);
     if(req.kind==='memory'&&req.type==='import')return importMemory(data,req,policy,instance,generation,commit);
     const {action,section,page=1,query=''}=req;
     if(!['notes','turns','summaries'].includes(section)||!['list','save','add','delete'].includes(action)||

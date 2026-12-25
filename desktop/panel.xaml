@@ -557,6 +557,7 @@
               </StackPanel>
             </Border>
             <Button Name="MemoryAdd" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="＋ 新增" Padding="12,5" Foreground="#6756BC" Margin="8,0,0,0"/>
+            <Button Name="MemoryExport" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="导出" Padding="9,5" Margin="6,0,0,0" ToolTip="选择当前伙伴的记忆和对话，另存为明文 JSON"/>
             <Button Name="MemoryImport" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="导入" Padding="11,5" Margin="8,0,0,0" ToolTip="选择 Astra v2 JSON，或每行一条记忆的 TXT、Markdown 文件。预览后合并。"/>
             <Button Name="MemoryRefresh" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="刷新" ToolTip="清除搜索，读取最新记忆" Padding="12,5" Margin="8,0,0,0"/>
             <Border Style="{StaticResource MemoryBox}" Background="White" Margin="14,0,0,0">
@@ -1038,49 +1039,40 @@
             </StackPanel>
           </Border>
         </StackPanel>
-        <StackPanel Name="LiveView" Visibility="Collapsed">
-          <Border Style="{StaticResource Card}" Padding="22,7">
+        <Grid Name="LiveView" Visibility="Collapsed" MinHeight="424">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="1.02*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="1.05*"/></Grid.ColumnDefinitions>
+          <Border Style="{StaticResource Card}" BorderBrush="#DCD9F0" ClipToBounds="True">
+            <Border.Background>
+              <LinearGradientBrush StartPoint="0,0" EndPoint="0.9,1">
+                <GradientStop Color="#E6EAFF"/>
+                <GradientStop Color="#F7F4FF" Offset=".46"/>
+                <GradientStop Color="#EDE6FF" Offset="1"/>
+              </LinearGradientBrush>
+            </Border.Background>
             <Grid>
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="236"/></Grid.ColumnDefinitions>
-              <StackPanel Margin="1,0,12,0" VerticalAlignment="Center">
-                <Grid>
-                  <StackPanel Orientation="Horizontal">
-                    <Border CornerRadius="8" Padding="10,4" Background="#EEEBFF" HorizontalAlignment="Left">
-                      <TextBlock Text="Astra Live" Foreground="#6352B0" FontSize="12.5" FontWeight="SemiBold"/>
-                    </Border>
-                    <TextBlock Name="LiveBadge" Text="电脑与手机" Margin="11,0,0,0" FontSize="13" Foreground="#5E6B86" VerticalAlignment="Center"/>
-                  </StackPanel>
-                </Grid>
-                <TextBlock Name="LiveTitle" Text="和 Astra 打个电话" FontSize="21" FontWeight="SemiBold" Margin="0,8,0,4" TextWrapping="Wrap"/>
-                <TextBlock Name="LiveHint" FontSize="13.5" LineHeight="21" Foreground="#536381" TextWrapping="Wrap" MinHeight="43" Text="语音和视频会在电脑浏览器中打开。&#10;想用手机，可以扫码或在 QQ 里说「打个电话」。"/>
-                <StackPanel Orientation="Horizontal" Margin="0,10,0,5">
-                  <Path Data="M8 0 A8 8 0 1 1 7.99 0 M8 4 V8 L11.5 10" Stroke="#7163BC" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center" Margin="0,0,7,0"/>
-                  <TextBlock Name="LiveLimit" Foreground="#62539E" FontSize="13" Text="最长 15 分钟"/>
-                  <TextBlock Text="   ·   " Foreground="#A3A1B8"/>
-                  <TextBlock Name="LiveFoot" Style="{StaticResource Small}" Text="请保持电脑唤醒"/>
-                </StackPanel>
-                <StackPanel Orientation="Horizontal" Margin="0,11,0,0">
-                  <Button Name="DesktopVoice" Style="{StaticResource Primary}" MinWidth="118" Height="38" Padding="12,7" ToolTip="在这台电脑上打语音电话，只开启麦克风" AutomationProperties.Name="电脑语音通话">
-                    <StackPanel Orientation="Horizontal">
-                      <Path Data="M3 1 H6 L8 5 L6 7 Q7 10 10 11 L12 9 L16 11 V14 Q16 16 14 16 C7 16 1 10 1 3 Q1 1 3 1 Z" Stroke="White" StrokeLineJoin="Round" StrokeThickness="1.55" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                      <TextBlock Text="语音通话" VerticalAlignment="Center"/>
-                    </StackPanel>
-                  </Button>
-                  <Button Name="DesktopVideo" Style="{StaticResource Tool}" MinWidth="118" Height="38" Padding="12,7" Margin="9,0,0,0" ToolTip="在这台电脑上打视频电话，接通后开启摄像头" AutomationProperties.Name="电脑视频通话">
-                    <StackPanel Orientation="Horizontal">
-                      <Path Data="M3 1 H11 Q13 1 13 3 V11 Q13 13 11 13 H3 Q1 13 1 11 V3 Q1 1 3 1 Z M13 5 L18 2 V12 L13 9" Stroke="#6152AE" StrokeLineJoin="Round" StrokeThickness="1.55" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                      <TextBlock Text="视频通话" VerticalAlignment="Center"/>
-                    </StackPanel>
-                  </Button>
-                  <Button Name="LiveStart" Content="手机通话码" Style="{StaticResource Tool}" MinWidth="106" Margin="9,0,0,0" Height="38" ToolTip="生成一次性通话码，用手机相机扫码接听"/>
-                  <Button Name="LiveEnd" Content="取消邀请" Style="{StaticResource Tool}" MinWidth="128" Height="38" Visibility="Collapsed" Foreground="#A23C55"/>
-                </StackPanel>
-              </StackPanel>
-              <Border Grid.Column="1" CornerRadius="16" Background="#F4F4FC" Height="214" Width="232" HorizontalAlignment="Right">
-                <Grid>
+              <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <Grid ClipToBounds="True">
+                <Viewbox Margin="-10,6,-10,-26" IsHitTestVisible="False" Stretch="Uniform">
+                  <Canvas Width="340" Height="340">
+                    <Ellipse Width="302" Height="302" Canvas.Left="19" Canvas.Top="19" Stroke="#BCFFFFFF" StrokeThickness="1.2"/>
+                    <Ellipse Width="284" Height="284" Canvas.Left="28" Canvas.Top="28" Stroke="#70B8AAED" StrokeDashArray="3,6"/>
+                    <Ellipse Width="250" Height="250" Canvas.Left="45" Canvas.Top="45" Fill="#53FFFFFF" Stroke="#C5FFFFFF" StrokeThickness="1.8"/>
+                    <Ellipse Width="358" Height="127" Canvas.Left="-9" Canvas.Top="107" Stroke="#CCFFFFFF" RenderTransformOrigin=".5,.5">
+                      <Ellipse.RenderTransform><RotateTransform Angle="-27"/></Ellipse.RenderTransform>
+                    </Ellipse>
+                    <Path Data="M0 -10 Q0 0 10 0 Q0 0 0 10 Q0 0 -10 0 Q0 0 0 -10" Canvas.Left="43" Canvas.Top="92" Fill="#A499E0"/>
+                    <Path Data="M0 -15 Q0 0 13 0 Q0 0 0 15 Q0 0 -13 0 Q0 0 0 -15" Canvas.Left="303" Canvas.Top="186" Fill="#AC9DE5"/>
+                    <Path Data="M0 -7 Q0 0 7 0 Q0 0 0 7 Q0 0 -7 0 Q0 0 0 -7" Canvas.Left="66" Canvas.Top="268" Fill="#A499E0"/>
+                    <Ellipse Width="6" Height="6" Canvas.Left="268" Canvas.Top="55" Fill="#98A3DF"/>
+                    <Ellipse Width="5" Height="5" Canvas.Left="34" Canvas.Top="223" Fill="#BEC5EC"/>
+                  </Canvas>
+                </Viewbox>
+                <Grid Margin="4,27,4,0" IsHitTestVisible="False">
                   <StackPanel Name="LivePicture" VerticalAlignment="Center">
                     <Grid HorizontalAlignment="Center" Width="156" Height="156">
                       <Ellipse Stroke="#DAD7F6" StrokeThickness="1" />
+                      <Ellipse Margin="9" Fill="#E0DCF9"/>
+                      <Path Data="M0 -25 Q0 0 22 0 Q0 0 0 25 Q0 0 -22 0 Q0 0 0 -25 M20 -24 Q20 -16 27 -16 Q20 -16 20 -8 Q20 -16 13 -16 Q20 -16 20 -24" Stretch="Uniform" Width="54" Height="54" Fill="#8E7CD2"/>
                       <Ellipse Margin="9" Stroke="White" StrokeThickness="3">
                         <Ellipse.Fill><ImageBrush ImageSource="{Binding Source, ElementName=Art}" Viewbox="0.446,0.03,0.28,0.68" ViewboxUnits="RelativeToBoundingBox" Stretch="UniformToFill"/></Ellipse.Fill>
                       </Ellipse>
@@ -1090,48 +1082,131 @@
                         </Viewbox>
                       </Border>
                     </Grid>
-                    <TextBlock Name="LiveArtHint" Margin="0,10,0,0" Foreground="#645F85" Text="中文 · 日语 · 原生" FontSize="12.5" TextAlignment="Center"/>
+                    <TextBlock Name="LiveArtHint" Margin="0,10,0,0" Foreground="#645F85" Text="通话形象" FontSize="12.5" TextAlignment="Center"/>
                   </StackPanel>
                   <Image Name="LiveQr" HorizontalAlignment="Center" VerticalAlignment="Center" Stretch="Fill" Visibility="Collapsed" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                  <Grid Name="CenterStage" Opacity="0" Focusable="False" ClipToBounds="True"/>
                 </Grid>
-              </Border>
+                <DockPanel Margin="14,13" VerticalAlignment="Top" LastChildFill="False">
+                  <Border CornerRadius="10" Background="#DFFFFFFF" Height="26" Padding="10,0" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal">
+                      <Ellipse Name="StageLight" Width="6" Height="6" Fill="#9187C7" Margin="0,0,6,0"/>
+                      <TextBlock Name="StageEngine" Text="Live2D" FontSize="12" FontWeight="SemiBold" Foreground="#64569B" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </Border>
+                  <Button Name="OpenAvatarStudio" DockPanel.Dock="Right" Height="29" Padding="11,4" Style="{StaticResource Tool}"
+                          Foreground="#6250B1" Background="#DFFFFFFF" BorderBrush="#E9E4FA" Content="形象设置" FontSize="12.5" ToolTip="在本机调整近景、全身和表情"/>
+                </DockPanel>
+              </Grid>
+              <StackPanel Grid.Row="1" Margin="12,0,12,17">
+                <TextBlock Name="LiveTitle" Text="{Binding Text, ElementName=Wordmark, Mode=OneTime}" FontSize="22" FontWeight="SemiBold" Foreground="#393553"
+                           HorizontalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="290" Margin="0,0,0,11"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                  <Button Name="DesktopVoice" Style="{StaticResource Primary}" MinWidth="132" Height="40" Padding="12,7" ToolTip="在这台电脑上打语音电话，只开启麦克风" AutomationProperties.Name="电脑语音通话">
+                    <StackPanel Orientation="Horizontal">
+                      <Path Data="M3 1 H6 L8 5 L6 7 Q7 10 10 11 L12 9 L16 11 V14 Q16 16 14 16 C7 16 1 10 1 3 Q1 1 3 1 Z" Stroke="White" StrokeLineJoin="Round" StrokeThickness="1.55" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                      <TextBlock Text="语音通话" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </Button>
+                  <Button Name="DesktopVideo" Style="{StaticResource Tool}" MinWidth="132" Height="40" Padding="12,7" Margin="10,0,0,0" ToolTip="在这台电脑上打视频电话，接通后开启摄像头" AutomationProperties.Name="电脑视频通话">
+                    <StackPanel Orientation="Horizontal">
+                      <Path Data="M3 1 H11 Q13 1 13 3 V11 Q13 13 11 13 H3 Q1 13 1 11 V3 Q1 1 3 1 Z M13 5 L18 2 V12 L13 9" Stroke="#6152AE" StrokeLineJoin="Round" StrokeThickness="1.55" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                      <TextBlock Text="视频通话" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </Button>
+                  <Button Name="LiveEnd" Content="取消邀请" Style="{StaticResource Tool}" MinWidth="162" Height="40" Visibility="Collapsed" Foreground="#A23C55" BorderBrush="#E9D4E1"/>
+                </StackPanel>
+              </StackPanel>
             </Grid>
           </Border>
-          <Border Style="{StaticResource Card}" Padding="22,12,20,14" Margin="0,12,0,0">
-            <StackPanel>
-              <Grid Margin="0,0,0,6">
-                <TextBlock Name="LiveOverviewTitle" FontSize="16" FontWeight="SemiBold" Text="通话偏好" VerticalAlignment="Center"/>
-                <Button Name="OpenAvatarStudio" HorizontalAlignment="Right" Margin="0,0,112,0" Height="34" Padding="13,5" Style="{StaticResource Tool}"
-                        Foreground="#6250B1" Background="#F1EFFC" BorderBrush="#E8E4F9" Content="形象设置" ToolTip="在本机预览形象，调整近景、全身和表情"/>
-                <Button Name="OpenCallSettings" HorizontalAlignment="Right" Height="34" Padding="13,5" Style="{StaticResource Tool}"
-                        Foreground="#6250B1" Background="#F1EFFC" BorderBrush="#E8E4F9" AutomationProperties.Name="通话设置">
+          <Border Grid.Column="2" Style="{StaticResource Card}" Padding="19,16,19,16">
+            <Grid>
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <StackPanel>
+                <DockPanel Margin="0,0,0,13">
+                  <Button Name="OpenCallSettings" DockPanel.Dock="Right" Height="30" Padding="9,4" Style="{StaticResource Tool}"
+                          Foreground="#6756B6" Background="#F4F2FC" BorderBrush="#ECE9F9" FontSize="12.5" AutomationProperties.Name="通话设置">
+                    <Button.ToolTip>
+                      <StackPanel MaxWidth="440">
+                        <TextBlock Name="LiveVoices" TextWrapping="Wrap"/>
+                        <TextBlock Name="LivePacing" Margin="0,5" TextWrapping="Wrap"/>
+                        <TextBlock Name="LiveDefaults" TextWrapping="Wrap"/>
+                      </StackPanel>
+                    </Button.ToolTip>
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock Text="通话设置" VerticalAlignment="Center"/>
+                      <Path Data="M0 0 L4 4 0 8" Stroke="#7562C0" StrokeLineJoin="Round" StrokeThickness="1.5" VerticalAlignment="Center" Margin="7,0,1,0"/>
+                    </StackPanel>
+                  </Button>
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Path Data="M0 6 V10 M4 3 V13 M8 0 V16 M12 3 V13 M16 6 V10" Stroke="#765FD0" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center" Margin="1,0,9,0"/>
+                    <TextBlock Name="LiveOverviewTitle" FontSize="17" FontWeight="SemiBold" Text="通话声音"/>
+                  </StackPanel>
+                </DockPanel>
+                <Border Background="#F2F1F9" CornerRadius="10" Padding="4">
+                  <UniformGrid Name="CenterSounds" Rows="1">
+                    <RadioButton Name="SoundJa" Tag="ja" Style="{StaticResource Pill}" GroupName="Sound" Content="日语" IsChecked="True" Height="32"/>
+                    <RadioButton Name="SoundZh" Tag="zh" Style="{StaticResource Pill}" GroupName="Sound" Content="中文" Height="32"/>
+                    <RadioButton Name="SoundNative" Tag="native" Style="{StaticResource Pill}" GroupName="Sound" Content="原生" Height="32"/>
+                    <RadioButton Name="SoundVc" Tag="vc" Style="{StaticResource Pill}" GroupName="Sound" Content="变声" Height="32"/>
+                  </UniformGrid>
+                </Border>
+                <DockPanel Margin="0,12,0,5" Height="24">
+                  <Button Name="CenterImport" Content="＋ 导入声线" DockPanel.Dock="Right" Style="{StaticResource Plain}" Padding="4,1" FontSize="12.5" Foreground="#6957B7"/>
+                  <TextBlock Name="CenterVoiceLabel" VerticalAlignment="Center" FontSize="13" FontWeight="SemiBold" Text="日语声线"/>
+                </DockPanel>
+                <DockPanel>
+                  <Button Name="CenterListen" DockPanel.Dock="Right" Width="85" Style="{StaticResource Tool}" Height="37" Padding="8,4" Foreground="#6657B2" Margin="8,0,0,0">
+                    <StackPanel Orientation="Horizontal">
+                      <Path Name="CenterGlyph" Data="M2 1 L12 7 L2 13 Z" Fill="#7361BE" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                      <TextBlock Name="CenterListenText" Text="试听" FontSize="13" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </Button>
+                  <Grid>
+                    <ComboBox Name="CenterVoice" Style="{StaticResource CallPicker}" Height="37" AutomationProperties.Name="通话声线" SelectedValuePath="Tag"/>
+                    <TextBlock Name="CenterVoiceEmpty" FontSize="13" Margin="11,0,28,0" Foreground="#74758B" VerticalAlignment="Center" IsHitTestVisible="False" Text="尚无可用声线"/>
+                  </Grid>
+                </DockPanel>
+                <StackPanel Name="CenterRvcGroup" Visibility="Collapsed">
+                  <DockPanel Margin="0,9,0,5" Height="24">
+                    <Button Name="CenterRvcSettings" Content="调节变声" DockPanel.Dock="Right" Style="{StaticResource Plain}" Foreground="#6957B7" FontSize="12.5" Padding="4,1"/>
+                    <TextBlock Text="RVC 模型" VerticalAlignment="Center" FontSize="13" FontWeight="SemiBold"/>
+                  </DockPanel>
+                  <Grid>
+                    <ComboBox Name="CenterRvc" Tag="rvcModel" Height="36" Style="{StaticResource CallPicker}" AutomationProperties.Name="变声模型" SelectedValuePath="Tag"/>
+                    <TextBlock Name="CenterRvcEmpty" FontSize="13" Margin="11,0,28,0" VerticalAlignment="Center" Foreground="#74758B" IsHitTestVisible="False" Text="请选择变声模型"/>
+                  </Grid>
+                </StackPanel>
+              </StackPanel>
+              <Border Grid.Row="1" CornerRadius="11" Background="#F7F6FD" Padding="13,10" Margin="0,14,0,14">
+                <StackPanel VerticalAlignment="Center">
+                  <TextBlock Name="CenterDescription" Text="Irodori" FontSize="13" FontWeight="SemiBold" Foreground="#6954AD"/>
+                  <TextBlock Name="CenterHint" Style="{StaticResource Small}" TextWrapping="Wrap" LineHeight="20" Margin="0,5,0,0"/>
+                  <TextBlock Name="LiveHint" Style="{StaticResource Small}" TextWrapping="Wrap" LineHeight="20" Visibility="Collapsed" Margin="0,5,0,0"/>
+                  <DockPanel Name="CenterTrialBar" Margin="0,13,0,0" Visibility="Collapsed">
+                    <Button Name="CenterTrial" DockPanel.Dock="Left" Content="合成试听" Height="31" FontSize="12.5" Padding="12,3" Foreground="#6451B1" Style="{StaticResource Tool}" ToolTip="用本机模型合成一句问候。首次加载稍慢，QQ 语音回复和通话优先。"/>
+                    <TextBlock Name="CenterTrialInfo" Text="仅在本机合成" FontSize="12" Foreground="#706C87" Margin="10,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                  </DockPanel>
+                </StackPanel>
+              </Border>
+              <DockPanel Grid.Row="2">
+                <Button Name="LiveStart" DockPanel.Dock="Right" Style="{StaticResource Tool}" Padding="11,5" Height="38" ToolTip="生成一次性通话码，用手机相机扫码接听" AutomationProperties.Name="手机通话码">
                   <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="通话设置" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                    <Path Data="M0 0 L4 4 0 8" Stroke="#7562C0" StrokeLineJoin="Round" StrokeThickness="1.6" VerticalAlignment="Center" Margin="9,0,0,0"/>
+                    <Path Data="M0 0 H5 V5 H0 Z M9 0 H14 V5 H9 Z M0 9 H5 V14 H0 Z M9 9 H11 V11 H9 Z M14 8 V11 M8 14 H11 M13 13 H14 V14 Z" Stroke="#7361BD" StrokeThickness="1.45" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="1,0,8,0"/>
+                    <TextBlock Text="手机通话码" FontSize="13" VerticalAlignment="Center"/>
                   </StackPanel>
                 </Button>
-              </Grid>
-              <Grid Height="34">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="29"/><ColumnDefinition Width="87"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                <Path Data="M0 6 V10 M4 3 V13 M8 0 V16 M12 3 V13 M16 6 V10" Stroke="#7163BC" StrokeThickness="1.55" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-                <TextBlock Grid.Column="1" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" Text="声线"/>
-                <TextBlock Grid.Column="2" Name="LiveVoices" Style="{StaticResource Small}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Text="中文、日语和原生可分别选择"/>
-              </Grid>
-              <Grid Height="34">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="29"/><ColumnDefinition Width="87"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                <Path Data="M3 0 H13 Q16 0 16 3 V9 Q16 12 13 12 H8 L3 16 V12 Q0 12 0 9 V3 Q0 0 3 0 Z M4 5 H12 M4 8 H9" Stroke="#7163BC" StrokeThickness="1.55" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-                <TextBlock Grid.Column="1" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" Text="主动搭话"/>
-                <TextBlock Grid.Column="2" Name="LivePacing" Style="{StaticResource Small}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Text="在视频或共享屏幕时，安静一会儿再开口"/>
-              </Grid>
-              <Grid Height="34">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="29"/><ColumnDefinition Width="87"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                <Path Data="M2 2 H9 Q11 2 11 4 V11 Q11 13 9 13 H2 Q0 13 0 11 V4 Q0 2 2 2 M11 6 L17 3 V12 L11 9" Stroke="#7163BC" StrokeThickness="1.55" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" VerticalAlignment="Center" HorizontalAlignment="Left"/>
-                <TextBlock Grid.Column="1" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" Text="接听偏好"/>
-                <TextBlock Grid.Column="2" Name="LiveDefaults" Style="{StaticResource Small}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Text="回复方式、手机镜头和自动录制"/>
-              </Grid>
-            </StackPanel>
+                <StackPanel VerticalAlignment="Center">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Name="LiveLimit" Foreground="#55448C" FontWeight="SemiBold" FontSize="13" Text="最长 15 分钟"/>
+                    <TextBlock Name="LiveBadge" Foreground="#645B84" Margin="10,0,0,0" FontSize="12" Visibility="Collapsed"/>
+                  </StackPanel>
+                  <TextBlock Name="LiveFoot" Style="{StaticResource Small}" FontSize="12" Margin="0,3,0,0" Text="请保持电脑唤醒"/>
+                </StackPanel>
+              </DockPanel>
+            </Grid>
           </Border>
-        </StackPanel>
+        </Grid>
         <StackPanel Name="LiveOptionsView" Visibility="Collapsed">
           <Border Style="{StaticResource Card}" Padding="20,17,20,12">
             <Grid>
@@ -1570,6 +1645,20 @@
               <TextBlock Name="ImportSample" TextWrapping="Wrap" Foreground="#46465C" FontSize="13" Margin="0,10,0,0" LineHeight="20" MaxHeight="80" TextTrimming="CharacterEllipsis"/>
             </StackPanel>
           </Border>
+          <UniformGrid Name="ExportFields" Rows="2" Columns="2" Margin="0,12,0,0" Visibility="Collapsed">
+            <UniformGrid.Resources>
+              <Style TargetType="CheckBox">
+                <Setter Property="Padding" Value="6,0,0,0"/>
+                <Setter Property="VerticalContentAlignment" Value="Center"/>
+                <Setter Property="Margin" Value="4,8"/>
+                <Setter Property="Foreground" Value="#3A3757"/>
+              </Style>
+            </UniformGrid.Resources>
+            <CheckBox Name="ExportNotes" Tag="notes" Content="长期记忆"/>
+            <CheckBox Name="ExportTurns" Tag="turns" Content="近期对话"/>
+            <CheckBox Name="ExportDigest" Tag="digest" Content="早期对话摘要"/>
+            <CheckBox Name="ExportCall" Tag="callSummary" Content="上次通话摘要"/>
+          </UniformGrid>
           <Grid Name="ImportFields" Margin="0,16,0,0" Visibility="Collapsed">
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition Width="146"/></Grid.ColumnDefinitions>
             <StackPanel>

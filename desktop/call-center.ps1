@@ -1,0 +1,356 @@
+﻿# The compact sound controls and the full settings editor share a single
+# preference queue. Never start a second speech engine just to play a sample.
+$script:centerSync=$false
+$script:centerPreview=$null
+
+function Set-CenterChoices($box,$items,[string]$selected){
+    # Do not close a dropdown or reset focus when a new status arrives.
+    $replace=$box.Items.Count -ne $items.Count
+    for($i=0;!$replace -and $i -lt $items.Count;$i++){
+        $replace=$box.Items[$i].Tag -cne $items[$i].Tag -or $box.Items[$i].Content -cne $items[$i].Content
+    }
+    if($replace){
+        $box.Items.Clear()
+        foreach($item in $items){
+            Add-CallChoice $box $item.Tag $item.Content
+            $option=$box.Items[$box.Items.Count-1]
+            $option.ToolTip=$item.Content
+            $option.ContentTemplate=$window.FindResource('RvcChoiceName')
+            [Windows.Automation.AutomationProperties]::SetName($option,$item.Content)
+        }
+    }
+    if($box.SelectedValue -cne $selected){$box.SelectedValue=$selected}
+    $box.ToolTip=[string]$box.SelectedItem.Content
+}
+function Sync-CallCenter([bool]$busy){
+    if($script:centerSync){return}
+    $script:centerSync=$true
+    try{
+        $sound=Get-EditorValue 'callSound'
+        if($sound -notin @('ja','zh','native','vc')){$sound='ja'}
+        $tts=$sound -in @('ja','zh')
+        $vc=$sound -eq 'vc'
+        $uiCenterSounds.IsEnabled=$uiVoiceImport.IsEnabled
+        foreach($tab in $uiCenterSounds.Children){$tab.IsChecked=$sound -eq $tab.Tag}
+        $uiCenterRvcGroup.Visibility=if($vc){'Visible'}else{'Collapsed'}
+        $uiCenterImport.Visibility=if($tts){'Visible'}else{'Collapsed'}
+        $uiCenterImport.IsEnabled=$uiVoiceImport.IsEnabled
+        $uiCenterVoiceLabel.Text=switch($sound){'ja'{'日语声线'}'zh'{'中文声线'}'vc'{'原声'}default{'原生声线'}}
+        if($tts){
+            $picker=if($sound -eq 'ja'){$uiTtsJa}else{$uiTtsZh}
+            $listen=if($sound -eq 'ja'){$uiSampleJa}else{$uiSampleZh}
+            $uiCenterVoice.Tag=$picker.Tag
+            Set-CenterChoices $uiCenterVoice $picker.Items (Get-EditorValue $picker.Tag)
+            $uiCenterVoice.IsEnabled=$picker.IsEnabled
+            $uiCenterListen.IsEnabled=$listen.IsEnabled
+            $uiCenterListen.ToolTip='播放本机参考音，合成时语气可能略有不同'
+        }else{
+            $uiCenterVoice.Tag='voiceChoice'
+            $available=@(foreach($voice in 'marin','harema','bailin','sugar','frost','silver'){
+                $button=$window.FindName('Voice'+$voice.Substring(0,1).ToUpperInvariant()+$voice.Substring(1))
+                if($button.Visibility -eq 'Visible'){[pscustomobject]@{Tag=$voice;Content=$button.Content}}
+            })
+            $choice=Get-EditorValue 'voiceChoice'
+            if(!$choice){$choice='marin'}
+            Set-CenterChoices $uiCenterVoice $available $choice
+            $uiCenterVoice.IsEnabled=$uiVoiceMarin.IsEnabled
+            $uiCenterListen.IsEnabled=$uiVoiceSample.IsEnabled
+            $uiCenterListen.ToolTip=if($vc -and $uiVoiceSample.IsEnabled){'播放变声前的原声片段'}else{$uiVoiceSample.ToolTip}
+        }
+        if(!$script:sample -or $script:trialStream){$uiCenterListenText.Text=Get-SampleLabel}
+        $uiCenterVoiceEmpty.Visibility=if($uiCenterVoice.SelectedIndex -lt 0){'Visible'}else{'Collapsed'}
+        Set-CenterChoices $uiCenterRvc $uiRvcModel.Items (Get-EditorValue 'rvcModel')
+        $uiCenterRvc.IsEnabled=$uiRvcModel.IsEnabled
+        $uiCenterRvcEmpty.Visibility=if($uiCenterRvc.SelectedIndex -lt 0){'Visible'}else{'Collapsed'}
+        $uiCenterRvcEmpty.Text=$uiRvcModelPlaceholder.Text
+        $uiLiveBadge.Visibility=if($busy){'Visible'}else{'Collapsed'}
+        $notice=$busy -or $script:callPhase -in @('expired','failed') -or $script:launchFailed -or ($script:hasReport -and $script:stats.callAvailable -eq $false)
+        $uiCenterTrialBar.Visibility=if($tts -and !$busy){'Visible'}else{'Collapsed'}
+        $uiCenterTrial.IsEnabled=$script:trialStream -or $script:audition -or
+            ($tts -and !$busy -and $uiCenterVoice.IsEnabled -and $uiCenterVoice.SelectedItem -and $script:speechEngines.$sound)
+        Update-TrialLabel
+        $uiLiveHint.Visibility=if($notice){'Visible'}else{'Collapsed'}
+        $uiCenterHint.Visibility=if($notice){'Collapsed'}else{'Visible'}
+        $uiCenterDescription.Text=if($notice){
+            if($busy){'当前通话'}elseif($script:callPhase -eq 'expired'){'邀请已过期'}else{'通话提示'}
+        }else{
+            switch($sound){'ja'{'日语配音  ·  Irodori'}'zh'{'中文配音  ·  VoxCPM'}'vc'{'实时变声  ·  RVC'}default{'原生对话  ·  GPT-Live'}}
+        }
+        $uiCenterHint.Text=if($tts -and $uiCenterVoice.SelectedIndex -lt 0){
+            '请先导入参考音并配置本机合成组件。不可用时可在接听页选原生。'
+        }elseif($vc -and !$script:stats.rvcReady){
+            '请先在「调节变声」里配置可用模型。准备好之前，接听时会用原声。'
+        }else{
+            switch($sound){
+                'ja' {'你说中文，她说日语，配中文字幕。'}
+                'zh' {'用所选声线说中文，同步显示字幕。'}
+                'vc' {'保留原生对话，替换音色。接听后可随时切回原声。'}
+                default {'GPT-Live 直接听和说，语言随对话切换。你也可以在通话中开启变声。'}
+            }
+        }
+        if($script:callPhase -eq 'idle'){$uiLiveTitle.Text=$uiWordmark.Text}
+    }finally{$script:centerSync=$false}
+}
+
+foreach($option in $uiCenterSounds.Children){
+    $option.Add_Click({
+        param($sender,$e)
+        if($script:centerSync -or !$sender.IsEnabled -or !$script:hasReport){return}
+        Stop-VoiceSample
+        Send-Preference 'callSound' $sender.Tag
+    })
+}
+foreach($box in $uiCenterVoice,$uiCenterRvc){
+    $box.Add_SelectionChanged({
+        param($sender,$e)
+        if($script:centerSync -or !$script:hasReport -or !$sender.IsEnabled -or !$sender.SelectedItem){return}
+        Stop-VoiceSample
+        Send-Preference $sender.Tag $sender.SelectedItem.Tag
+    })
+}
+$uiCenterListen.Add_Click({Invoke-VoiceSample $uiCenterVoice.Tag})
+$uiCenterImport.Add_Click({Open-FileImport 'voice'})
+$uiCenterRvcSettings.Add_Click({Show-CallSection $uiRvcSection})
+
+$script:auditionSerial=0
+$script:audition=$null
+$script:trialStream=$null
+function Get-SampleLabel {
+    if($uiCenterVoice.Tag -in @('ttsJa','ttsZh')){return '参考音'}
+    if($uiSoundVc.IsChecked){return '听原声'}
+    return '试听'
+}
+function Update-TrialLabel {
+    $uiCenterTrial.Content=if($script:audition){'取消试听'}elseif($script:trialStream){'停止播放'}else{'合成试听'}
+    $uiCenterTrialInfo.Text=if($script:audition){'正在准备本机声线…'}
+        elseif($script:trialStream){'正在播放问候语'}
+        elseif(($uiSoundJa.IsChecked -and !$script:speechEngines.ja) -or ($uiSoundZh.IsChecked -and !$script:speechEngines.zh)){'尚未配置本机合成器'}
+        elseif($uiCenterVoice.SelectedIndex -lt 0){'请先选择声线'}
+        else{'用当前声线说句问候'}
+}
+function Stop-LocalTrial {
+    $job=$script:audition
+    $script:audition=$null
+    if($job){
+        try{
+            $job.worker.StandardInput.WriteLine('{"type":"audition","cancel":true}')
+            $job.worker.StandardInput.Flush()
+        }catch{}
+    }
+    if($script:trialStream){$script:trialStream.Dispose();$script:trialStream=$null}
+    if($job -and !$script:quitting){Write-State $script:state}
+    if($script:centerPreview.phase -eq 'ready'){
+        try{$script:centerPreview.view.CoreWebView2.PostWebMessageAsJson('[]')}catch{}
+    }
+    Update-TrialLabel
+}
+# Send only the mouth opening for each 40 ms of PCM to the local portrait.
+# It never gets the audio file, its location or any other message contents.
+function Send-VoiceEnvelope([byte[]]$wav){
+    if($script:centerPreview.phase -ne 'ready' -or $wav.Length -lt 46 -or
+       [Text.Encoding]::ASCII.GetString($wav,0,4) -ne 'RIFF' -or
+       [BitConverter]::ToUInt16($wav,20) -ne 1 -or [BitConverter]::ToUInt16($wav,34) -ne 16){return}
+    $rate=[BitConverter]::ToUInt32($wav,28)
+    if($rate -lt 16000 -or $rate -gt 384000){return}
+    $index=12
+    while($index+8 -lt $wav.Length -and [Text.Encoding]::ASCII.GetString($wav,$index,4) -cne 'data'){
+        $size=[BitConverter]::ToUInt32($wav,$index+4)
+        $index+=8+$size+($size%2)
+    }
+    if($index+8 -ge $wav.Length){return}
+    $end=[Math]::Min([double]$wav.Length,$index+8.0+[BitConverter]::ToUInt32($wav,$index+4))
+    $step=[int]($rate/50)*2
+    $stride=[Math]::Max(2,[int]($step/28)*2)
+    $levels=[Collections.Generic.List[int]]::new()
+    for($pos=$index+8;$pos -lt $end -and $levels.Count -lt 1500;$pos+=$step){
+        $power=0.0
+        for($k=$pos;$k -lt $pos+$step -and $k+1 -lt $end;$k+=$stride){
+            $v=[int][BitConverter]::ToInt16($wav,$k)
+            $power+=$v*$v
+        }
+        $levels.Add([int][Math]::Min(98.0,[Math]::Max(0.0,([Math]::Sqrt($power/14)-80)/48)))
+    }
+    $script:centerPreview.view.CoreWebView2.PostWebMessageAsJson('['+($levels -join ',')+']')
+}
+function Start-LocalTrial {
+    if($script:audition -or $script:trialStream){Stop-VoiceSample;return}
+    $choice=$uiCenterVoice.SelectedItem.Tag
+    if(!$uiCenterTrial.IsEnabled -or !$choice -or !$script:connected -or $script:tab -ne 'Live'){return}
+    Stop-VoiceSample
+    $script:auditionSerial++
+    $script:sampleKind=$uiCenterVoice.Tag
+    $script:sampleChoice=$choice
+    $language=if($uiSoundZh.IsChecked){'zh'}else{'ja'}
+    $script:audition=@{request=$script:auditionSerial;id=$script:activeId;worker=$script:worker;until=[datetime]::UtcNow.AddSeconds(85)}
+    Update-TrialLabel
+    Write-State $script:state
+    try{
+        $req=@{type='audition';request=$script:auditionSerial;voiceId=$choice;language=$language}
+        $script:worker.StandardInput.WriteLine((ConvertTo-BridgeLine $req))
+        $script:worker.StandardInput.Flush()
+    }catch{Stop-VoiceSample;Show-Feedback '试听没有启动，请检查连接。' $true}
+}
+function Receive-Audition($item){
+    $job=$script:audition
+    if(!$job -or $job.request -ne $item.request -or $job.worker -ne $script:worker -or $job.id -cne $script:activeId){return}
+    $script:audition=$null
+    Write-State $script:state
+    if($script:tab -ne 'Live' -or !$script:connected -or $script:callPhase -in @('opening','ready','connecting','active')){
+        Stop-VoiceSample
+        return
+    }
+    if($item.result -ne 'ok'){
+        Stop-VoiceSample
+        $why=switch($item.result){
+            'cancelled' {'已优先处理通话或 QQ 回复。'}
+            'busy' {'正在使用声线，请稍后再试。'}
+            'missing' {'请检查本地声线文件和合成组件。'}
+            default {'本机合成失败，请检查显存和模型文件。'}
+        }
+        Show-Feedback $why $true
+        return
+    }
+    try{
+        $bytes=[Convert]::FromBase64String($item.sound)
+        if(!$bytes.Length -or $bytes.Length -gt 2400000 -or $item.duration -lt 200 -or $item.duration -gt 25000){throw 'clip'}
+        $script:trialStream=[IO.MemoryStream]::new($bytes,$false)
+        $script:sample=[System.Media.SoundPlayer]::new($script:trialStream)
+        $script:sample.Load()
+        try{Send-VoiceEnvelope $bytes}catch{}
+        $script:sample.Play()
+        $script:sampleUntil=[datetime]::UtcNow.AddMilliseconds(150+$item.duration)
+        Update-TrialLabel
+    }catch{Stop-VoiceSample;Show-Feedback '无法播放合成的问候语。' $true}
+}
+$uiCenterTrial.Add_Click({Start-LocalTrial})
+
+# Only a verified WPF SDK is loaded, on demand. Do not depend on the user's
+# normal browser profile. This surface cannot dial, access devices or edit.
+function Initialize-PreviewRuntime {
+    if($script:centerSdk){return}
+    if(![Environment]::Is64BitProcess){throw 'SDK'}
+    $sdk=Join-Path $dir 'components\webview2\1.0.4443.33'
+    $hashes=[ordered]@{
+        'Microsoft.Web.WebView2.Core.dll'='93698A7F03AD4EB61E011223BB705E3C1A2A8B8D0585208B0DB3FB09C6367816'
+        'Microsoft.Web.WebView2.Wpf.dll'='9A33CB7ACDB47E2A507807E975BB19390C82731DA231E66328856933297128D8'
+        'WebView2Loader.dll'='DD047A017443D2464760E48A135908E95A87D4B2A08E12E2B60CE54D94596044'
+    }
+    foreach($name in $hashes.Keys){
+        $path=Join-Path $sdk $name
+        if(![IO.File]::Exists($path) -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -cne $hashes[$name]){throw 'SDK'}
+    }
+    [void][Reflection.Assembly]::LoadFrom((Join-Path $sdk 'Microsoft.Web.WebView2.Core.dll'))
+    [void][Reflection.Assembly]::LoadFrom((Join-Path $sdk 'Microsoft.Web.WebView2.Wpf.dll'))
+    [Microsoft.Web.WebView2.Core.CoreWebView2Environment]::SetLoaderDllFolderPath($sdk)
+    $script:centerSdk=$true
+}
+function Stop-PreviewHelper($preview){
+    $child=$preview.helper.process
+    if($child){
+        $preview.helper=$null
+        try{$child.StandardInput.Close()}catch{}
+        try{if(!$child.HasExited){$child.Kill()}}catch{}
+        $child.Dispose()
+    }
+}
+function Stop-CenterPreview {
+    $current=$script:centerPreview
+    if(!$current){return}
+    $script:centerPreview=$null
+    $uiCenterStage.Opacity=0
+    $uiStageLight.Fill='#9187C7'
+    $uiStageEngine.Text='Live2D'
+    $uiCenterStage.Children.Clear()
+    if($uiLiveQr.Visibility -ne 'Visible'){$uiLivePicture.Visibility='Visible'}
+    if($current.view){try{$current.view.Dispose()}catch{}}
+    Stop-PreviewHelper $current
+}
+function Show-StagePlaceholder($mark,[string]$message){
+    Stop-CenterPreview
+    $script:centerPreview=@{mark=$mark;phase='static';next=[datetime]::UtcNow.AddSeconds(1)}
+    $uiStageEngine.Text='形象'
+    $uiLiveArtHint.Text=$message
+}
+function Start-CenterPreview($mark,$entry){
+    Stop-CenterPreview
+    if($entry.avatar -eq 'off'){Show-StagePlaceholder $mark '这位伙伴已关闭 Live2D';return}
+    $uiLiveArtHint.Text='正在加载形象…'
+    $current=$script:centerPreview=@{mark=$mark;phase='starting';until=[datetime]::UtcNow.AddSeconds(40)}
+    try{
+        Initialize-PreviewRuntime
+        $current.helper=Start-CompanionHelper @{action='preview';avatar=[string]$entry.avatar}
+        $view=$current.view=[Microsoft.Web.WebView2.Wpf.WebView2CompositionControl]::new()
+        $properties=[Microsoft.Web.WebView2.Wpf.CoreWebView2CreationProperties]::new()
+        $properties.UserDataFolder=Join-Path $dir 'preview-cache'
+        $properties.IsInPrivateModeEnabled=$true
+        $properties.AreBrowserExtensionsEnabled=$false
+        $properties.AdditionalBrowserArguments='--disable-background-networking --no-first-run --no-default-browser-check'
+        $view.CreationProperties=$properties
+        $view.DefaultBackgroundColor=[Drawing.Color]::Transparent
+        $view.Focusable=$false
+        $view.AllowExternalDrop=$false
+        [void]$uiCenterStage.Children.Add($view)
+        $current.ready=$view.EnsureCoreWebView2Async($null)
+    }catch{
+        $hint=if($_.Exception.Message -eq 'SDK'){'未安装本机预览组件'}else{'暂时无法显示动态形象'}
+        Show-StagePlaceholder $mark $hint
+    }
+}
+function Update-CenterPreview {
+    if(!$window.IsVisible -or $script:tab -ne 'Live' -or $script:quitting -or
+       $script:callPhase -in @('opening','ready','connecting','active')){
+        Stop-CenterPreview
+        return
+    }
+    $now=[datetime]::UtcNow
+    $p=$script:centerPreview
+    if($p.next -and $now -lt $p.next){return}
+    $entry=Get-Companion
+    $catalog=Join-Path $localRoot 'avatar\characters\characters.json'
+    $mark=$script:activeId+'/'+[string]$entry.avatar+'/'+[IO.File]::GetLastWriteTimeUtc($catalog).Ticks
+    if(!$p -or $p.mark -cne $mark){Start-CenterPreview $mark $entry;return}
+    if($p.phase -in @('static','ready')){
+        $p.next=$now.AddSeconds(1)
+        return
+    }
+    try{
+        if($now -ge $p.until){throw 'timeout'}
+        if($p.phase -eq 'starting'){
+            if(!$p.helper.task.IsCompleted){return}
+            $result=$p.helper.task.Result|ConvertFrom-Json
+            if($result.error -eq 'missing'){Show-StagePlaceholder $mark '在「形象设置」中添加模型';return}
+            if($result.url -cnotmatch '^http://127\.0\.0\.1:[1-9][0-9]{0,4}/#[0-9a-f]{48}$'){throw 'origin'}
+            if(!$p.ready.IsCompleted){return}
+            if($p.ready.Status -ne 'RanToCompletion'){throw 'runtime'}
+            $core=$p.view.CoreWebView2
+            $core.Settings.AreDevToolsEnabled=$false
+            $core.Settings.AreDefaultContextMenusEnabled=$false
+            $core.Settings.AreHostObjectsAllowed=$false
+            $core.Settings.IsWebMessageEnabled=$true
+            $core.Settings.IsZoomControlEnabled=$false
+            $core.Settings.IsStatusBarEnabled=$false
+            $core.IsMuted=$true
+            $core.Add_PermissionRequested({param($sender,$evt) $evt.State='Deny'})
+            $core.Add_NewWindowRequested({param($sender,$evt) $evt.Handled=$true})
+            $core.Add_DownloadStarting({param($sender,$evt) $evt.Cancel=$true})
+            $core.Add_NavigationStarting({param($sender,$evt)
+                if($sender -ne $script:centerPreview.view.CoreWebView2 -or $evt.Uri -cne $script:centerPreview.url){$evt.Cancel=$true}
+            })
+            $p.url=$result.url
+            $p.phase='loading'
+            $core.Navigate($p.url)
+            return
+        }
+        $title=$p.view.CoreWebView2.DocumentTitle
+        if($title -eq 'failed'){throw 'WebGL'}
+        if($title -cin @('LangCore','Cubism')){
+            Stop-PreviewHelper $p
+            $p.url=''
+            $p.phase='ready'
+            $uiLivePicture.Visibility='Collapsed'
+            $uiCenterStage.Opacity=1
+            $uiStageEngine.Text=$title
+            $uiStageLight.Fill='#319F88'
+        }
+    }catch{Show-StagePlaceholder $mark '预览未加载，可在形象设置中检查'}
+}

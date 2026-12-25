@@ -211,6 +211,7 @@ function Receive-CompanionEvent($slot,$item){
             }catch{if($selected){Show-Feedback '无法保存当前伙伴的 QQ 绑定。' $true}}
             return
         }
+        'auditionResult' {if($selected){Receive-Audition $item};return}
         'importResult' {if($selected){Receive-FileImport $item};return}
         'voiceMenu' {
             if($slot.menu){

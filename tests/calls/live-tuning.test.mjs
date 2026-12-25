@@ -12,7 +12,7 @@ import {tunnelLifetime} from '../../src/calls/live-tunnel.mjs';
 import {createCalls} from '../../src/calls/live.mjs';
 
 const voices=[{id:'iro'},{id:'alto'},{id:'luna'}];
-const prefs={callMinutes:37,inviteMinutes:13,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,topicIdeas:true,ttsZh:'alto',ttsJa:'luna'};
+const prefs={callMinutes:37,inviteMinutes:13,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,topicIdeas:true,callSound:'ja',ttsZh:'alto',ttsJa:'luna'};
 function sandbox(t){
   const folder=mkdtempSync(join(tmpdir(),'astra-calls-'));
   t.after(()=>rmSync(folder,{recursive:true,force:true}));
@@ -208,3 +208,32 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
     assert.deepEqual(spawned.at(-1),['zh','iro',true]);
   });
 }
+
+test('call center saves only supported sound modes, prewarms the matching engine and honors a one-off QQ request',async t=>{
+  for(const value of ['ja','zh','native','vc'])assert.equal(acceptsCallOption('callSound',value),true);
+  for(const value of [null,1,{},false,'auto','vc-ja','live-ja','deep',''])assert.equal(callOptions({callSound:value}).callSound,'ja');
+  for(const [sound,override,expect] of [['ja',null,'ja'],['zh',null,'zh'],['vc',null,'vc'],['native',null,'native'],['vc','hybrid-zh','zh']]){
+    const requested=[],closed=[];
+    const worker=id=>{
+      requested.push(id);
+      return {ready:Promise.resolve({}),close(){closed.push(id);}};
+    };
+    let next=sound;
+    const calls=createCalls({key:'unused',desktopPort:0,prewarm:true,
+      callTuning:()=>({...prefs,callSound:next}),avatar:()=>null,artwork:()=>null,
+      available:lang=>lang!=='native',converterAvailable:()=>true,
+      converter:()=>worker('vc'),speech:({language})=>worker(language),
+      expose:async({port})=>({origin:'http://127.0.0.1:'+port,stop(){}}),verify:async()=>{},
+      readContext:()=>assert.fail('do not query memory before pickup'),provider:()=>assert.fail('no paid session')});
+    t.after(()=>calls.stop());
+    const {origin,hash}=new URL(await calls.invite(override?{preferred:override}:{desktop:true}));
+    next='native';
+    const result=await fetch(origin+'/api/check',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+      body:JSON.stringify({token:hash.slice(1),preferred:'ja'})});
+    assert.equal(result.status,200);
+    assert.equal((await result.json()).preferred,expect);
+    assert.deepEqual(requested,expect==='native'?[]:[expect]);
+    calls.stop();
+    assert.deepEqual(closed,requested);
+  }
+});
