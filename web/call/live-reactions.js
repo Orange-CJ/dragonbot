@@ -3,6 +3,7 @@
 // in a cue, returned to the model, logged, or used to operate the call UI.
 (()=>{
   const input='session.input_transcript.delta',output='session.output_transcript.delta';
+  const decisionWait=350;
   const expressions=['neutral','happy','tender','smug','shy','annoyed','amused','concerned','surprised'];
   const gestures=['none','tilt','look_away','lean','nod','shake'];
   const strengths={low:.48,medium:.77,high:1};
@@ -21,7 +22,7 @@
   }
   function local(text,hearing,tone){
     if(/难过|难受|生病|委屈|别怕|心疼|好累|糟了|つらい|苦し|悲し|心配|痛い|疲れ|lost my|hurt|exhausted/i.test(text))return cue('concerned','lean');
-    if(/真漂亮|可爱|好看|好喜欢你|喜欢我|好乖|脸红|害羞|かわいい|可愛い|照れ|恥ずかし|cute|beautiful/i.test(text))return cue('shy','look_away',.88);
+    if(/真漂亮|可爱|你(?:真|很|太|挺|这么|那么)?好看|好喜欢你|喜欢我|好乖|脸红|害羞|かわいい|可愛い|照れ|恥ずかし|cute|beautiful/i.test(text))return cue('shy','look_away',.88);
     if(/哈哈|笑死|好笑|有意思|笑了|ふふ|あはは|面白|笑っ|haha|funny/i.test(text))return cue('amused','tilt',.82);
     if(/笨蛋|坏蛋|过分|才没有|不许|バカ|ひどい|もうっ/i.test(text))return cue('annoyed','shake');
     if(/我赢|厉害吧|当然|本龙|哼|私の勝ち|でしょ|さすが/.test(text)||tone==='tease')return cue('smug','tilt');
@@ -38,39 +39,91 @@
 
   window.AstraReactions=function({now=()=>performance.now()}={}){
     const sources=new Map(),early=new Map(),latest=new Map(),tails=new Map();
-    let live=false,serial=0,visible=null,gesture=null,pending=null,lastMotion=-Infinity,lastGesture='';
-    let heard=-Infinity,speaking=-Infinity,thinking=-Infinity,spokenIds=null;
+    const waiting=new Map(),lastLocal=new Map();
+    let live=false,serial=0,visible=null,gesture=null,lastMotion=-Infinity,lastGesture='';
+    let heard=-Infinity,speaking=-Infinity,thinking=-Infinity,spokenIds=null,clipFallback=null;
     function show(value,side,origin,at){
       if(!value)return;
       if(side===input&&(spokenIds||at-speaking<240))return;
-      if(origin==='live'||pending?.side!==side)pending=null;
-      if(visible){
+      // A fresh online decision can correct a timeout, including back to
+      // neutral. Keep smoothing between successive online expressions.
+      if(visible&&visible.expression!=='neutral'&&!(visible.origin==='local'&&origin==='live')){
         const age=at-visible.at,same=visible.expression===value.expression;
         if(visible.origin==='live'&&age<1100&&origin!=='live'&&side===visible.side)return;
-        if(value.expression==='neutral'&&visible.expression!=='neutral'&&age<1050&&value.gesture==='none')return;
-        if(!same&&visible.expression!=='neutral'&&age<420&&side===visible.side&&!(visible.origin==='local'&&origin==='live'))return;
+        if(value.expression==='neutral'&&age<1050&&value.gesture==='none')return;
+        if(!same&&age<420&&side===visible.side)return;
       }
       visible={...value,origin,side,at};
+      if(origin==='live'&&gesture?.origin==='local'&&gesture.side===side&&at-gesture.at<1280){
+        if(gesture.name===value.gesture){gesture.origin='live';gesture.power=value.power;return;}
+        // A corrected fallback must not spend the next real gesture's cooldown.
+        lastMotion=gesture.priorAt;lastGesture=gesture.priorName;gesture=null;
+      }
       if(value.gesture!=='none'&&at-lastMotion>(lastGesture===value.gesture?4700:1550)){
-        // Leave the first few frames for a server cue. A provisional nod
-        // must not consume the full gesture cooldown before a glance arrives.
-        if(live&&origin==='local'){
-          if(!pending||pending.name==='nod')pending={name:value.gesture,power:value.power,side,at};
-        }else{
-          gesture={name:value.gesture,power:value.power,at,side};lastMotion=at;lastGesture=value.gesture;
+        gesture={name:value.gesture,power:value.power,side,origin,at,priorAt:lastMotion,priorName:lastGesture};
+        lastMotion=at;lastGesture=value.gesture;
+      }
+    }
+    function current(source,at){
+      const newer=latest.get(source.side);
+      if(newer&&(newer.ms>source.ms||newer.ms===source.ms&&newer.order>source.order))return false;
+      if(source.queued)return spokenIds?.has(source.id);
+      return at-source.at<=2100&&!(source.side===output&&heard>source.at+350&&at-speaking>300);
+    }
+    // Keep a short suffix for split words. Do not run the local classifier
+    // until the matching decision fails or its grace period actually expires.
+    function fallback(source,at){
+      const part=waiting.get(source);
+      if(!part)return;
+      waiting.delete(source);
+      if(at-source.at>=1000||!current(source,at))return;
+      const side=source.side,hearing=side===input,prev=lastLocal.get(side);
+      if(latest.get(hearing?output:input)?.order>source.order)return;
+      let hint=local(part.text,hearing);
+      if(!hint&&part.prefix){
+        const joined=local(part.prefix+part.text,hearing);
+        if(joined&&joined.expression!==local(part.prefix,hearing)?.expression)hint=joined;
+      }
+      if(!hint&&part.nod)hint=cue('neutral','nod',.33);
+      lastLocal.set(side,{at:source.at,expression:hint?.expression});
+      if(!hint||prev&&prev.expression===hint.expression&&source.at-prev.at<900)return;
+      latest.set(side,source);
+      show(hint,side,'local',at);
+    }
+    function fallbackClip(at){
+      if(!clipFallback)return;
+      const {start,text,tone}=clipFallback;
+      // Time spent synthesizing the clip already counts. A delayed transcript
+      // can still arrive via WebRTC after playback starts on the local channel.
+      if(live&&at-start<decisionWait){
+        for(const id of spokenIds){
+          const src=sources.get(id);
+          if(!src||src.queued&&!src.failed&&at-src.at<decisionWait)return;
         }
       }
+      clipFallback=null;
+      if(at-start>=1000)return;
+      const hint=local(text,false,tone);
+      if(hint&&visible?.side===output)visible=null;
+      show(hint,output,'local',at);
     }
     function accept(source,choice,at){
       if(source.choice||at-source.at>3500)return;
+      if(!choice){
+        source.failed=true;
+        if(!source.queued)fallback(source,at);
+        else if(spokenIds?.has(source.id))fallbackClip(at);
+        return;
+      }
       source.choice=choice;
-      if(source.queued&&!spokenIds?.has(source.id))return;
+      waiting.delete(source);
       // Compare source time, not completion time. Simultaneous input and
       // output have independent timelines. A rejected stale cue never fires.
-      const older=latest.get(source.side);
-      if(older&&(older.ms>source.ms||older.ms===source.ms&&older.order>=source.order))return;
-      if(!source.queued&&at-source.at>2100)return;
-      if(source.side===output&&!source.queued&&heard>source.at+350&&at-speaking>300)return;
+      if(!current(source,at))return;
+      if(source.queued&&clipFallback){
+        clipFallback=null;
+        if(visible?.side===output)visible=null;
+      }
       latest.set(source.side,source);
       show(choice,source.side,'live',at);
     }
@@ -80,31 +133,36 @@
       if(e.type==='decision.event'){
         if(!live||![input,output].includes(e.source_event_type)||!idOK(e.source_event_id))return;
         const choice=unpack(e.event);
-        if(!choice)return;
+        if(!choice&&e.event?.type!=='decision.failed')return;
         const src=sources.get(e.source_event_id);
-        if(!src)bounded(early,e.source_event_id,{choice,at,side:e.source_event_type},16);
-        else if(src.side===e.source_event_type)accept(src,choice,at);
+        if(src){
+          if(src.side===e.source_event_type)accept(src,choice,at);
+        }else if(choice||!early.has(e.source_event_id)){
+          bounded(early,e.source_event_id,{choice,at,side:e.source_event_type},16);
+        }
         return;
       }
       const side=e.type,hearing=side===input,queued=side===output&&route==='tts';
       if(!hearing&&(side!==output||route==='deep'))return;
       if(typeof e.delta!=='string'||!e.delta||e.delta.length>1800)return;
-      const id=e.event_id;
-      if(idOK(id)&&sources.has(id))return;
+      const id=idOK(e.event_id)?e.event_id:null;
+      if(id&&sources.has(id))return;
       const src={side,id,at,queued,ms:Number.isFinite(e.end_ms)?e.end_ms:at,order:++serial};
-      if(live&&idOK(id))bounded(sources,id,src,128);
+      const tracked=live&&id;
+      if(tracked)bounded(sources,id,src,128);
+      let nod=false;
       if(hearing&&/[\p{L}\p{N}]/u.test(e.delta)&&!spokenIds&&at-speaking>320){
-        if(at-heard>2200&&at-lastMotion>3600)show(cue('neutral','nod',.33),side,'local',at);
+        nod=at-heard>2200&&at-lastMotion>3600;
         heard=at;thinking=-Infinity;
       }
       if(!queued){
-        // A few syllables suffice for a split local expression. Drop the
-        // suffix after a pause, regardless of the caption/remember switches.
         const prev=tails.get(side);
-        const text=((prev&&at-prev.at<900?prev.text:'')+e.delta).slice(-42);
-        const hint=local(e.delta.slice(-42),hearing)??local(text,hearing);
-        tails.set(side,{at,text:text.slice(-10),expression:hint?.expression});
-        if(hint&&(!prev||prev.expression!==hint.expression||at-prev.at>=900))show(hint,side,'local',at);
+        const prefix=prev&&at-prev.at<900?prev.text:'';
+        tails.set(side,{at,text:(prefix+e.delta).slice(-10)});
+        if(e.delta.trim()){
+          bounded(waiting,src,{prefix,text:e.delta.slice(-42),nod},32);
+          if(!tracked)fallback(src,at);
+        }
       }
       const held=early.get(id);
       if(held&&live){
@@ -114,7 +172,7 @@
     }
     function start(m){
       const at=now();
-      thinking=-Infinity;speaking=at;
+      thinking=-Infinity;speaking=at;clipFallback=null;
       spokenIds=new Set(Array.isArray(m?.cues)?m.cues.slice(-24).filter(idOK):[]);
       let best;
       for(const id of spokenIds){
@@ -123,36 +181,34 @@
       }
       // A fresh audio clip owns its first expression, even when two short
       // replies are closer together than the per-fragment smoothing window.
-      const hint=best?.choice??local(typeof m?.zh==='string'?m.zh.slice(0,240):'',false,m?.tone);
-      if(hint&&visible?.side===output)visible=null;
       if(best){
+        if(visible?.side===output)visible=null;
         latest.set(output,best);
+        show(best.choice,output,'live',at);
+      }else{
+        clipFallback={start:at,text:typeof m?.zh==='string'?m.zh.slice(0,240):'',tone:m?.tone};
+        fallbackClip(at);
       }
-      show(hint,output,best?'live':'local',at);
     }
     function phase(type){
       const at=now();
       if(type==='listening'){
-        spokenIds=null;heard=at;speaking=thinking=-Infinity;
+        spokenIds=clipFallback=null;heard=at;speaking=thinking=-Infinity;
         if(visible?.side===output)visible=null;
         if(gesture?.side===output)gesture=null;
-        if(pending?.side===output)pending=null;
+        for(const src of waiting.keys())if(src.side===output)waiting.delete(src);
         for(const [id,src] of sources)if(src.side===output)sources.delete(id);
         for(const [id,src] of early)if(src.side===output)early.delete(id);
-        tails.delete(output);latest.delete(output);
+        tails.delete(output);latest.delete(output);lastLocal.delete(output);
       }
       if(['thinking','rendering','frame'].includes(type))thinking=at;
-      if(['idle','error','stop'].includes(type)){thinking=-Infinity;spokenIds=null;}
+      if(['idle','error','stop'].includes(type)){thinking=-Infinity;spokenIds=clipFallback=null;}
     }
     function sample(voiced=false){
       const at=now();
       if(voiced){speaking=at;thinking=-Infinity;}
-      if(pending&&at-pending.at>=340){
-        if(at-pending.at<1000&&!(pending.side===input&&at-speaking<240)){
-          gesture={...pending,at};lastMotion=at;lastGesture=gesture.name;
-        }
-        pending=null;
-      }
+      for(const src of waiting.keys())if(!live||at-src.at>=decisionWait)fallback(src,at);
+      fallbackClip(at);
       for(const [side,suffix] of tails)if(at-suffix.at>950)tails.delete(side);
       if(visible&&at-visible.at>3800)visible=null;
       if(gesture&&at-gesture.at>1280)gesture=null;
@@ -164,7 +220,8 @@
         listen,think,talking};
     }
     return {event,start,phase,sample,enable(value){live=value===true;},clear(){
-      sources.clear();early.clear();latest.clear();tails.clear();visible=gesture=spokenIds=pending=null;
+      sources.clear();early.clear();latest.clear();tails.clear();lastLocal.clear();waiting.clear();
+      visible=gesture=spokenIds=clipFallback=null;
       lastMotion=heard=speaking=thinking=-Infinity;lastGesture='';live=false;
     }};
   };

@@ -242,11 +242,90 @@ test('invalid decisions, late results, instructions and replay cannot drive the 
   r.event(response(output,'x','smug'));assert.equal(r.state(),'neutral');
   r.advance(1300);assert.equal(r.sample().think,true);
 });
-test('a failed or disabled trigger still gets short-lived local expression, gaze and playback cues',()=>{
+const failure=(side,id)=>({type:'decision.event',source_event_type:side,source_event_id:id,event:{type:'decision.failed'}});
+test('normal and neutral decisions own both face and gesture, while listening and speech remain immediate',()=>{
+  for(const [side,text] of [[input,'这部电影好看吗？'],[input,'你好可爱'],[output,'哈哈，太好笑了！']]){
+    const r=face();
+    r.event(fragment(side,'a',text));
+    const s=r.sample(side===output);
+    assert.equal(s.origin,'idle');assert.equal(s.gesture,'none');
+    assert.equal(s.listen,side===input);assert.equal(s.talking,side===output);
+    r.advance(120);r.event(response(side,'a','neutral','none'));
+    assert.equal(r.sample().origin,'live');assert.equal(r.state(),'neutral');
+    r.advance(405);assert.equal(r.state(),'neutral');assert.equal(r.sample().gesture,'none');
+  }
+  const r=face();
+  r.event(fragment(input,'b','好累'));r.advance(349);
+  assert.equal(r.sample().origin,'idle');assert.equal(r.sample().gesture,'none');
+  r.event(response(input,'b','happy','tilt'));
+  r.advance(80);assert.equal(r.state(),'happy');assert.equal(r.sample().gesture,'tilt');
+});
+test('the local fallback acts at 350 ms without a second gesture delay, and accepts a fresh correction',()=>{
+  const r=face();
+  r.event(fragment(input,'a','你真好看'));r.advance(349);
+  assert.equal(r.sample().origin,'idle');assert.equal(r.sample().gesture,'none');
+  r.advance(1);
+  assert.equal(r.state(),'shy');assert.equal(r.sample().origin,'local');
+  assert.equal(r.sample().gesture,'look_away');
+  r.advance(5);r.event(response(input,'a','neutral','none'));
+  assert.equal(r.sample().origin,'live');assert.equal(r.state(),'neutral');assert.equal(r.sample().gesture,'none');
+  r.event(fragment(input,'b','明白了',200));r.event(response(input,'b','happy','nod'));
+  assert.equal(r.sample().gesture,'nod');
+  const movie=face(false);
+  movie.event(fragment(input,'b','这部电影好看吗？'));
+  assert.equal(movie.state(),'neutral');assert.equal(movie.sample().gesture,'tilt');
+});
+test('explicit failure must match the fragment and direction, including when received before the transcript',()=>{
+  for(const early of [true,false]){
+    const r=face();
+    if(early)r.event(failure(input,'a'));
+    r.event(fragment(input,'a','好累'));
+    if(!early){
+      r.event(failure(output,'a'));r.event(failure(input,'other'));
+      assert.equal(r.sample().origin,'idle');
+      r.event(failure(input,'a'));
+    }
+    assert.equal(r.sample().origin,'local');assert.equal(r.state(),'concerned');assert.equal(r.sample().gesture,'lean');
+    r.advance(60);r.event(response(input,'a','happy','nod'));
+    assert.equal(r.state(),'happy');assert.equal(r.sample().gesture,'nod');
+  }
+});
+test('timed-out fragments cannot undo a newer decision or reclassify it through trailing whitespace',()=>{
+  const r=face();
+  r.event(fragment(input,'a','好累'));r.advance(40);
+  r.event(fragment(input,'b','可爱',200));r.event(response(input,'b','neutral','none'));
+  r.event(fragment(input,'space',' ',300));r.event(fragment(input,'p','。',400));
+  r.advance(420);assert.equal(r.sample().origin,'live');assert.equal(r.state(),'neutral');
+  r.event(response(input,'a','concerned','lean'));
+  assert.equal(r.sample().gesture,'none');assert.equal(r.state(),'neutral');
+  const stopped=face();
+  stopped.event(fragment(output,'c','我赢啦'));stopped.phase('listening');stopped.advance(380);
+  assert.equal(stopped.sample().origin,'idle');
+  stopped.event(fragment(input,'d','可爱'));stopped.clear();stopped.advance(380);
+  assert.equal(stopped.sample().origin,'idle');
+});
+test('a missing reaction cannot cover the other speaker or replace an already paired decision',()=>{
+  const r=face();
+  r.event(fragment(input,'a','你好可爱'));
+  r.advance(120);
+  r.event(response(output,'b','concerned','lean'));
+  r.event(failure(output,'b'));
+  r.event(fragment(output,'b','怎么啦',200));
+  r.advance(250);
+  assert.equal(r.state(),'concerned');assert.equal(r.sample().gesture,'lean');assert.equal(r.sample().origin,'live');
+  const late=face();
+  late.event(fragment(output,'a','晚安'));late.advance(1500);
+  assert.equal(late.sample().origin,'idle');
+});
+test('missing and disabled triggers retain split-word matching, with a grace period only when enabled',()=>{
   for(const live of [true,false]){
     const r=face(live);
-    r.event(fragment(input,'z1','你好可'));r.advance(530);
+    r.event(fragment(input,'z1','你好可'));
+    if(live){assert.equal(r.sample().origin,'idle');r.advance(350);}
+    assert.equal(r.state(),'happy');
+    r.advance(live?180:530);
     r.event(fragment(input,'z2','爱啊',200));
+    if(live){r.advance(349);assert.equal(r.state(),'happy');r.advance(1);}
     assert.equal(r.state(),'shy');assert.equal(r.sample().origin,'local');
     r.advance(600);assert.ok(r.sample().listen);
     if(!live)r.event(response(input,'z2','concerned'));
@@ -260,6 +339,39 @@ test('a failed or disabled trigger still gets short-lived local expression, gaze
     r.event(fragment(output,'unused','我赢了。',400),'deep');
     r.start({zh:'晚安啦。'});assert.equal(r.state(),'tender');
   }
+});
+test('local speech waits only for the remaining decision window, never for audio or a second timeout',()=>{
+  const r=face();
+  r.event(fragment(output,'a','晚安'),'tts');r.advance(220);
+  r.start({cues:['a'],zh:'晚安'});
+  assert.equal(r.sample().talking,true);assert.equal(r.sample().origin,'idle');
+  r.advance(129);assert.equal(r.sample().origin,'idle');
+  r.advance(1);assert.equal(r.state(),'tender');assert.equal(r.sample().gesture,'nod');
+  r.phase('stop');r.event(fragment(output,'b','笑死',200),'tts');r.advance(600);
+  assert.equal(r.state(),'tender');
+  r.start({cues:['b'],zh:'笑死'});assert.equal(r.state(),'amused');
+  r.phase('listening');r.event(fragment(output,'c','你真好看',300),'tts');
+  r.start({cues:['c'],zh:'你真好看'});r.advance(80);
+  r.event(response(output,'c','neutral','none'));r.advance(330);
+  assert.equal(r.sample().origin,'live');assert.equal(r.state(),'neutral');
+});
+test('a clip waits for any still-pending choice, never leaks a cancelled fallback, and tolerates playback before the data channel',()=>{
+  const r=face();
+  r.event(fragment(output,'a','好累'),'tts');r.event(fragment(output,'b','呀',200),'tts');
+  r.start({cues:['a','b'],zh:'好累呀'});r.event(failure(output,'a'));
+  assert.equal(r.sample().origin,'idle');r.event(failure(output,'b'));
+  assert.equal(r.state(),'concerned');assert.equal(r.sample().origin,'local');
+  for(const phase of ['stop','idle','error','listening']){
+    const other=face();
+    other.start({cues:['late'],zh:'哈哈'});other.phase(phase);
+    other.event(fragment(output,'late','哈哈'),'tts');other.event(response(output,'late','amused','tilt'));
+    other.advance(400);assert.equal(other.sample().origin,'idle');
+  }
+  const early=face();
+  early.start({cues:['a'],zh:'好累'});
+  early.advance(160);assert.equal(early.sample().origin,'idle');
+  early.event(response(output,'a','happy','tilt'));early.event(fragment(output,'a','好累'),'tts');
+  early.advance(310);assert.equal(early.state(),'happy');assert.equal(early.sample().origin,'live');
 });
 test('local voice does not anticipate a later smile or display cancelled audio',()=>{
   const r=face();
