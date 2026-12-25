@@ -113,9 +113,9 @@ window.AstraRecorder=function(read){
     document.querySelector('main').setAttribute('inert','');
     update();
     const detailHint=videoButton.hidden?'当前浏览器可以单独录音。':document.body.dataset.device==='desktop'?
-      '只录摄像头画面。共享屏幕时显示 Astra 头像。':'关闭镜头后，视频里会显示 Astra 头像。';
+      '镜头在右上角，共享的屏幕不会录入。':'镜头在右上角，关掉后只显示 Astra。';
     hint.textContent=message||(!onCall()?'通话已结束，记得保存喜欢的片段。':
-      demoMode()?'演示模式下，视频会录入当前镜头或共享画面。切到后台不会停录。':
+      demoMode()?'镜头在右上角。共享时改录屏幕，切到后台继续录制。':
       detailHint+(stopOnHide?'切到后台会停录。':'切到后台会继续录音。'));
     renderList();sheet.scrollTop=0;sheet.focus({preventScroll:true});
   }
@@ -307,6 +307,8 @@ window.AstraRecorder=function(read){
         if(type&&MediaRecorder.isTypeSupported&&!MediaRecorder.isTypeSupported(type))continue;
         try{
           const options=type?{mimeType:type,videoBitsPerSecond:job.demo?3400000:2300000,audioBitsPerSecond:128000}:{};
+          // Shorter keyframe spacing keeps seeks responsive on longer takes.
+          if(type.includes('codecs='))options.videoKeyFrameIntervalDuration=1000;
           const candidate=new MediaRecorder(stream,options);
           candidate.ondataavailable=e=>{if(e.data?.size)chunks.push(e.data);};
           candidate.onstop=()=>{if(!stopped)fail();complete();};
@@ -334,7 +336,11 @@ window.AstraRecorder=function(read){
       }
       if(!chunks.length)return null;
       const type=(chunks[0].type||recorder.mimeType||'video/mp4').split(';')[0].toLowerCase();
-      return new Blob(chunks,{type});
+      const original=new Blob(chunks,{type});
+      chunks.length=0;
+      if(type!=='video/mp4'||job.lostVideo)return original;
+      try{return await window.AstraSeekableMp4(original);}
+      catch{job.unindexed=true;return original;}
     };
   }
 
@@ -348,6 +354,7 @@ window.AstraRecorder=function(read){
       const ext=film.type.includes('webm')?'webm':'mp4';
       take.video=new File([film],base+'.'+ext,{type:film.type});
       if(job.lostVideo)notes.push('视频中断，文件可能不完整。请同时保存独立音频。');
+      else if(job.unindexed)notes.push('已保留原视频。部分播放器可能无法拖动进度条。');
     }else if(job.wantsVideo)notes.push('视频未能录成，请保存独立音频。');
     if(audio?.audio?.size>44){
       take.audio=new File([audio.audio],base+'.wav',{type:'audio/wav'});

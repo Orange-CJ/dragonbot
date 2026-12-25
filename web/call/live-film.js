@@ -111,35 +111,44 @@ window.AstraCallFilm=function({avatar,preview,state,demo=false}){
     g.drawImage(layer,x-width/2,top);
     g.restore();return true;
   }
-  function camera(compact=false,portraitVideo=false){
-    const vw=preview.videoWidth,vh=preview.videoHeight;
-    const scale=Math.min((portraitVideo?328:646)/vw,(compact&&!portraitVideo?338:660)/vh);
-    const w=Math.round(vw*scale),h=Math.round(vh*scale);
-    g.save();
-    try{
-      g.translate(portraitVideo?188:W/2,compact&&!portraitVideo?279:463);
-      if(preview.dataset.facing==='user')g.scale(-1,1);
-      box(-w/2,-h/2,w,h,32);g.clip();
-      g.drawImage(preview,-w/2,-h/2,w,h);
-      g.strokeStyle='#f6f3ff77';g.lineWidth=3;g.stroke();
-    }finally{g.restore();}
-  }
-  // Draw one authorized source without cropping any screen pixels. The
-  // recorder owns background frames; never cache one across source changes.
-  function sharedView({sharing,frame},available=W){
+  // Never retain a frame across a source change. Only a desktop demo can
+  // supply background VideoFrames or include screen pixels in a recording.
+  function source({sharing,frame}){
     const facing=preview.dataset.facing;
-    if(!sharing||!['screen','user','environment'].includes(facing))return false;
-    if(!frame&&preview.readyState<2)return false;
+    if(!sharing||!(facing==='user'||facing==='environment'||wide&&facing==='screen'))return null;
+    if(!wide)frame=null;
+    if(!frame&&preview.readyState<2)return null;
     const width=frame?(frame.displayWidth??frame.width):preview.videoWidth;
     const height=frame?(frame.displayHeight??frame.height):preview.videoHeight;
-    if(!(width>0&&height>0))return false;
+    return width>0&&height>0?{image:frame??preview,width,height,facing}:null;
+  }
+  // The camera floats over the upper right, clear of the clock and captions.
+  // Fit the whole frame even when a phone rotates during the call.
+  function camera(view){
+    if(!view||view.facing==='screen')return;
+    const {image,width,height,facing}=view;
+    const scale=Math.min((wide?376:190)/width,(wide?312:244)/height);
+    const w=Math.max(1,Math.round(width*scale)),h=Math.max(1,Math.round(height*scale));
+    const inset=wide?40:28,x=W-inset-w,y=inset,r=Math.min(w/4,h/4,wide?24:20);
+    g.save();
+    try{
+      box(x,y,w,h,r);g.clip();
+      if(facing==='user'){g.translate(2*x+w,0);g.scale(-1,1);}
+      g.imageSmoothingQuality='high';
+      g.drawImage(image,x,y,w,h);
+      g.strokeStyle='#f6f3ff99';g.lineWidth=4;g.stroke();
+    }catch{} // A closed frame should not interrupt the rest of the take.
+    finally{g.restore();}
+  }
+  function sharedView(view,available){
+    if(view?.facing!=='screen')return false;
+    const {image,width,height}=view;
     const scale=Math.min(available/width,stageH/height);
     const w=Math.max(1,Math.round(width*scale)),h=Math.max(1,Math.round(height*scale));
     g.save();
     try{
-      if(facing==='user'){g.translate(available,0);g.scale(-1,1);}
       g.imageSmoothingQuality='high';
-      g.drawImage(frame??preview,Math.round((available-w)/2),Math.round((stageH-h)/2),w,h);
+      g.drawImage(image,Math.round((available-w)/2),Math.round((stageH-h)/2),w,h);
       return true;
     }catch{return false;}
     finally{g.restore();}
@@ -213,9 +222,9 @@ window.AstraCallFilm=function({avatar,preview,state,demo=false}){
       g.beginPath();g.moveTo(x+i*step,y-h);g.lineTo(x+i*step,y+h);g.stroke();
     }
   }
-  function landscape(s){
+  function landscape(s,view){
     const y=stageH+54;
-    if(sharedView(s,s.dragon?W-464:W)){
+    if(sharedView(view,s.dragon?W-464:W)){
       if(s.dragon){
         dragon(s.dragon,W-232,222,464,490);
         write('Astra',W-232,735,'normal 57px Georgia,serif',light,'center');
@@ -224,6 +233,7 @@ window.AstraCallFilm=function({avatar,preview,state,demo=false}){
       g.save();g.translate(W/2-360,stageH/2-450);
       portrait(s.elapsed,s.level);g.restore();
     }
+    camera(view);
     g.fillStyle='#0c1028ed';g.fillRect(0,stageH,W,H-stageH);
     g.fillStyle='#c9ceff3d';g.fillRect(0,stageH,W,1);g.fillRect(229,y-30,1,60);
     face(60,y,36);
@@ -236,26 +246,20 @@ window.AstraCallFilm=function({avatar,preview,state,demo=false}){
   function render(s=state()){
     // Start every frame with a clean canvas, even while switching sources.
     g.drawImage(sky,0,0);
-    if(wide)return landscape(s);
-    const {sharing,elapsed,clock,muted,caption,level}=s;
-    const picture=sharing&&preview.dataset.facing!=='screen'&&preview.videoWidth>0&&preview.videoHeight>0&&preview.readyState>=2;
-    if(picture){
-      face(69,70,33);
-      write('Astra',119,70,'normal 45px Georgia,serif');
-      try{
-        const tall=!!s.dragon&&preview.videoWidth<preview.videoHeight;
-        camera(!!s.dragon,tall);
-        if(tall)dragon(s.dragon,534,246,360,438);
-        else if(s.dragon)dragon(s.dragon,360,452,526,367);
-      }catch{portrait(elapsed,level);}
+    const view=source(s);
+    if(wide)return landscape(s,view);
+    const {elapsed,clock,muted,caption,level}=s;
+    if(dragon(s.dragon,360,102,720,s.dragon?.dataset?.shot==='full'?601:681)){
+      write('Astra',360,753,'normal 68px Georgia,serif',light,'center');
+    }else portrait(elapsed,level);
+    star(g,61,69,18,accent);
+    if(view){
+      write(clock,96,69,'500 27px '+fonts,accent);
+      camera(view);
     }else{
-      star(g,61,69,18,accent);
       write(preview.dataset.facing==='screen'?'屏幕共享':'语音通话',96,69,'500 26px '+fonts,accent);
-      if(dragon(s.dragon,360,102,720,s.dragon?.dataset?.shot==='full'?601:681)){
-        write('Astra',360,753,'normal 68px Georgia,serif',light,'center');
-      }else portrait(elapsed,level);
+      write(clock,674,70,'500 27px '+fonts,accent,'right');
     }
-    write(clock,674,70,'500 27px '+fonts,accent,'right');
     const y=caption?820:925;
     if(muted)write('麦克风已静音',360,y,'500 24px '+fonts,accent,'center');
     else waveform(360,y,elapsed,level,17,10);

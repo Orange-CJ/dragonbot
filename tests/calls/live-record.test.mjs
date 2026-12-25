@@ -26,14 +26,15 @@ test('phone invitations block display capture and recording uses only static loc
   assert.match(html,/id="record"[^>]*hidden/);
   assert.match(html,/id="recordModal" hidden/);
   assert.match(html,/id="filmStart"/);assert.match(html,/id="soundStart"/);
+  assert.ok(html.indexOf('/mp4.js')>=0&&html.indexOf('/mp4.js')<html.indexOf('/record.js'));
   assert.ok(html.indexOf('/record.js')<html.indexOf('/phone.js'));
-  for(const [asset,filename] of [['/film.js','live-film.js'],['/record.js','live-record.js'],['/pcm.js','live-pcm.js']]){
+  for(const [asset,filename] of [['/film.js','live-film.js'],['/mp4.js','live-mp4.js'],['/record.js','live-record.js'],['/pcm.js','live-pcm.js']]){
     const resp=await fetch(origin+asset);
     assert.equal(resp.status,200);assert.match(resp.headers.get('content-type'),/javascript/);
     const code=await resp.text();assert.equal(code,file(filename));assert(!code.includes(hash.slice(1)));
     assert.doesNotMatch(code,/getUserMedia|getDisplayMedia|navigator\.sendBeacon|fetch\(|XMLHttpRequest|localStorage|indexedDB|\/api\//);
   }
-  for(const path of ['/api/record','/recording.wav','/video.mp4','/live-record.test.mjs','/merge.cjs']){
+  for(const path of ['/api/record','/recording.wav','/video.mp4','/live-record.test.mjs','/merge.cjs','/tools/repair.html']){
     assert.equal((await fetch(origin+path)).status,404);
     assert.equal((await fetch(origin+path,{method:'POST',headers:{Origin:origin},body:'{}'})).status,403);
   }
@@ -96,7 +97,7 @@ function recorderPage(source={},device='desktop'){
     }
   }
   class MediaRecorder{
-    constructor(){video=this;}
+    constructor(stream,options){video=this;this.options=options;}
     start(){this.state='recording';}
     stop(){this.state='inactive';queueMicrotask(()=>this.onstop?.());}
   }
@@ -218,6 +219,41 @@ test('an encoder error keeps the partial video and the independent WAV keeps rec
   assert.equal(page.files.find(f=>f.type==='audio/wav')?.size,44+2*48000*2);
   const notes=page.ui.recordList.children[0].children.filter(n=>n.className==='takeNote');
   assert.match(notes.map(n=>n.textContent).join(''),/视频.*(不完整|中断)/);
+});
+
+test('an indexed MP4 replaces the raw take only after the last chunk and keeps its WAV',async()=>{
+  const page=recorderPage();
+  let received;
+  page.window.AstraSeekableMp4=async video=>{
+    received=await video.text();
+    return new Blob(['indexed'],{type:video.type});
+  };
+  await page.start('film');
+  assert.equal(page.video.options.videoKeyFrameIntervalDuration,1000);
+  const send=data=>page.video.ondataavailable({data:new Blob([data],{type:'video/mp4;codecs=avc1,mp4a'})});
+  send('init');
+  page.video.stop=()=>queueMicrotask(()=>{send('tail');page.video.onstop();});
+  page.silence(1);
+  await page.recorder.end();
+  assert.equal(received,'inittail');
+  assert.equal(await page.files.find(f=>f.type==='video/mp4').text(),'indexed');
+  assert.equal(page.files.find(f=>f.type==='audio/wav').size,44+2*48000);
+});
+
+test('an indexing error preserves the raw MP4 with a notice, and WebM bypasses the MP4 step',async()=>{
+  for(const type of ['video/mp4','video/webm']){
+    const page=recorderPage();let attempts=0;
+    page.window.AstraSeekableMp4=async()=>{attempts++;throw Error('unsupported');};
+    await page.start('film');
+    page.video.ondataavailable({data:new Blob(['original'],{type})});
+    page.silence(1);
+    await page.recorder.end();
+    assert.equal(attempts,type==='video/mp4'?1:0);
+    assert.equal(await page.files.find(f=>f.type===type).text(),'original');
+    assert.ok(page.files.some(f=>f.type==='audio/wav'));
+    const notes=page.ui.recordList.children[0].children.filter(n=>n.className==='takeNote');
+    assert.equal(notes.some(n=>n.textContent.includes('进度条')),type==='video/mp4');
+  }
 });
 
 test('a hidden page stops by default and cannot start a new take even with background recording allowed',async()=>{
@@ -414,9 +450,45 @@ test('demo switches between one active source and Astra, never reusing a revoked
   preview.readyState=2;preview.dataset.facing='user';
   const face=draw();
   assert.equal(face.mirrors,1);
-  assert.deepEqual(face.sources,[[preview,96,0,1728,972]]);
+  assert.ok(face.portrait);
+  assert.deepEqual(face.sources,[[preview,1504,40,376,212]]);
   preview.dataset.facing='environment';assert.equal(draw().mirrors,0);
   delete preview.dataset.facing;expectPortrait();
   preview.dataset.facing='screen';assert.equal(draw().mirrors,0);
   live.sharing=false;expectPortrait();
+});
+
+test('the camera stays in the top right without shrinking the character in either orientation',t=>{
+  for(const demo of [false,true]){
+    const {live,preview,canvas,draw}=demoFilm(t,demo);
+    preview.dataset.facing='user';
+    live.caption='你　看得见我吗？\nAstra　当然。';
+    for(const shot of ['portrait','full']){
+      live.dragon={width:530,height:610,dataset:{shot}};
+      live.sharing=false;
+      const main=draw().sources.find(([img])=>img===live.dragon);
+      assert.ok(main);
+      live.sharing=true;
+      for(const [w,h] of [[1920,1080],[720,1280],[1024,1024]]){
+        preview.videoWidth=w;preview.videoHeight=h;
+        const {sources,mirrors,text}=draw();
+        assert.equal(mirrors,1);
+        assert.deepEqual(sources.find(([img])=>img===live.dragon),main);
+        const [image,left,top,width,height]=sources.at(-1);
+        assert.equal(image,preview);
+        assert.ok(left>=canvas.width*.68&&left+width<canvas.width&&top>0);
+        assert.ok(top+height<canvas.height*.35);
+        assert.ok(Math.abs(width/height-w/h)<.01);
+        assert.ok(text.some(row=>row.value==='当然。'&&row.y>top+height));
+        assert.ok(!text.some(row=>row.x>=left&&row.y<top+height));
+      }
+    }
+    preview.dataset.facing='environment';
+    live.frame={displayWidth:720,displayHeight:1280};
+    const rear=draw();
+    assert.equal(rear.mirrors,0);
+    assert.equal(rear.sources.at(-1)[0],demo?live.frame:preview);
+    live.sharing=false;
+    assert.ok(!draw().sources.some(([src])=>src===preview||src===live.frame));
+  }
 });

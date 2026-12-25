@@ -87,6 +87,7 @@
   "tests/calls/live-hybrid.test.mjs",
   "tests/calls/live-interruption.test.mjs",
   "tests/calls/live-japanese.test.mjs",
+  "tests/calls/live-mp4.test.mjs",
   "tests/calls/live-preview.test.mjs",
   "tests/calls/live-record.test.mjs",
   "tests/calls/live-scene.test.mjs",
@@ -129,6 +130,7 @@
   "web/call/live-client.js",
   "web/call/live-cubism.js",
   "web/call/live-film.js",
+  "web/call/live-mp4.js",
   "web/call/live-pcm.js",
   "web/call/live-preview.js",
   "web/call/live-reactions.js",
@@ -142,6 +144,7 @@
   "web/studio/index.html",
   "web/studio/studio.css",
   "web/studio/studio.js",
+  "web/tools/repair.html",
   "启动 Astra QQ.cmd",
   "版本管理.cmd"
 ]
