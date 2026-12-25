@@ -8,7 +8,7 @@ import {dirname} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {resolve4} from 'node:dns/promises';
 import {localRoot,tunnelExe as exe,tunnelSha256 as checksum} from '../paths.mjs';
-import {defaultDuration,longestDuration} from './call-options.mjs';
+import {defaultDuration,longestDuration,defaultInviteMs,maxInviteMs} from './call-options.mjs';
 import {validFixedRoute,validTunnelToken} from './phone-tunnel.mjs';
 
 const self=fileURLToPath(import.meta.url);
@@ -32,9 +32,11 @@ export function supervisorOptions(){
 // abruptly losing that pipe kills this single tunnel, even on Windows.
 // Leave time for tunnel setup, the waiting invitation and negotiation.
 // The owner's pipe still closes the process immediately on hang-up.
-export function tunnelLifetime(duration){
-  const ms=Number(duration);
-  return (Number.isSafeInteger(ms)&&ms>0&&ms<=longestDuration?ms:defaultDuration)+11*60000;
+export function tunnelLifetime(duration,inviteLifetime){
+  const ms=Number(duration),wait=Number(inviteLifetime);
+  const call=Number.isSafeInteger(ms)&&ms>0&&ms<=longestDuration?ms:defaultDuration;
+  const invitation=Number.isSafeInteger(wait)&&wait>0&&wait<=maxInviteMs?wait:defaultInviteMs;
+  return call+invitation+6*60000;
 }
 // A named tunnel consumes its dashboard configuration. Keep its token out
 // of command lines, the supervisor environment, logs and temporary files.
@@ -62,7 +64,7 @@ function readToken(stream){
     stream.on('data',receive);
   });
 }
-async function supervise(port,duration,fixed){
+async function supervise(port,duration,fixed,inviteLifetime){
   if(!/^\d{1,5}$/.test(port)||+port<1024||+port>65535)return process.exit(2);
   let child,stopped=false;
   const stop=()=>{
@@ -76,7 +78,7 @@ async function supervise(port,duration,fixed){
   process.on('exit',()=>child?.kill());
   process.stdin.on('end',stop).on('error',stop);
   process.stdout.on('error',stop);
-  setTimeout(stop,tunnelLifetime(duration)).unref();
+  setTimeout(stop,tunnelLifetime(duration,inviteLifetime)).unref();
   const token=fixed?await readToken(process.stdin):undefined;
   process.stdin.resume();
   const hash=createHash('sha256');
@@ -101,10 +103,10 @@ async function supervise(port,duration,fixed){
   child.stderr.on('data',inspect);
 }
 if(process.argv[1]===self&&process.argv[2]==='--cloud-stdio'){
-  supervise(process.argv[3],process.argv[4],process.argv[5]==='fixed').catch(()=>process.exit(3));
+  supervise(process.argv[3],process.argv[4],process.argv[5]==='fixed',process.argv[6]).catch(()=>process.exit(3));
 }
 
-export async function tunnel({port,signal,onExit,duration=defaultDuration,fixed},launch=spawn){
+export async function tunnel({port,signal,onExit,duration=defaultDuration,inviteLifetime=defaultInviteMs,fixed},launch=spawn){
   signal.throwIfAborted();
   if(fixed){
     if(!validFixedRoute(fixed)||port!==fixed.port)throw Error('invalid route');
@@ -112,7 +114,7 @@ export async function tunnel({port,signal,onExit,duration=defaultDuration,fixed}
   }
   return new Promise((resolve,reject)=>{
     const child=launch(process.execPath,[self,'--cloud-stdio',String(port),String(duration),
-      ...(fixed?['fixed']:[])],supervisorOptions());
+      fixed?'fixed':'quick',String(inviteLifetime)],supervisorOptions());
     const timer=setTimeout(stop,32000);
     let ready=false,stopped=false,line='';
     function stop(){

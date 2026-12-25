@@ -39,6 +39,44 @@ async function server(t,options={}){
     get aborted(){return aborted;},get live(){return connection;},token};
 }
 
+test('a QR and a repeated QQ invitation share one original deadline even after a settings change',async t=>{
+  let inviteMinutes=2,deadline,wait;
+  const g=await server(t,{callTuning:()=>({inviteMinutes}),onStatus:(phase,url,meta,until)=>{
+    if(phase==='ready')deadline=until;
+  },expose:async({port,inviteLifetime})=>{wait=inviteLifetime;return {origin:'http://127.0.0.1:'+port,stop(){}};}});
+  assert.equal(deadline,100000+120000);assert.equal(wait,120000);
+  assert.equal(g.calls.inviteRemaining,120000);
+  inviteMinutes=1440;g.advance(65000);
+  assert.equal(await g.calls.invite(),g.link);
+  const r=await (await g.post('check',{token:g.token,inviteMinutes:60})).json();
+  assert.equal(r.remaining,55000);
+  assert.match(inviteText(g.link,true,true,g.calls.inviteRemaining),/还剩 55 秒/);
+  g.advance(55000);
+  assert.equal(g.calls.inviteRemaining,0);
+  await expires(g.check());
+  assert.equal(g.calls.phase,'idle');assert.equal(g.issued,0);
+  const next=await g.calls.invite();
+  assert.notEqual(next,g.link);assert.equal(g.calls.inviteRemaining,86400000);
+  assert.equal(wait,86400000);
+  assert.match(inviteText(next,true,true,g.calls.inviteRemaining),/还剩 1 天/);
+  g.advance(3600001);assert.match(inviteText(next,true,true,g.calls.inviteRemaining),/还剩 23 小时/);
+  g.advance(82799998);assert.equal(g.calls.inviteRemaining,1);
+  assert.equal(await g.calls.invite(),next);
+  g.advance(1);assert.equal(g.calls.inviteRemaining,0);
+  assert.notEqual(await g.calls.invite(),next);
+});
+
+test('opening a page right before expiry still gives an accepted call its full separate duration',async t=>{
+  const g=await server(t,{callTuning:()=>({inviteMinutes:1,callMinutes:23})});
+  g.advance(59999);
+  assert.equal((await (await g.check()).json()).remaining,1);
+  const reply=await g.start();assert.equal(reply.status,201);
+  assert.equal((await reply.json()).remaining,23*60000);
+  assert.equal(g.calls.inviteRemaining,0);
+  g.advance(1000);assert.ok((await g.post('ping',{control})).ok);
+  await expires(g.check());assert.equal(g.calls.phase,'active');
+});
+
 test('A clean checkout can use the built-in avatar without publishing private artwork',async t=>{
   const g=await server(t,{artwork:()=>null});
   assert.equal((await g.post('art',{token:'bad'})).status,410);

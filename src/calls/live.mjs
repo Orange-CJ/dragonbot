@@ -15,21 +15,24 @@ import {canConvert,openConverter} from './live-vc-worker.mjs';
 import {conversionSession} from './live-vc.mjs';
 import {tunnel,verifyOrigin} from './live-tunnel.mjs';
 import {desktopPort as defaultDesktopPort,validFixedRoute} from './phone-tunnel.mjs';
-import {defaultDuration,defaults,acceptsCallOption,topicPolicy} from './call-options.mjs';
+import {defaultDuration,defaultInviteMs,defaults,acceptsCallOption,topicPolicy} from './call-options.mjs';
 
 const secret=()=>randomBytes(24).toString('hex');
 const valid=s=>typeof s==='string'&&/^[a-f0-9]{48}$/.test(s);
 const equal=(a,b)=>valid(a)&&valid(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const minutes=60000;
-export const invitationMs=5*minutes,callMs=defaultDuration;
+export const invitationMs=defaultInviteMs,callMs=defaultDuration;
 // A stable browser origin lets desktop calls reuse site permissions.
 // Each call still owns its own short-lived listener and one-time ticket.
 export const desktopCallPort=defaultDesktopPort;
 export const fallback='QQ 没让我贴通话链接。点电脑托盘里的星星，选「通话中心」，用手机相机扫一次性二维码。';
-export const inviteText=(url,accelerated=true,autoCamera=true)=>{
+export const inviteText=(url,accelerated=true,autoCamera=true,remaining=invitationMs)=>{
   const hello=(accelerated?'喂，靠窗的位置给你留着呢。':'这次日语用原版，咱们慢慢聊。')+
     (autoCamera?'点「开视频接听」后会先开前摄，随时能关。':'点「语音接听」就好，想开镜头也随你。');
-  return hello+'链接五分钟内有效，别转发哦。\n'+url;
+  const seconds=Math.ceil(remaining/1000);
+  const hours=Math.floor(seconds/3600),mins=Math.floor(seconds/60)%60;
+  const left=hours===24?'1 天':[hours&&hours+' 小时',mins&&mins+' 分钟',seconds%60&&seconds%60+' 秒'].filter(Boolean).join(' ');
+  return hello+'链接还剩 '+left+'，别转发哦。\n'+url;
 };
 // Also cover a custom hostname, including a previously configured domain.
 export const hasCallLink=s=>/\b[a-z0-9-]+\.trycloudflare\.com\b|\/(?:#|%23)[a-f0-9]{48}/i.test(s);
@@ -115,7 +118,7 @@ export const cameraOn=(mode,video)=>mode==='on'||(mode==='invite'&&video===true)
 export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefault=()=>'off',onCommit=()=>{},onStatus=()=>{},delegate,translate,
   provider=connectLive,expose=tunnel,verify=verifyOrigin,phoneRoute=()=>null,now=Date.now,artwork=loadArtwork,avatar=loadAvatar,desktopPort=desktopCallPort,
   available=canSpeak,speech=openSpeech,converterAvailable=canConvert,converter=openConverter,makeConversation=conversation,prewarm=false,
-  inviteLifetime=invitationMs,maxDuration,callTuning=()=>defaults,conversionSettings=()=>undefined,previewVoice=()=>undefined,heartbeat=38000}){
+  inviteLifetime,maxDuration,callTuning=()=>defaults,conversionSettings=()=>undefined,previewVoice=()=>undefined,heartbeat=38000}){
   let current=null,lastAttempt=-Infinity;
   const active=c=>c===current&&!c.abort.signal.aborted;
   function suggestedRecording(){
@@ -127,9 +130,10 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     let prefs;
     try{prefs=callTuning()??defaults;}catch{prefs=defaults;}
     const duration=maxDuration??(acceptsCallOption('callMinutes',prefs.callMinutes)?prefs.callMinutes*minutes:callMs);
+    const waitMs=inviteLifetime??(acceptsCallOption('inviteMinutes',prefs.inviteMinutes)?prefs.inviteMinutes*minutes:invitationMs);
     let rvc;
     try{rvc=conversionSettings();}catch{rvc=null;}
-    return {duration,topics:topicPolicy(prefs,duration),checked:new Map(),
+    return {duration,waitMs,topics:topicPolicy(prefs,duration),checked:new Map(),
       rvc:rvc?{...rvc}:rvc,
       voices:{zh:prefs.ttsZh??'iro',ja:prefs.ttsJa??'iro'}};
   }
@@ -155,7 +159,8 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     c.phase=phase;
     onStatus(phase,phase==='ready'?c.link:undefined,c.desktop?{desktop:true,video:c.video,
       ...(c.portUnavailable?{portUnavailable:true}:{})}:c.fixed?{fixed:true,
-      ...(phase==='failed'&&c.phoneIssue?{phoneIssue:c.phoneIssue}:{})}:undefined);
+      ...(phase==='failed'&&c.phoneIssue?{phoneIssue:c.phoneIssue}:{})}:undefined,
+      phase==='ready'?c.deadline:undefined);
   }
   function stop(reason='ended',discard=false){
     const c=current;
@@ -483,13 +488,13 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       if(signal.aborted){server.close();throw new Error('cancelled');}
       // Only the bound QQ owner or the local panel can request an invitation.
       // Overlap GPU startup with opening the page or tunnel. A mere GET never
-      // starts an API session or extends the five-minute invitation deadline.
+      // starts an API session or extends the original invitation deadline.
       suggest(c,language??'ja');
       const port=server.address().port;
       if(c.desktop){
         c.origin='http://127.0.0.1:'+port;
       }else{
-        c.transport=await expose({port,signal,duration:c.duration,...(fixed?{fixed}:{}),onExit:()=>{
+        c.transport=await expose({port,signal,duration:c.duration,inviteLifetime:c.waitMs,...(fixed?{fixed}:{}),onExit:()=>{
           if(active(c)){if(c.fixed)c.phoneIssue='connector';stop('failed');}
         }});
         if(!active(c)){c.transport.stop();throw new Error('cancelled');}
@@ -499,7 +504,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       c.host=new URL(c.origin).host;
       if(!c.desktop)await verify(c.origin,c.probe,c.proof,signal);
       if(expired(c))throw new Error('cancelled');
-      c.deadline=now()+inviteLifetime;
+      c.deadline=now()+c.waitMs;
       c.token=secret();
       c.link=c.origin+(c.landing??'/')+'#'+c.token;
       status(c,'ready');
@@ -516,5 +521,6 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       throw new Error('cancelled');
     }
   }
-  return {invite,stop,get phase(){return current?.phase||'idle';},get busy(){return !!current;},get desktop(){return current?.desktop===true;}};
+  return {invite,stop,get inviteRemaining(){return current?.phase==='ready'?Math.max(0,current.deadline-now()):0;},
+    get phase(){return current?.phase||'idle';},get busy(){return !!current;},get desktop(){return current?.desktop===true;}};
 }

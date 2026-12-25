@@ -1,0 +1,227 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempSync,readdirSync,readFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {randomBytes} from 'node:crypto';
+import {createDialogue} from '../../src/chat/dialogue.mjs';
+import {initial} from '../../src/memory/memory.mjs';
+import {createRecall} from '../../src/memory/recall.mjs';
+import {openVault} from '../../src/memory/vault.mjs';
+import {testWithBge} from '../support/bge.mjs';
+
+const time=Date.now();
+const sample=()=>({
+  ...initial(time),notes:[{text:'爱听室内乐',pinned:false},{text:'喜欢星空',pinned:true}],
+  turns:[{user:'今天去哪？',assistant:'去看流星。'},{user:'还有呢？',assistant:'野餐。'}],
+  digest:{text:'上次去看了展览',turns:11,passes:2},
+  callSummary:{text:'一起走过海边的天桥',turns:4,at:time},
+  previous:'今天天气真好。',lastPush:time,waiting:true,privateSetting:'hidden-value'
+});
+function setup(seed=sample(),options={}){
+  let disk=structuredClone(seed),fail=false,voice,nextId=0;
+  const reports=[],sent=[],sources=[],state={phase:'idle',stop(){}};
+  const store={load:()=>structuredClone(disk),save(d){if(fail)throw Error('disk full');disk=structuredClone(d);}};
+  const bot=createDialogue({owner:'one',now:()=>time,openStorage:()=>store,
+    voiceFactory:api=>{voice=api;return state;},
+    ask:async()=>({out:'好的。'}),pause:async()=>{},send:async(_,text)=>sent.push(text),
+    publishSources:x=>sources.push(x),report:(phase,stats)=>reports.push({phase,...stats}),
+    recall:createRecall({loadEncoder:async()=>{throw Error('local fallback');}}),...options});
+  bot.ready();
+  function list(section,extra={}){return bot.editMemory({section,action:'list',...extra});}
+  function change(view,action,id,fields={}){
+    const {section,revision,page}=view;
+    return bot.editMemory({section,revision,page,action,id,...fields});
+  }
+  function incoming(content){
+    const messageId=String(++nextId);
+    return bot.handle({kind:'c2c',author:{id:'one'},content,messageId,
+      replyTarget:{scope:'c2c',targetId:'one',msgId:messageId}});
+  }
+  return {bot,list,change,incoming,voice,state,reports,sent,sources,saved:()=>disk,fail:value=>{fail=value;}};
+}
+
+test('the desktop receives one page of whitelisted content, newest first, with literal Unicode search',()=>{
+  const d=sample();
+  d.notes.push(...Array.from({length:12},(_,i)=>({text:'灯塔 '+i,pinned:false,metadata:'hidden-value'})));
+  d.turns.push({user:'ＡＢＣ',assistant:'特殊符号 [.*] 🐉',other:'hidden-value'});
+  const w=setup(d);
+  const first=w.list('notes');
+  assert.equal(first.result,'ok');
+  assert.equal(first.items.length,6);assert.equal(first.total,14);assert.equal(first.pages,3);
+  assert.deepEqual(first.items[0],{id:'14',text:'灯塔 11',pinned:false});
+  assert.deepEqual(w.list('notes',{page:99}).items.map(r=>r.id),['2','1']);
+  assert.equal(w.list('turns',{query:'abc'}).items[0].id,'3');
+  assert.equal(w.list('turns',{query:'[.*]'}).filtered,1);
+  assert.equal(w.list('notes',{query:'不存在'}).items.length,0);
+  for(const section of ['notes','turns','summaries'])assert.doesNotMatch(JSON.stringify(w.list(section)),/hidden-value|vectorIndex|followUps/);
+  for(const p of [{section:'__proto__'},{page:-1},{query:'测'.repeat(101)},{action:'clear'}]){
+    assert.equal(w.list('notes',p).result,'invalid');
+  }
+  assert.deepEqual(w.sent,[]);
+});
+
+test('a note edit replaces stale vectors; pin, add, and targeted delete leave history and follow-ups alone',async()=>{
+  const seed=sample(),calls=[];
+  const recall=createRecall({loadEncoder:async()=>async texts=>{
+    calls.push(...texts);return texts.map(()=>Float32Array.of(1,...Array(511).fill(0)));
+  }});
+  await recall.sync(seed);
+  const w=setup(seed,{recall});
+  const baseline=w.saved();
+  assert.equal(Object.keys(baseline.vectorIndex.rows).length,2);
+  let view=w.change(w.list('notes'),'save','1',{text:' 最喜欢  古典音乐 ',pinned:true});
+  assert.equal(view.selected,'1');
+  assert.deepEqual(w.saved().notes[0],{text:'最喜欢 古典音乐',pinned:true});
+  assert.equal(Object.keys(w.saved().vectorIndex.rows).length,1);
+  calls.length=0;
+  await w.voice.readContext();
+  assert.ok(calls.includes('最喜欢 古典音乐'));assert.ok(!calls.includes('爱听室内乐'));
+  view=w.change(view,'add','',{text:'喜欢小猫',pinned:false});
+  assert.equal(view.items[0].id,'3');
+  assert.equal(w.change(view,'add','',{text:'我喜欢小猫。',pinned:true}).result,'duplicate');
+  view=w.change(view,'delete','2');
+  assert.equal(view.total,2);
+  assert.deepEqual(w.saved().notes.map(r=>r.text),['最喜欢 古典音乐','喜欢小猫']);
+  for(const key of ['turns','digest','callSummary','previous','waiting','followUps','privateSetting']){
+    assert.deepEqual(w.saved()[key],baseline[key]);
+  }
+  assert.deepEqual(w.sent,[]);assert.deepEqual(w.sources,[]);
+  assert.doesNotMatch(JSON.stringify(w.reports),/古典音乐|喜欢小猫|星空|流星|hidden-value/);
+});
+
+test('both halves of a turn and the saved summaries feed the next call and survive encrypted restart',async t=>{
+  const dir=mkdtempSync(join(tmpdir(),'astra-memory-editor-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const key=randomBytes(32),vault=openVault(dir,key,'demo','one');
+  vault.save(sample());
+  const options={openStorage:()=>vault};
+  const w=setup(null,options);
+  const turn={user:'晚饭后去散步 🌠\r\n带伞吧',assistant:'傘を持っていくね！'};
+  let view=w.change(w.list('turns'),'save','2',turn);
+  assert.equal(view.result,'ok');
+  view=w.change(view,'delete','1');
+  assert.equal(view.total,1);
+  assert.equal(w.reports.at(-1).turns,1);
+  view=w.change(w.list('summaries'),'save','digest',{text:'早期去过小剧场。',turns:9,passes:1});
+  view=w.change(view,'save','callSummary',{text:'约好下周看星星。',at:100});
+  view=w.change(view,'save','previous',{text:'记得带围巾。'});
+  assert.equal(view.result,'ok');
+  const fresh=setup(null,options);
+  for(const host of [w,fresh]){
+    const ctx=await host.voice.readContext();
+    assert.deepEqual(ctx.turns,[{user:turn.user.replace('\r\n','\n'),assistant:turn.assistant}]);
+    assert.equal(ctx.digest,'早期去过小剧场。');
+    assert.match(ctx.callSummary,/约好下周看星星/);
+    assert.equal(ctx.previous,'记得带围巾。');
+    assert.deepEqual(host.sent,[]);
+  }
+  const loaded=vault.load();
+  assert.deepEqual(loaded.digest,{...sample().digest,text:'早期去过小剧场。'});
+  assert.deepEqual(loaded.callSummary,{...sample().callSummary,text:'约好下周看星星。'});
+  const files=readdirSync(dir);
+  assert.equal(files.length,1);assert.match(files[0],/\.enc$/);
+  assert.ok(!readFileSync(join(dir,files[0])).includes('晚饭后去散步'));
+  assert.equal(openVault(dir,key,'demo','two').load(),null);
+  view=fresh.list('summaries');
+  for(const id of ['digest','callSummary','previous'])view=fresh.change(view,'delete',id);
+  assert.equal(view.total,0);
+  assert.equal(vault.load().waiting,true);
+  assert.equal(vault.load().turns.length,1);
+  assert.equal(vault.load().notes.length,2);
+});
+
+test('validation applies the original privacy and length limits and never accepts raw settings or invented exchanges',()=>{
+  const w=setup(),before=w.saved();
+  const notes=w.list('notes'),turns=w.list('turns'),summaries=w.list('summaries');
+  const reject=response=>assert.deepEqual(response,{result:'invalid'});
+  for(const text of ['我','x'.repeat(81),'口令是 secret-example','https://example.com','不可\u0000见','孤立代理\ud800']){
+    reject(w.change(notes,'save','1',{text,pinned:true}));
+  }
+  reject(w.change(notes,'save','1',{text:'爱吃苹果',pinned:'true'}));
+  reject(w.change(notes,'delete','-1'));
+  reject(w.change(notes,'delete','01'));
+  reject(w.change(notes,'add','1',{text:'爱吃苹果',pinned:true}));
+  for(const [user,assistant] of [['不要保存','好。'],[' \n','好。'],['问题',''],['问题','a'.repeat(9201)],
+    ['a'.repeat(6401),'回答'],['图片','https://multimedia.nt.qq.com/example'],['问题','https://call.example.org/#'+'a'.repeat(48)]]){
+    reject(w.change(turns,'save','1',{user,assistant}));
+  }
+  reject(w.change(turns,'add','',{user:'模拟',assistant:'回复'}));
+  reject(w.change(summaries,'save','callSummary',{text:'云'.repeat(721)}));
+  reject(w.change(summaries,'save','digest',{text:'早'.repeat(3501)}));
+  reject(w.change(summaries,'save','previous',{text:'密码是 imaginary'}));
+  reject(w.change(summaries,'delete','privateSetting'));
+  reject(w.change(summaries,'add','',{text:'假摘要'}));
+  assert.equal(w.saved(),before);
+  const max=w.change(turns,'save','1',{user:'甲'.repeat(6400),assistant:'丙'.repeat(9200),inviteMinutes:111});
+  assert.equal(max.result,'ok');
+  assert.equal(w.saved().inviteMinutes,before.inviteMinutes);
+});
+
+test('stale pages cannot overwrite later QQ messages, renumbered notes, other accounts or reconnects',async()=>{
+  const w=setup(),old=w.list('turns'),notes=w.list('notes');
+  const pending=w.incoming('明天还会下雨吗');
+  assert.equal(w.change(old,'delete','1').result,'busy');
+  await pending;
+  assert.equal(w.saved().turns.at(-1).user,'明天还会下雨吗');
+  assert.equal(w.change(old,'delete','1').result,'conflict');
+  assert.equal(w.saved().turns.length,3);
+  assert.equal(w.change(notes,'delete','1').result,'ok');
+  assert.equal(w.change(notes,'save','1',{text:'覆盖另一条',pinned:false}).result,'conflict');
+  const current=w.list('notes');
+  const other=setup(w.saved());
+  assert.equal(other.change(current,'delete','1').result,'conflict');
+  w.bot.disconnect();
+  assert.deepEqual(w.list('notes'),{result:'offline'});
+  w.bot.ready();
+  assert.equal(w.change(current,'delete','1').result,'conflict');
+  assert.equal(w.saved().notes[0].text,'喜欢星空');
+});
+
+test('the call may be waiting for a day, but a connected call or an unfinished review blocks changes',async()=>{
+  const w=setup();
+  const view=w.list('turns');
+  for(const phase of ['connecting','active']){
+    w.state.phase=phase;
+    assert.equal(w.list('turns').result,'ok');
+    assert.equal(w.change(view,'delete','2').result,'calling');
+  }
+  w.state.phase='ready';
+  assert.equal(w.change(view,'delete','2').result,'ok');
+  assert.equal((await w.voice.readContext()).turns.length,1);
+  const r=setup({...sample(),pendingCalls:[{turns:2,at:time}]});
+  assert.equal(r.change(r.list('notes'),'delete','1').result,'review');
+  assert.equal(r.change(r.list('turns'),'delete','1').result,'review');
+  assert.equal(r.saved().turns.length,2);
+});
+
+test('failed encrypted saves leave both the active data and the old vector rows usable for a retry',async()=>{
+  const seed=sample();
+  const recall=createRecall({loadEncoder:async()=>async texts=>texts.map(()=>new Float32Array(512).fill(1))});
+  await recall.sync(seed);
+  const w=setup(seed,{recall}),before=w.saved(),notes=w.list('notes'),turns=w.list('turns');
+  w.fail(true);
+  assert.deepEqual(w.change(notes,'delete','1'),{result:'storage'});
+  assert.deepEqual(w.change(turns,'delete','1'),{result:'storage'});
+  assert.equal(w.saved(),before);
+  assert.deepEqual(w.list('notes'),notes);assert.deepEqual(w.list('turns'),turns);
+  assert.deepEqual((await w.voice.readContext()).turns,seed.turns);
+  w.fail(false);
+  assert.equal(w.change(turns,'delete','1').result,'ok');
+  assert.deepEqual(w.saved().vectorIndex,seed.vectorIndex);
+  assert.equal(w.change(notes,'delete','1').result,'ok');
+  assert.equal(Object.keys(w.saved().vectorIndex.rows).length,1);
+});
+
+testWithBge('an edited note is retrievable by meaning from a new call without the old vector',async()=>{
+  const seed=sample(),recall=createRecall();
+  seed.turns=[{user:'我养的宠物叫什么名字？',assistant:'之前提过呢。'}];
+  await recall.sync(seed);
+  const w=setup(seed,{recall});
+  const result=w.change(w.list('notes'),'save','1',{text:'家里有只猫叫麻薯',pinned:false});
+  assert.equal(result.result,'ok');
+  const {notes}=await w.voice.readContext();
+  assert.equal(notes[0]?.text,'家里有只猫叫麻薯');
+  assert.ok(!notes.some(note=>note.text==='爱听室内乐'));
+  assert.equal(recall.mode,'本地向量 + 关键词');
+});

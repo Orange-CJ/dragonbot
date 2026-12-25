@@ -6,7 +6,10 @@ const say=(id,text)=>{$(id).textContent=text;};
 const statusLine=text=>say('status',text);
 let desktop=false,fallback='想再聊，回 QQ 说「打个电话」就好。';
 const pad=n=>String(n).padStart(2,'0');
-const stamp=ms=>{const s=Math.max(0,Math.floor(ms/1000));return pad(Math.floor(s/60))+':'+pad(s%60);};
+const stamp=ms=>{
+  const s=Math.max(0,Math.floor(ms/1000));
+  return (s>=3600?pad(Math.floor(s/3600))+':':'')+pad(Math.floor(s/60)%60)+':'+pad(s%60);
+};
 const speaker=$('speaker'),bars=[];
 const embedded=/QQ\/|MQQBrowser|MicroMessenger|QQBrowserLite/i.test(navigator.userAgent);
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;

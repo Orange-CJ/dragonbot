@@ -28,6 +28,11 @@ test('Windows PowerShell parses the panel and WPF binds every referenced control
       "$source=(Resolve-Path -LiteralPath 'desktop/panel.ps1').Path",
       '[void][System.Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)',
       'if($errors.Count){throw $errors[0].Message}',
+      "$editor=(Resolve-Path -LiteralPath 'desktop/memory-editor.ps1').Path",
+      '$editorTokens=$null',
+      '[void][System.Management.Automation.Language.Parser]::ParseFile($editor,[ref]$editorTokens,[ref]$errors)',
+      'if($errors.Count){throw $errors[0].Message}',
+      '$tokens=@($tokens)+@($editorTokens)',
       'Add-Type -AssemblyName PresentationFramework',
       "$markup=[IO.File]::ReadAllText((Resolve-Path -LiteralPath 'desktop/panel.xaml').Path)",
       '$window=[Windows.Markup.XamlReader]::Parse($markup)',
@@ -58,7 +63,7 @@ test('Windows PowerShell parses the panel and WPF binds every referenced control
       '  [Windows.Automation.AutomationProperties]::SetHelpText($field,$hint)',
       '  [void]$field.ApplyTemplate()',
       "  if(!$field.Template.FindName('PART_ContentHost',$field)){throw $key}",
-      "  $unit=if($key -eq 'callMinutes'){'分钟'}else{'秒'}",
+      "  $unit=if($key -in @('callMinutes','inviteMinutes')){'分钟'}else{'秒'}",
       "  if($field.Template.FindName('Unit',$field).Text -ne $unit){throw $key}",
       "  if($field.Template.FindName('Range',$field).Text -ne $hint){throw $key}",
       '}',
@@ -75,4 +80,53 @@ test('Windows PowerShell parses the panel and WPF binds every referenced control
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /controls, \d+ static references/);
     t.diagnostic(result.stdout.trim());
+  });
+
+test('desktop editor keeps drafts through stale replies, escapes a full Unicode turn and clears it on exit',
+  {skip:process.platform!=='win32'},()=>{
+    const check=String.raw`
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName PresentationFramework
+$markup=[IO.File]::ReadAllText((Resolve-Path 'desktop/panel.xaml').Path)
+$window=[Windows.Markup.XamlReader]::Parse($markup)
+foreach($node in ([xml]$markup).SelectNodes('//*[@Name]')){
+    $n=$node.GetAttribute('Name')
+    $control=$window.FindName($n)
+    if($control){Set-Variable -Name "ui$n" -Value $control}
+}
+function Write-State {}
+function Show-Feedback {}
+$script:worker=[pscustomobject]@{StandardInput=[IO.StringWriter]::new();HasExited=$false}
+$script:tab='Memory'
+$script:connected=$true
+. ([ScriptBlock]::Create([IO.File]::ReadAllText((Resolve-Path 'desktop/memory-editor.ps1').Path)))
+Open-MemorySection 'turns'
+$writer=$script:worker.StandardInput
+$req=$writer.ToString()|ConvertFrom-Json
+if($req.type -ne 'memory' -or $req.action -ne 'list'){throw 'list'}
+[void]$writer.GetStringBuilder().Clear()
+$row=[pscustomobject]@{id='1';user='demo';assistant='reply'}
+Receive-MemoryResult @{request=$req.request;section='turns';result='ok';page=1;pages=1;total=1;filtered=1;items=@($row);revision='snapshot'}
+if($uiMemoryText.Text -ne 'demo' -or $uiMemoryReply.Text -ne 'reply' -or $script:memoryDirty){throw 'read'}
+$dragon=[char]::ConvertFromUtf32(0x1f409)
+$uiMemoryText.Text=$dragon*3200
+$uiMemoryReply.Text=([string][char]0x661f)*9200
+if(!$script:memoryDirty -or !$uiMemorySave.IsEnabled){throw 'draft'}
+Save-MemoryRow
+$json=$writer.ToString()
+if($json.Length -gt 100000 -or $json -match '[^\x00-\x7f]'){throw 'pipe encoding'}
+$post=$json|ConvertFrom-Json
+if($post.user -cne $uiMemoryText.Text -or $post.assistant -cne $uiMemoryReply.Text -or $post.revision -ne 'snapshot'){throw 'write'}
+Receive-MemoryResult @{request=$req.request;result='ok'}
+if(!$script:memoryFlight){throw 'late reply'}
+Receive-MemoryResult @{request=$post.request;result='conflict'}
+if(!$script:memoryDirty -or $script:memoryFlight -or $uiMemoryText.Text -cne $post.user){throw 'conflict'}
+Clear-MemoryView
+if($uiMemoryText.CanUndo -or $uiMemoryText.Text -or $uiMemoryReply.Text -or $script:memoryRow -or $script:memoryData -or $uiMemoryList.Items.Count){throw 'clear'}
+$window.Close()
+Write-Output 'editor-ok'
+`;
+    const out=spawnSync('powershell.exe',['-NoProfile','-NoLogo','-NonInteractive','-STA','-Command',check],
+      {cwd:projectRoot,windowsHide:true,timeout:25000,encoding:'utf8'});
+    assert.equal(out.status,0,out.stderr);assert.match(out.stdout,/editor-ok/);
   });

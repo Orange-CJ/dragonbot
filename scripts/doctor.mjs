@@ -31,7 +31,8 @@ for (const name of ['@tencent-connect/qqbot-nodejs', '@tencent-connect/qqbot-con
   try { ok = existsSync(new URL(import.meta.resolve(name))); } catch {}
   report(name, ok, '请运行 npm ci --ignore-scripts', true);
 }
-for (const name of ['desktop/panel.ps1', 'desktop/panel.xaml', 'src/bridge.mjs', 'web/call/live.html',
+for (const name of ['desktop/panel.ps1', 'desktop/panel.xaml', 'desktop/memory-editor.ps1',
+                    'src/bridge.mjs', 'src/memory/editor.mjs', 'web/call/live.html',
                     'prompts/人格设定.md', 'prompts/语音人格.md', 'skills/astra-call/SKILL.md', 'assets/astra.ico']) {
   report(name, existsSync(join(projectRoot, name)), '请检查源码是否完整', true);
 }

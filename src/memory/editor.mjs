@@ -1,0 +1,100 @@
+import {createHash,randomBytes} from 'node:crypto';
+import {compact,valid,looksSecret} from './guards.mjs';
+import {noteKey,restorable,savedTurns} from './memory.mjs';
+import {validSummary} from './context.mjs';
+import {readCallSummary} from './call-review.mjs';
+import {hasCallLink} from '../calls/live.mjs';
+
+const pageSize=6;
+const clean=s=>typeof s==='string'&&s.isWellFormed()&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(s);
+const fold=s=>s.normalize('NFKC').toLowerCase();
+const body=s=>clean(s)&&!hasCallLink(s)&&s.trim()?s.replace(/\r\n?/g,'\n'):'';
+const invalid={result:'invalid'};
+
+// Only public fields of one account's saved exchanges go to the desktop pipe.
+// A display number is valid for a single snapshot, never a durable row ID.
+function rowsFor(data,section){
+  if(section==='notes')return data.notes.map(({text,pinned},i)=>({id:String(i+1),text,pinned:pinned===true})).reverse();
+  if(section==='turns')return data.turns.map(({user,assistant},i)=>({id:String(i+1),user,assistant})).reverse();
+  const rows=[];
+  if(data.digest){
+    const {text,turns,passes}=data.digest;
+    rows.push({id:'digest',text,turns,passes});
+  }
+  if(data.callSummary){
+    const {text,turns,at}=data.callSummary;
+    rows.push({id:'callSummary',text,turns,at});
+  }
+  if(data.previous)rows.push({id:'previous',text:data.previous,at:data.lastPush});
+  return rows;
+}
+
+function update(data,req,row,policy){
+  const {section,action,pinned}=req,remove=action==='delete';
+  const index=Number(row?.id)-1;
+  if(section==='notes'){
+    const notes=data.notes.slice();
+    if(remove)notes.splice(index,1);
+    else{
+      const text=compact(body(req.text));
+      if(typeof pinned!=='boolean'||!valid(text))return invalid;
+      const key=noteKey(text);
+      if(notes.some((n,i)=>i!==index&&noteKey(n.text)===key))return {result:'duplicate'};
+      if(row)notes[index]={text,pinned};
+      else notes.push({text,pinned});
+    }
+    // Pruning changes the vector index in place. A failed write must leave the
+    // active index intact. Missing vectors are filled by the next local search.
+    const vectorIndex=data.vectorIndex;
+    return {notes,...(vectorIndex?{vectorIndex:{...vectorIndex,rows:{...vectorIndex.rows}}}:{})};
+  }
+  if(section==='turns'){
+    const turns=data.turns.slice();
+    if(remove)turns.splice(index,1);
+    else{
+      const turn={user:body(req.user),assistant:body(req.assistant)};
+      if(!restorable(turn))return invalid;
+      turns[index]=turn;
+    }
+    return {turns:savedTurns(turns)};
+  }
+  const {id}=row;
+  if(remove)return {[id]:id==='previous'?'':null};
+  const text=body(req.text).trim();
+  if(id==='digest')return validSummary(text,policy)?{digest:{...data.digest,text}}:invalid;
+  if(id==='callSummary'){
+    const callSummary=readCallSummary({...data.callSummary,text});
+    return callSummary?{callSummary}:invalid;
+  }
+  return text&&text.length<=2000&&!looksSecret(text)&&restorable({user:'主动消息',assistant:text})?{previous:text}:invalid;
+}
+
+export function createMemoryEditor(policy){
+  const instance=randomBytes(16);
+  return function edit(data,req,generation,commit){
+    const {action,section,page=1,query=''}=req;
+    if(!['notes','turns','summaries'].includes(section)||!['list','save','add','delete'].includes(action)||
+       !Number.isSafeInteger(page)||page<1||!clean(query)||query.length>100)return invalid;
+    const revision=rows=>createHash('sha256').update(instance).update(JSON.stringify([generation,section,rows])).digest('hex');
+    let rows=rowsFor(data,section),stamp=revision(rows),focus='';
+    if(action!=='list'){
+      if(req.revision!==stamp)return {result:'conflict'};
+      const adding=action==='add';
+      const row=adding?null:rows.find(r=>r.id===req.id);
+      if(adding?section!=='notes'||req.id:!row)return invalid;
+      const change=update(data,req,row,policy);
+      if(change.result)return change;
+      const failure=commit(change);
+      if(failure)return {result:failure};
+      rows=rowsFor({...data,...change},section);stamp=revision(rows);
+      if(action!=='delete')focus=adding?rows[0].id:row.id;
+    }
+    const needle=fold(query.trim());
+    const matches=needle?rows.filter(r=>r.text?fold(r.text).includes(needle):
+      fold(r.user).includes(needle)||fold(r.assistant).includes(needle)):rows;
+    const pages=Math.max(1,Math.ceil(matches.length/pageSize)),index=matches.findIndex(r=>r.id===focus);
+    const current=index>=0?Math.floor(index/pageSize)+1:Math.min(page,pages);
+    return {result:'ok',section,revision:stamp,total:rows.length,filtered:matches.length,pages,page:current,
+      selected:index>=0?focus:'',items:matches.slice((current-1)*pageSize,current*pageSize)};
+  };
+}

@@ -13,6 +13,7 @@ Remove-Item -LiteralPath Env:ASTRA_VOICE_ONCE -ErrorAction SilentlyContinue
 $script:liveOnce=($env:ASTRA_LIVE_INVITE_ONCE -eq 'yes')
 Remove-Item -LiteralPath Env:ASTRA_LIVE_INVITE_ONCE -ErrorAction SilentlyContinue
 $script:callPhase='idle'
+$script:inviteUntil=0
 $script:callDesktop=$false
 $script:pendingDesktop=''
 $script:avatarRequestUntil=[datetime]::MinValue
@@ -63,6 +64,8 @@ foreach($node in ([xml]$markup).SelectNodes('//*[@Name]')){
     $part=$window.FindName($n)
     if($null -ne $part){Set-Variable -Name "ui$n" -Value $part}
 }
+# Load the fixed, packaged UI code the same way the launcher loads this panel.
+. ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'memory-editor.ps1'))))
 $artPath=Join-Path $localAssets 'astra-ns.jpg'
 if([IO.File]::Exists($artPath)){
     try {
@@ -116,6 +119,10 @@ function Show-AstraPanel {
 }
 function Hide-AstraPanel {
     if($script:quitting){return}
+    if($script:tab -eq 'Memory'){
+        Show-View 'Home'
+        if($script:tab -eq 'Memory'){return}
+    }
     $script:allowAutoOpen=$false
     Stop-VoiceSample
     $window.Hide()
@@ -129,7 +136,7 @@ $openItem.Add_Click({Show-AstraPanel})
 $liveItem.Add_Click({Show-View 'Live';Show-AstraPanel})
 $biliItem.Add_Click({Show-View 'Bili';Show-AstraPanel})
 $prefsItem.Add_Click({Show-View 'Settings';Show-AstraPanel})
-$exitItem.Add_Click({Exit-AstraPanel})
+$exitItem.Add_Click({if(Confirm-MemoryDiscard){Exit-AstraPanel}})
 $tray.Add_MouseClick({
     param($sender,$mouse)
     if($mouse.Button -eq [Windows.Forms.MouseButtons]::Left){Show-AstraPanel}
@@ -149,12 +156,12 @@ function Write-State([string]$phase) {
     $script:state=$phase
     try {
         $childPid=if($script:worker -and !$script:worker.HasExited){$script:worker.Id}else{0}
-        $record=@{phase=$phase;pid=$PID;bridgePid=$childPid;release=$releaseId;busy=[bool]($script:pendingUpdate -or $script:phoneAction);updated=[DateTime]::UtcNow.ToString('o');counts=$script:stats;callPhase=$script:callPhase;callDesktop=$script:callDesktop;callDelivery=$script:callDelivery;biliPhase=$script:biliPhase;biliSigned=$script:biliSigned;panel=$window.IsVisible;tray=$tray.Visible}
+        $record=@{phase=$phase;pid=$PID;bridgePid=$childPid;release=$releaseId;busy=[bool]($script:pendingUpdate -or $script:phoneAction -or $script:memoryDirty -or $script:memoryFlight);updated=[DateTime]::UtcNow.ToString('o');counts=$script:stats;callPhase=$script:callPhase;callDesktop=$script:callDesktop;callDelivery=$script:callDelivery;biliPhase=$script:biliPhase;biliSigned=$script:biliSigned;panel=$window.IsVisible;tray=$tray.Visible}
         [IO.File]::WriteAllText($info,($record | ConvertTo-Json -Compress),$utf8)
     } catch {}
 }
 $script:statNames='handled','bubbles','multiReply','webMode','searches','searchEngine','exaCalls','webCalls','calls','tokens','notes','turns','contextTurns','contextChars','contextWindow','contextTrigger','estimatedHistory','summaryTurns','compressions','lastInput','lastCached','lastWritten','lastTurns','lastMode','allInput','allCached','allWritten','temporary','summaryFailed','retrieval','hits','proactive','waiting','pushed','pushLimit','browsed','browseLimit','browseEnabled','result','code','browsePreference','voiceChoice','callMode','cameraMode','autoRecord','hasSilver','hasFrost','hasSugar','biliEnabled','biliSharing','biliReplies','biliComments','biliCount'
-$script:statNames+=@('callMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')
+$script:statNames+=@('callMinutes','inviteMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')
 $script:rvcStatNames=@('rvcModel','rvcIndex','rvcIndexRate','rvcPitch','rvcReady')
 $script:statNames+=$script:rvcStatNames
 $script:statNames+=@('qqVoice','qqVoiceReady','qqVoiceCaption','qqVoiceIssue','qqVoicePhase')
@@ -173,8 +180,14 @@ function Fit-Panel([double]$width,[double]$height){
     $uiCanvasRoot.LayoutTransform=[Windows.Media.ScaleTransform]::new($scale,$scale)
     $hero=[Math]::Min(238.0,[Math]::Max(140.0,[Math]::Floor($window.Height/$scale-478)))
     if($script:state -in @('qr','refresh')){$hero=[Math]::Min(165.0,$hero)}
-    $dense=$script:tab -in @('Live','LiveOptions','Settings')
+    $dense=$script:tab -in @('Live','LiveOptions','Settings','Memory')
     if($dense){$hero=[Math]::Min(140.0,$hero)}
+    if($script:tab -eq 'Memory'){
+        # Leave the page controls in view. The list and long messages scroll independently.
+        $heightForEditor=[Math]::Max(344.0,[Math]::Min(428.0,[Math]::Floor($window.Height/$scale-$hero-138)))
+        $uiMemoryView.Height=$heightForEditor
+        $uiMemoryReplyBox.Height=[Math]::Floor(($heightForEditor-246)/2)
+    }
     $uiHeroRow.Height=[Windows.GridLength]::new($hero)
     $chrome.CaptionHeight=$hero*$scale
     $compact=$window.Height/$scale -lt 620
@@ -203,7 +216,7 @@ $script:pendingValue=$null
 $script:queuedPreferences=[ordered]@{}
 $script:feedbackUntil=[datetime]::MinValue
 $script:hasReport=$false
-$script:timeInputs=@($uiCallMinutes,$uiTopicQuiet,$uiTopicInterval,$uiTopicCooldown)
+$script:timeInputs=@($uiCallMinutes,$uiInviteMinutes,$uiTopicQuiet,$uiTopicInterval,$uiTopicCooldown)
 $script:timeRanges=@{}
 $script:callPickers=@($uiTtsZh,$uiTtsJa)
 $script:rvcPickers=@($uiRvcModel,$uiRvcIndex)
@@ -232,19 +245,26 @@ function Clear-Feedback {
     $uiFooterText.Text=if($script:connected){'记忆已在本机加密保存'}else{'关闭窗口后继续在托盘运行'}
 }
 function Show-View([string]$name,[bool]$reset=$true){
+    if($name -eq 'Memory' -and !$script:connected){$name='Home'}
+    if($script:tab -eq 'Memory' -and $name -ne 'Memory'){
+        if(!(Confirm-MemoryDiscard)){$uiMemoryTab.IsChecked=$true;return}
+        Clear-MemoryView
+        Write-State $script:state
+    }
     if($name -eq 'Help' -and $script:tab -ne 'Help'){$script:back=$script:tab}
     if($name -ne 'LiveOptions' -and $script:sample){Stop-VoiceSample}
     $refit=$name -ne $script:tab
     $script:tab=$name
     if($refit){Fit-WorkArea}
     $uiHomeTab.IsChecked=$name -eq 'Home'
+    $uiMemoryTab.IsChecked=$name -eq 'Memory'
     $uiUsageTab.IsChecked=$name -eq 'Usage'
     $uiSettingsTab.IsChecked=$name -eq 'Settings'
     $uiLiveTab.IsChecked=$name -in @('Live','LiveOptions')
     $uiBiliTab.IsChecked=$name -eq 'Bili'
     $uiHelp.Foreground=if($name -eq 'Help'){'#6756BC'}else{'#536584'}
     $page=if(($name -eq 'Home' -or $name -eq 'Usage') -and !$script:connected){'Connect'}else{$name}
-    foreach($key in @('Home','Usage','Settings','Live','LiveOptions','Bili','Help','Connect')){
+    foreach($key in @('Home','Memory','Usage','Settings','Live','LiveOptions','Bili','Help','Connect')){
         $control=$window.FindName($key+'View')
         $control.Visibility=if($key -eq $page){'Visible'}else{'Collapsed'}
     }
@@ -253,6 +273,7 @@ function Show-View([string]$name,[bool]$reset=$true){
       ($script:state -eq 'answered' -and $script:stats.temporary) -or
       ($page -ne 'Connect' -and !$script:connected -and $name -ne 'Help')){'Visible'}else{'Collapsed'}
     if($reset){$uiViewport.ScrollToTop()}
+    if($name -eq 'Memory' -and $refit){Clear-Feedback;Open-MemorySection 'notes'}
     if($name -eq 'Settings' -and $reset){Read-AutoStart}
 }
 function Show-CallSection($section){
@@ -268,6 +289,7 @@ function Set-Available {
     $canEdit=$script:connected -and $script:hasReport -and (!$script:pendingUpdate -or $savingNumber) -and $script:state -notin $script:working
     foreach($control in $script:preferences){$control.IsEnabled=$canEdit}
     $uiTopicsEnabled.IsEnabled=$canEdit
+    $uiMemoryTab.IsEnabled=$script:connected -and $script:hasReport
     $uiOpenAvatarStudio.IsEnabled=$script:connected
     $uiEditAvatar.IsEnabled=$script:connected
     $uiTopicIdeas.IsEnabled=$canEdit
@@ -702,7 +724,7 @@ function Save-CallNumber($box){
     if($text -cnotmatch $digits -or ![int]::TryParse($text,[ref]$value) -or
        $value -lt $range.min -or $value -gt $range.max){
         $box.Text=[string]$old
-        $unit=if($range.unit){$range.unit}elseif($key -eq 'callMinutes'){'分钟'}else{'秒'}
+        $unit=if($range.unit){$range.unit}elseif($key -in @('callMinutes','inviteMinutes')){'分钟'}else{'秒'}
         $label=[Windows.Automation.AutomationProperties]::GetName($box)
         Show-Feedback "「$label」请填 $($range.min) 到 $($range.max) 的整数，已保留 $old $unit" $true
         return
@@ -1068,9 +1090,21 @@ function Update-LiveButtons {
     $uiLiveEnd.Visibility=if($busy){'Visible'}else{'Collapsed'}
     $uiLiveEnd.Content=if($script:callPhase -in @('connecting','active')){'挂断电话'}elseif($script:callDesktop){'取消通话'}else{'取消邀请'}
 }
-function Update-LiveView([string]$phase,$rows=$null,[bool]$desktop=$false,[bool]$video=$false){
+function Update-InviteClock {
+    if($script:callPhase -ne 'ready' -or !$script:inviteUntil){return}
+    $ms=$script:inviteUntil-[DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+    $s=[int][Math]::Ceiling([Math]::Max(0.0,[double]$ms)/1000)
+    $uiLiveLimit.Text=if($s -ge 3600){
+        '邀请剩余 {0:00}:{1:00}:{2:00}' -f [Math]::Floor($s/3600),([Math]::Floor($s/60)%60),($s%60)
+    }else{'邀请剩余 {0:00}:{1:00}' -f [Math]::Floor($s/60),($s%60)}
+}
+function Update-LiveView([string]$phase,$rows=$null,[bool]$desktop=$false,[bool]$video=$false,[long]$expiresAt=0){
     if($phase -notin @('idle','opening','ready','connecting','active','expired','ended','failed')){return}
+    if($phase -eq 'opening'){$script:activeLimit=$script:stats.callMinutes}
     $script:callPhase=$phase
+    $script:inviteUntil=if($phase -eq 'ready'){$expiresAt}else{0}
+    if($script:activeLimit){$uiLiveLimit.Text="最长 $($script:activeLimit) 分钟"}
+    Update-InviteClock
     $busy=$phase -in @('opening','ready','connecting','active')
     $script:callDesktop=$desktop -and $busy
     if(!$busy){$script:pendingDesktop=''}
@@ -1100,7 +1134,7 @@ function Update-LiveView([string]$phase,$rows=$null,[bool]$desktop=$false,[bool]
         }
         'connecting' {'正在建立实时语音连接。接通后就可以说话了。'}
         'active' {if($desktop){'切到后台仍在通话。可在浏览器中关闭镜头、停止共享或挂断。'}else{"可在手机上开关镜头、静音、看字幕或挂断。`n切到后台仍在通话，手机系统可能暂停镜头或录制。"}}
-        'expired' {if($desktop){'超过 5 分钟未开始，请重新选择语音或视频通话。'}else{'超过 5 分钟未接听，临时链接和二维码已经失效。可以重新生成。'}}
+        'expired' {if($desktop){'通话页已过期，请重新选择语音或视频通话。'}else{'这次的链接和二维码已过期，可以重新生成。'}}
         'ended' {if($desktop -and $script:launchFailed){'请检查 Windows 的默认浏览器设置，然后重新拨打。'}else{'想再聊一会儿，选语音或视频通话就好。手机也可以扫码接听。'}}
         'failed' {if($desktop){'请检查浏览器权限、网络和 API 额度，再试一次。'}else{'手机临时网址可能暂时无法访问。也可以在这台电脑上直接通话。'}}
         default {"语音和视频会在电脑浏览器中打开。`n想用手机，可以扫码或在 QQ 里说「打个电话」。"}
@@ -1109,7 +1143,7 @@ function Update-LiveView([string]$phase,$rows=$null,[bool]$desktop=$false,[bool]
         Paint-QR $rows $true
         $uiLivePicture.Visibility='Collapsed'
     }
-    if($desktop -and $phase -eq 'ready'){$uiLiveArtHint.Text='请在 5 分钟内开始'}
+    if($desktop -and $phase -eq 'ready'){$uiLiveArtHint.Text='请在倒计时结束前开始'}
     if($phase -eq 'active'){$uiLiveArtHint.Text='通话中'}
     if(!$desktop -and $phase -eq 'opening'){$uiLiveArtHint.Text='正在确认公网连接'}
     Update-LiveButtons
@@ -1209,6 +1243,7 @@ function Receive-Bili($item){
 }
 function Receive-State($item) {
     $phase=$item.type
+    if($phase -eq 'memoryResult'){Receive-MemoryResult $item;return}
     if($phase -eq 'phoneTunnel'){Receive-PhoneSettings $item;return}
     if($phase -eq 'avatarStudio'){
         if([datetime]::UtcNow -gt $script:avatarRequestUntil){return}
@@ -1258,7 +1293,7 @@ function Receive-State($item) {
     }
     if($phase -eq 'liveStatus'){
         $desktop=$item.desktop -eq $true
-        Update-LiveView $item.phase $item.matrix $desktop ([bool]$item.video)
+        Update-LiveView $item.phase $item.matrix $desktop ([bool]$item.video) ([long]$item.expiresAt)
         if(!$desktop -and $item.fixed){
             $uiLiveBadge.Text='手机通话 · 固定隧道'
             if($item.phase -eq 'opening'){$uiLiveHint.Text='正在确认固定域名可以接听。邀请会从准备好时开始计时。'}
@@ -1315,7 +1350,7 @@ function Receive-State($item) {
         elseif($script:pendingName -eq 'cameraMode'){Show-Feedback '镜头设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -eq 'autoRecord'){Show-Feedback '录制设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -in $script:rvcStatNames){Show-Feedback '变声设置已保存，下次新建通话时生效'}
-        elseif($script:pendingName -in @('callMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')){Show-Feedback '通话设置已保存，下次拨打时生效'}
+        elseif($script:pendingName -in @('callMinutes','inviteMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')){Show-Feedback '通话设置已保存，下次拨打时生效'}
         else{Show-Feedback '设置已保存，下一条消息生效'}
         $script:pendingName=''
         $script:pendingValue=$null
@@ -1390,6 +1425,7 @@ function Receive-State($item) {
     }
 }
 function Stop-Bridge {
+   if($script:tab -eq 'Memory'){Clear-MemoryView;Show-View 'Home'}
    $script:phoneAction=''
    $script:phoneMenu=$null
    $uiPhoneToken.Clear()
@@ -1482,16 +1518,21 @@ $timer=New-Object Windows.Threading.DispatcherTimer
 $timer.Interval=[TimeSpan]::FromMilliseconds(180)
 $timer.Add_Tick({
     try{
+       Update-InviteClock
        if($script:sample -and [datetime]::UtcNow -ge $script:sampleUntil){Stop-VoiceSample}
        if($showRequest.WaitOne(0)){Show-AstraPanel}
        if($releaseStop.WaitOne(0)){
            # Recheck inside the UI thread in case a call began since the CLI checked.
            if($script:state -notin $script:working -and !$script:pendingUpdate -and !$script:phoneAction -and
+              !$script:memoryDirty -and !$script:memoryFlight -and
               $script:callPhase -notin @('opening','ready','connecting','active') -and
               $script:biliPhase -notin @('qr','checking','scanned','opening')){
                Exit-AstraPanel
                return
            }
+       }
+       if($script:memoryFlight -and [datetime]::UtcNow -gt $script:memoryFlight.until){
+           Receive-MemoryResult @{request=$script:memoryFlight.request;result='timeout'}
        }
        if($script:pendingUpdate -and [datetime]::UtcNow -gt $script:pendingUpdate){Reject-Update 'timeout'}
        if($script:feedbackUntil -ne [datetime]::MinValue -and [datetime]::UtcNow -gt $script:feedbackUntil){Clear-Feedback}
@@ -1510,6 +1551,7 @@ $timer.Add_Tick({
 })
 $uiHomeTab.Add_Checked({if($script:tab -ne 'Home'){Show-View 'Home'}})
 $uiSettingsTab.Add_Checked({if($script:tab -ne 'Settings'){Show-View 'Settings'}})
+$uiMemoryTab.Add_Checked({if($script:tab -ne 'Memory'){Show-View 'Memory'}})
 $uiUsageTab.Add_Checked({if($script:tab -ne 'Usage'){Show-View 'Usage'}})
 $uiBiliTab.Add_Checked({if($script:tab -ne 'Bili'){Show-View 'Bili'}})
 $uiBiliEnable.Add_Click({Send-Preference 'biliEnabled' ([bool]$uiBiliEnable.IsChecked)})
@@ -1684,10 +1726,10 @@ function Confirm-Interrupt {
 function Request-Rebind {
     if((Test-Path -LiteralPath $vault) -and [Windows.MessageBox]::Show($window,'将断开当前机器人。扫码成功后，本地会保存新的绑定。要继续吗？','重新扫码','YesNo','Question','No') -ne 'Yes'){return}
     Show-View 'Home'
-    Invoke-Start $true
+    if($script:tab -eq 'Home'){Invoke-Start $true}
 }
-$uiQuit.Add_Click({if(Confirm-Interrupt){Exit-AstraPanel}})
-$uiReconnect.Add_Click({if(Confirm-Interrupt){Show-View 'Home';Invoke-Start $false}})
+$uiQuit.Add_Click({if((Confirm-Interrupt) -and (Confirm-MemoryDiscard)){Exit-AstraPanel}})
+$uiReconnect.Add_Click({if(Confirm-Interrupt){Show-View 'Home';if($script:tab -eq 'Home'){Invoke-Start $false}}})
 $uiRebind.Add_Click({Request-Rebind})
 $uiRepair.Add_Click({Request-Rebind})
 Fit-WorkArea

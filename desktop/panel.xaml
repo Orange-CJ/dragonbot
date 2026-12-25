@@ -85,7 +85,7 @@
       <Setter Property="Foreground" Value="#57647F"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
       <Setter Property="FontSize" Value="14"/>
-      <Setter Property="Margin" Value="0,0,26,0"/>
+      <Setter Property="Margin" Value="0,0,12,0"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="RadioButton">
@@ -179,6 +179,7 @@
             </Border>
             <ControlTemplate.Triggers>
               <Trigger Property="Tag" Value="callMinutes"><Setter TargetName="Unit" Property="Text" Value="分钟"/></Trigger>
+              <Trigger Property="Tag" Value="inviteMinutes"><Setter TargetName="Unit" Property="Text" Value="分钟"/></Trigger>
               <Trigger Property="Tag" Value="rvcIndexRate"><Setter TargetName="Unit" Property="Text" Value="%"/></Trigger>
               <Trigger Property="Tag" Value="rvcPitch"><Setter TargetName="Unit" Property="Text" Value="半音"/></Trigger>
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Field" Property="BorderBrush" Value="#B9AFE7"/></Trigger>
@@ -374,6 +375,7 @@
     <Border Background="White" Grid.Row="1" BorderThickness="0,0,0,1" BorderBrush="#DFE5F0">
       <DockPanel Margin="24,0,16,0" LastChildFill="False">
         <RadioButton Name="HomeTab" Style="{StaticResource PageTab}" GroupName="Pages" AutomationProperties.Name="概览" IsChecked="True"><StackPanel Orientation="Horizontal"><Viewbox Width="17" Height="17" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M3 4 Q3 3 4 3 H9 Q10 3 10 4 V9 Q10 10 9 10 H4 Q3 10 3 9 Z M14 4 Q14 3 15 3 H20 Q21 3 21 4 V9 Q21 10 20 10 H15 Q14 10 14 9 Z M3 15 Q3 14 4 14 H9 Q10 14 10 15 V20 Q10 21 9 21 H4 Q3 21 3 20 Z M14 15 Q14 14 15 14 H20 Q21 14 21 15 V20 Q21 21 20 21 H15 Q14 21 14 20 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="概览"/></StackPanel></RadioButton>
+        <RadioButton Name="MemoryTab" Style="{StaticResource PageTab}" GroupName="Pages" AutomationProperties.Name="记忆"><StackPanel Orientation="Horizontal"><Viewbox Width="18" Height="18" Margin="0,0,6,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M5 3 H19 Q21 3 21 5 V19 Q21 21 19 21 H5 Q3 21 3 19 V5 Q3 3 5 3 Z M8 3 V21 M12 8 H17 M12 12 H15" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="记忆"/></StackPanel></RadioButton>
         <RadioButton Name="UsageTab" Style="{StaticResource PageTab}" GroupName="Pages" AutomationProperties.Name="用量统计" ><StackPanel Orientation="Horizontal"><Viewbox Width="17" Height="17" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M3 20 H21 M5 16 V11 M12 16 V4 M19 16 V8" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="用量统计"/></StackPanel></RadioButton>
         <RadioButton Name="SettingsTab" Style="{StaticResource PageTab}" GroupName="Pages" AutomationProperties.Name="偏好设置" ><StackPanel Orientation="Horizontal"><Viewbox Width="17" Height="17" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M3 7 H7 M13 7 H21 M3 17 H12 M18 17 H21 M13 7 A3 3 0 1 1 7 7 A3 3 0 1 1 13 7 M18 17 A3 3 0 1 1 12 17 A3 3 0 1 1 18 17" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="偏好设置"/></StackPanel></RadioButton>
         <RadioButton Name="LiveTab" Style="{StaticResource PageTab}" GroupName="Pages" Margin="0,0,5,0" AutomationProperties.Name="通话中心" ><StackPanel Orientation="Horizontal"><Viewbox Width="17" Height="17" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M5 3 H8 L10 8 L7.5 10.5 Q9.5 14.5 13.5 16.5 L16 14 L21 16 V19 Q21 21 19 21 C11 21 3 13 3 5 Q3 3 5 3 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="通话中心"/></StackPanel></RadioButton>
@@ -507,6 +509,131 @@
             </StackPanel>
           </Border>
         </StackPanel>
+        <Grid Name="MemoryView" Height="428" Visibility="Collapsed">
+          <Grid.Resources>
+            <Style x:Key="MemoryField" TargetType="TextBox">
+              <Setter Property="AcceptsReturn" Value="True"/>
+              <Setter Property="TextWrapping" Value="Wrap"/>
+              <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+              <Setter Property="Padding" Value="9,7"/>
+              <Setter Property="BorderThickness" Value="0"/>
+              <Setter Property="Background" Value="Transparent"/>
+              <Setter Property="Foreground" Value="#27283F"/>
+              <Setter Property="CaretBrush" Value="#6756BC"/>
+              <Setter Property="SelectionBrush" Value="#B8ABFF"/>
+            </Style>
+            <Style x:Key="MemoryBox" TargetType="Border">
+              <Setter Property="BorderBrush" Value="#DFDFED"/>
+              <Setter Property="BorderThickness" Value="1"/>
+              <Setter Property="CornerRadius" Value="8"/>
+              <Setter Property="Background" Value="#FBFBFE"/>
+              <Style.Triggers>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                  <Setter Property="BorderBrush" Value="#9484DE"/>
+                  <Setter Property="Background" Value="White"/>
+                </Trigger>
+              </Style.Triggers>
+            </Style>
+          </Grid.Resources>
+          <Grid.RowDefinitions><RowDefinition Height="46"/><RowDefinition/></Grid.RowDefinitions>
+          <DockPanel Name="MemoryToolbar" VerticalAlignment="Top" LastChildFill="True">
+            <Border Background="#EAEAF3" CornerRadius="10" Padding="3">
+              <StackPanel Orientation="Horizontal">
+                <RadioButton Name="MemoryNotes" Style="{StaticResource Pill}" GroupName="MemorySection" Content="长期记忆" IsChecked="True"/>
+                <RadioButton Name="MemoryTurns" Style="{StaticResource Pill}" GroupName="MemorySection" Content="近期对话"/>
+                <RadioButton Name="MemorySummaries" Style="{StaticResource Pill}" GroupName="MemorySection" Content="摘要"/>
+              </StackPanel>
+            </Border>
+            <Button Name="MemoryAdd" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="＋ 新增" Padding="12,5" Foreground="#6756BC" Margin="8,0,0,0"/>
+            <Button Name="MemoryRefresh" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="刷新" ToolTip="清除搜索，读取最新记忆" Padding="12,5" Margin="8,0,0,0"/>
+            <Border Style="{StaticResource MemoryBox}" Background="White" Margin="14,0,0,0">
+              <DockPanel>
+                <Button Name="MemoryFind" DockPanel.Dock="Right" Style="{StaticResource Plain}" Content="搜索" Foreground="#6756BC" Padding="10,2"/>
+                <Grid>
+                  <TextBlock Name="MemoryPrompt" Text="搜索当前分类" Margin="10,0" Foreground="#82849B" FontSize="13" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                  <TextBox Name="MemoryQuery" AutomationProperties.Name="搜索当前分类" Style="{StaticResource MemoryField}" Padding="8,0" MaxLength="100" VerticalContentAlignment="Center" AcceptsReturn="False" TextWrapping="NoWrap" VerticalScrollBarVisibility="Disabled" FontSize="13"/>
+                </Grid>
+              </DockPanel>
+            </Border>
+          </DockPanel>
+          <Border Grid.Row="1" Style="{StaticResource Card}">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="244"/><ColumnDefinition Width="1"/><ColumnDefinition/></Grid.ColumnDefinitions>
+              <Grid Margin="9,0">
+                <Grid.RowDefinitions><RowDefinition Height="41"/><RowDefinition/><RowDefinition Height="43"/></Grid.RowDefinitions>
+                <TextBlock Name="MemoryCount" Margin="9,0" Style="{StaticResource Small}" VerticalAlignment="Center"/>
+                <ListBox Name="MemoryList" Grid.Row="1" BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto" AutomationProperties.Name="记忆列表">
+                  <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                      <Setter Property="Cursor" Value="Hand"/>
+                      <Setter Property="Template">
+                        <Setter.Value>
+                          <ControlTemplate TargetType="ListBoxItem">
+                            <Border x:Name="Cell" CornerRadius="8" Background="Transparent" Height="47" Padding="10,4" Margin="0,0,0,2">
+                              <ContentPresenter/>
+                            </Border>
+                            <ControlTemplate.Triggers>
+                              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Cell" Property="Background" Value="#F7F7FB"/></Trigger>
+                              <Trigger Property="IsSelected" Value="True"><Setter TargetName="Cell" Property="Background" Value="#EEEBFF"/></Trigger>
+                            </ControlTemplate.Triggers>
+                          </ControlTemplate>
+                        </Setter.Value>
+                      </Setter>
+                    </Style>
+                  </ListBox.ItemContainerStyle>
+                  <ListBox.ItemTemplate>
+                    <DataTemplate>
+                      <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" Foreground="#72679E" FontSize="11.5"/>
+                        <TextBlock Text="{Binding Preview}" TextTrimming="CharacterEllipsis" Foreground="#30314B" FontSize="13" Margin="0,2,0,0"/>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+                <DockPanel Grid.Row="2" VerticalAlignment="Center">
+                  <Button Name="MemoryBack" Style="{StaticResource Plain}" Content="上一页" Padding="9,5"/>
+                  <Button Name="MemoryNext" Style="{StaticResource Plain}" Content="下一页" DockPanel.Dock="Right" Padding="9,5"/>
+                  <TextBlock Name="MemoryPage" Style="{StaticResource Small}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </DockPanel>
+              </Grid>
+              <Border Grid.Column="1" Background="#EBEBF4" Margin="0,14"/>
+              <StackPanel Grid.Column="2" Name="MemoryEmpty" Margin="28" VerticalAlignment="Center">
+                <TextBlock Name="MemoryEmptyTitle" HorizontalAlignment="Center" Style="{StaticResource Label}"/>
+                <TextBlock Name="MemoryEmptyText" TextAlignment="Center" Style="{StaticResource Small}" Margin="0,10,0,0"/>
+              </StackPanel>
+              <Grid Grid.Column="2" Name="MemoryDetail" Margin="20,14,20,16" Visibility="Collapsed">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="30"/><RowDefinition Height="29"/><RowDefinition/>
+                  <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="46"/><RowDefinition Height="35"/>
+                </Grid.RowDefinitions>
+                <DockPanel>
+                  <CheckBox Name="MemoryPinned" Content="固定记忆" VerticalAlignment="Center" FontSize="13" Foreground="#6756BC" DockPanel.Dock="Right" ToolTip="固定后，Astra 不会自动改写这一条。"/>
+                  <TextBlock Name="MemoryTitle" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                </DockPanel>
+                <DockPanel Grid.Row="1">
+                  <TextBlock Name="MemoryLength" Style="{StaticResource Small}" VerticalAlignment="Center" DockPanel.Dock="Right"/>
+                  <TextBlock Name="MemoryCaption" Style="{StaticResource Small}" VerticalAlignment="Center"/>
+                </DockPanel>
+                <Border Grid.Row="2" Style="{StaticResource MemoryBox}">
+                  <TextBox Name="MemoryText" Style="{StaticResource MemoryField}" AutomationProperties.Name="记忆正文或你的原话"/>
+                </Border>
+                <DockPanel Grid.Row="3" Name="MemoryReplyLabel" Height="29">
+                  <TextBlock Name="MemoryReplyLength" Style="{StaticResource Small}" VerticalAlignment="Center" DockPanel.Dock="Right"/>
+                  <TextBlock Text="Astra" Style="{StaticResource Small}" VerticalAlignment="Center"/>
+                </DockPanel>
+                <Border Name="MemoryReplyBox" Grid.Row="4" Style="{StaticResource MemoryBox}" Height="91">
+                  <TextBox Name="MemoryReply" Style="{StaticResource MemoryField}" AutomationProperties.Name="Astra 的原话"/>
+                </Border>
+                <TextBlock Name="MemoryHint" Grid.Row="5" FontSize="12" Style="{StaticResource Small}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                <DockPanel Grid.Row="6" LastChildFill="False">
+                  <Button Name="MemoryDelete" Style="{StaticResource Plain}" Content="删除" Foreground="#BB4A56" Padding="4,5"/>
+                  <Button Name="MemorySave" Style="{StaticResource Primary}" Content="保存" Padding="23,4" DockPanel.Dock="Right"/>
+                  <Button Name="MemoryUndo" Style="{StaticResource Plain}" Content="还原" Margin="0,0,10,0" DockPanel.Dock="Right"/>
+                </DockPanel>
+              </Grid>
+            </Grid>
+          </Border>
+        </Grid>
         <StackPanel Name="UsageView" Visibility="Collapsed">
           <Border Style="{StaticResource Card}" Padding="19,14">
             <StackPanel>
@@ -781,9 +908,9 @@
           <Border Style="{StaticResource Card}" Padding="20,17,20,12">
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="14"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="14"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
               <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="86"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <TextBlock Text="最长通话" Style="{StaticResource Label}" VerticalAlignment="Center"/>
                 <TextBox Grid.Column="1" Name="CallMinutes" Tag="callMinutes" Style="{StaticResource CallNumber}" AutomationProperties.Name="最长通话时间" ToolTip="电脑和手机通话共用。到时间后自动挂断，最后一分钟显示倒计时。"/>
               </Grid>
@@ -798,7 +925,7 @@
                 </Border>
               </Grid>
               <Grid Grid.Row="2">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="86"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <TextBlock Text="手机镜头" Style="{StaticResource Label}" VerticalAlignment="Center" ToolTip="手机接听时是否自动打开前置摄像头"/>
                 <Border Grid.Column="1" CornerRadius="9" Padding="3" Background="#F1F0F7">
                   <Grid>
@@ -821,7 +948,13 @@
                   </Grid>
                 </Border>
               </Grid>
-              <TextBlock Grid.Row="3" Grid.ColumnSpan="3" Style="{StaticResource Small}" Margin="0,11,0,0" TextWrapping="Wrap"
+              <Grid Grid.Row="3" Margin="0,14,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="86"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <TextBlock Text="邀请有效期" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <TextBox Grid.Column="1" Name="InviteMinutes" Tag="inviteMinutes" Style="{StaticResource CallNumber}" AutomationProperties.Name="通话邀请有效期" ToolTip="1–1440 分钟，最多 1 天。新邀请准备好后开始计时，不改变通话时长。"/>
+              </Grid>
+              <TextBlock Grid.Column="2" Grid.Row="3" Margin="0,14,0,0" Style="{StaticResource Small}" VerticalAlignment="Center" TextWrapping="Wrap" Text="最长 1 天。链接和二维码同时过期。"/>
+              <TextBlock Grid.Row="4" Grid.ColumnSpan="3" Style="{StaticResource Small}" Margin="0,11,0,0" TextWrapping="Wrap"
                          Text="切到后台后，通话、已分享的画面和录制会继续。电脑录横屏，手机录竖屏。"/>
             </Grid>
           </Border>

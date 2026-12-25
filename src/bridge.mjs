@@ -29,7 +29,7 @@ const emit=(type,extra={})=>process.stdout.write(JSON.stringify({type,...extra})
 const key=process.env.OPENAI_API_KEY;
 delete process.env.OPENAI_API_KEY;
 const recall=createRecall();
-let bot, endScan, configure, localCall, localBili, disconnect, refreshRvc, active=false, memoryKey, testOnce=false, liveOnce=false;
+let bot, endScan, configure, editMemory, localCall, localBili, disconnect, refreshRvc, active=false, memoryKey, testOnce=false, liveOnce=false;
 const folder=join(process.env.LOCALAPPDATA,'AstraQQ');
 let studio,phone;
 const input=createInterface({input:process.stdin,terminal:false});
@@ -80,14 +80,14 @@ function connect(login){
   void phone.handle({action:'read'});
   const dialogue=createDialogue({bili,voiceReplies,rvc,canConvert,ttsVoices:ttsVoices.map(({id,language})=>({id,language})),
     owner:login.userOpenid,recall,silverVoice:readSilver(folder),frostVoice:readFrost(folder),sugarVoice:readSugar(folder),
-    voiceFactory:hooks=>calls=createCalls({key,...hooks,phoneRoute:phone.route,prewarm:true,onStatus:(phase,url,local)=>{
+    voiceFactory:hooks=>calls=createCalls({key,...hooks,phoneRoute:phone.route,prewarm:true,onStatus:(phase,url,local,expiresAt)=>{
       if(phase==='opening')voiceReplies.call(true);
       if(['ended','expired','failed'].includes(phase))voiceReplies.call(false);
       // Only the panel's private pipe receives the loopback capability.
       if(local?.desktop)emit('liveStatus',{phase,desktop:true,video:local.video,
-        ...(local.portUnavailable?{portUnavailable:true}:{}),...(url?{localUrl:url}:{})});
+        ...(local.portUnavailable?{portUnavailable:true}:{}),...(url?{localUrl:url,expiresAt}:{})});
       else emit('liveStatus',{phase,...(local?.fixed?{fixed:true,phoneIssue:local.phoneIssue}:{}),
-        ...(url?{matrix:matrixOf(url)}:{})});
+        ...(url?{matrix:matrixOf(url),expiresAt}:{})});
     }}),
     setOwner:id=>{login.userOpenid=id;emit('vault',{login});},
     send:(target,txt,seq)=>sendQQ(bot,target,txt,seq),
@@ -103,6 +103,7 @@ function connect(login){
     publishSources:items=>emit('sources',{items}),report:emit
   });
   configure=dialogue.configure;
+  editMemory=dialogue.editMemory;
   refreshRvc=dialogue.refreshRvc;
   localCall=dialogue.localCall;
   localBili=dialogue.localBili;
@@ -131,9 +132,19 @@ function connect(login){
 }
 input.on('line',async line=>{
   if(active){
-    if(line.length>8192)return;
+    // The panel escapes Unicode on stdin. Allow one full exchange only on the
+    // private memory channel; other controls keep their original bounds.
+    if(line.length>100000)return;
     let item;
     try{item=JSON.parse(line);}catch{return;}
+    if(item?.type==='memory'){
+      if(!Number.isSafeInteger(item.request)||item.request<1)return;
+      let response;
+      try{response=editMemory?.(item)??{result:'offline'};}catch{response={result:'error'};}
+      emit('memoryResult',{request:item.request,...response});
+      return;
+    }
+    if(line.length>8192)return;
     if(item?.type==='phoneTunnel'){
       if(phone)await phone.handle(item);
       else emit('phoneTunnel',{result:'offline'});

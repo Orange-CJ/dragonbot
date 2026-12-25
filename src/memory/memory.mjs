@@ -54,7 +54,7 @@ function hobbyNote(input){
   if(!match||uncertain.test(quote)||!/\p{L}/u.test(match[1]))return [];
   return [{text:quote.slice(1),quote,replace:0}];
 }
-const noteKey=s=>compact(s).normalize('NFKC').replace(/[。.!]+$/u,'')
+export const noteKey=s=>compact(s).normalize('NFKC').replace(/[。.!]+$/u,'')
   .replace(/^(?:用户|我)(?=(?:最近|平时|一直|很|最|特别|喜欢|不喜欢|这阵子|这段时间))/u,'');
 export function learn(data,input,result,ms,selected=[]){
   const source=compact(input);

@@ -12,7 +12,7 @@ import {tunnelLifetime} from '../../src/calls/live-tunnel.mjs';
 import {createCalls} from '../../src/calls/live.mjs';
 
 const voices=[{id:'iro'},{id:'alto'},{id:'luna'}];
-const prefs={callMinutes:37,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,topicIdeas:true,ttsZh:'alto',ttsJa:'luna'};
+const prefs={callMinutes:37,inviteMinutes:13,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,topicIdeas:true,ttsZh:'alto',ttsJa:'luna'};
 function sandbox(t){
   const folder=mkdtempSync(join(tmpdir(),'astra-calls-'));
   t.after(()=>rmSync(folder,{recursive:true,force:true}));
@@ -21,7 +21,7 @@ function sandbox(t){
 test('Call times accept all whole values in their range, with no implicit text or numeric conversions',()=>{
   assert.deepEqual(callOptions(),defaults);
   assert.deepEqual(callOptions({...prefs,ttsZh:'removed'},voices),{...prefs,ttsZh:'iro'});
-  assert.deepEqual(callRanges,{callMinutes:{min:1,max:60},topicQuiet:{min:3,max:60},
+  assert.deepEqual(callRanges,{callMinutes:{min:1,max:60},inviteMinutes:{min:1,max:1440},topicQuiet:{min:3,max:60},
     topicInterval:{min:15,max:300},topicCooldown:{min:0,max:600}});
   for(const [name,{min,max}] of Object.entries(callRanges)){
     for(let value=min;value<=max;value++)assert(acceptsCallOption(name,value));
@@ -55,6 +55,11 @@ test('Call times accept all whole values in their range, with no implicit text o
   assert.equal(tunnelLifetime(),26*60000);
   assert.equal(tunnelLifetime(60*60000),71*60000);
   assert.equal(tunnelLifetime(9000000),26*60000);
+  assert.equal(tunnelLifetime(60*60000,60*60000),126*60000);
+  assert.equal(tunnelLifetime(60*60000,1440*60000),1506*60000);
+  assert.equal(tunnelLifetime(60*60000,1441*60000),71*60000);
+  assert.equal(tunnelLifetime(60000,60000),8*60000);
+  assert.equal(tunnelLifetime(60000,Infinity),12*60000);
 });
 
 test('Call settings persist by owner, survive cold starts, and stay out of prompts, messages and failed writes',async t=>{
@@ -169,7 +174,7 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
     const data=await post('check',{callMinutes:60,topicCooldown:0,stopOnHide:true});
     assert(!Object.hasOwn(data,'stopOnHide'));
     assert.equal(data.duration,37*60000);
-    assert.equal(data.remaining,5*60000);
+    assert.equal(data.remaining,13*60000);
     assert.deepEqual(data.topics,topicPolicy(prefs,data.duration));
     assert.doesNotMatch(JSON.stringify(data),/alto|luna|sha256|ttsZh|ttsJa/);
     assert.equal(tunnelMs,desktop?undefined:data.duration);
@@ -198,6 +203,7 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
     const fresh=await second('check',{stopOnHide:false,topicIdeas:true});
     assert.equal(fresh.topics.ideas,false);
     assert.equal(fresh.duration,300000);
+    assert.equal(fresh.remaining,5*60000);
     assert(!Object.hasOwn(fresh,'stopOnHide'));
     assert.deepEqual(spawned.at(-1),['zh','iro',true]);
   });

@@ -9,6 +9,7 @@ import {browseTopics,browseQuery,reserveLookup,shareKey} from '../search/discove
 import {model} from './model.mjs';
 import {ExaError} from '../search/exa.mjs';
 import {createContext,readDigest,tailStart} from '../memory/context.mjs';
+import {createMemoryEditor} from '../memory/editor.mjs';
 import {callTurns,callTicket,recoverCall,readCallSummary,prepareCallReview,applyCallReview} from '../memory/call-review.mjs';
 import {clearFollowUps,dueFollowUp,pruneFollowUps,removeFollowUp,restoreFollowUps} from '../memory/follow-ups.mjs';
 import {webPlan,webMode,webSummary,searchEngine,engineName,groundExa,wantsCitation,wantsDetail,casualReply,repeatSources,validateQuery,unsafeSearch,noSources,rejectedLink,voicedSearch} from '../search/web.mjs';
@@ -31,6 +32,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
   const seen=new Set(),recent=[];
   const pin=owner?'':String(randomInt(10000000,100000000));
   const memory=createContext({count,summarize,policy:contextPolicy,now});
+  const editor=createMemoryEditor(contextPolicy);
   // A call is tied to the bound owner. Voice requests have no send, command
   // or settings endpoint. Only a fresh, filtered QQ snapshot seeds a call.
   let privacyVersion=0,callQuestion=null;
@@ -272,7 +274,9 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
     await notice;
     if(!allowed()||voice.phase!=='ready'||voice.desktop||!url?.startsWith('https://'))return;
     try{
-      const invitation=inviteText(url,accelerated,cameraOn(callPreferences().cameraMode,video));
+      const remaining=voice.inviteRemaining;
+      if(remaining===0)return;
+      const invitation=inviteText(url,accelerated,cameraOn(callPreferences().cameraMode,video),remaining);
       if(msg)await passive(invitation);
       else await send({scope:'c2c',targetId:owner},invitation);
       report('liveDelivery',{delivery:'sent'});
@@ -359,6 +363,28 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
     if(fault)return false;
     try{recall.prune(next);next.turns=savedTurns(session);storage?.save(next);data=next;return true;}
     catch{fault=true;state('memoryError');return false;}
+  }
+  // Read the last saved snapshot. Commit synchronously only when no task can
+  // still publish a reply or a review based on the previous conversation.
+  function editMemory(req){
+    if(!canCall()||!storage)return {result:'offline'};
+    return editor(data,req,generation,change=>{
+      if(pending||busy)return 'busy';
+      if(data.pendingCalls?.length)return 'review';
+      if(['connecting','active'].includes(voice?.phase))return 'calling';
+      const next={...data,...change};
+      try{
+        if(change.notes)recall.prune(next);
+        storage.save(next);
+      }catch{return 'storage';}
+      data=next;lastHits=0;privacyVersion++;
+      if(!change.notes){
+        if(change.turns)session=change.turns.slice();
+        callQuestion=null;lastLinks=[];publishSources([]);
+        memory.reset();
+      }
+      state('online');
+    });
   }
   // Local UI has a fixed set of options, never a text/owner-message endpoint.
   // Share the QQ command semantics without sending a reply or delaying outreach.
@@ -967,5 +993,5 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,voiceRepli
       await outbound;
     }finally{outbound=null;busy=false;}
   }
-  return {ready,handle,tick,disconnect,configure,localCall,localBili,publicTick,inviteOwnerOnce,refreshRvc};
+  return {ready,handle,tick,disconnect,configure,editMemory,localCall,localBili,publicTick,inviteOwnerOnce,refreshRvc};
 }

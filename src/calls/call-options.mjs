@@ -1,14 +1,17 @@
 // Personal voice files, paths and hashes stay on the PC.
 export const callRanges=Object.freeze({
   callMinutes:Object.freeze({min:1,max:60}),
+  inviteMinutes:Object.freeze({min:1,max:1440}),
   topicQuiet:Object.freeze({min:3,max:60}),
   topicInterval:Object.freeze({min:15,max:300}),
   topicCooldown:Object.freeze({min:0,max:600})
 });
 export const defaults=Object.freeze({
-  callMinutes:15,topicsEnabled:true,topicIdeas:false,topicQuiet:6,topicInterval:30,topicCooldown:30,
+  callMinutes:15,inviteMinutes:5,topicsEnabled:true,topicIdeas:false,topicQuiet:6,topicInterval:30,topicCooldown:30,
   ttsZh:'iro',ttsJa:'iro'
 });
+export const defaultInviteMs=defaults.inviteMinutes*60000;
+export const maxInviteMs=callRanges.inviteMinutes.max*60000;
 export const defaultDuration=defaults.callMinutes*60000;
 export const longestDuration=callRanges.callMinutes.max*60000;
 
