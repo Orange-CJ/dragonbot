@@ -4,6 +4,29 @@
   padding:4px 12px;border-radius:24px;border:1px solid #dfddff38;color:#ebeaff;background:#dcdaff0c;
   margin:0 10px 0 auto;white-space:nowrap}
 #appearance:hover{background:#eceaff22}
+#changeShot{display:flex;align-items:center;gap:5px;min-height:34px;font-size:14px;letter-spacing:.04em;
+  padding:4px 12px;border-radius:24px;border:1px solid #dfddff38;color:#ebeaff;background:#dcdaff0c;
+  margin:0 8px 0 auto;white-space:nowrap}
+#changeShot[hidden],body:not([data-mode=ready],[data-mode=active]) #changeShot{display:none}
+#changeShot[aria-pressed=true]{background:#aca0ee26;border-color:#c0bafa66}
+#changeShot:hover{background:#eceaff22}
+#changeShot svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.65;stroke-linecap:round}
+#changeShot:not([hidden])+#appearance{margin-left:0}
+body[data-full-body] #dragon{mask-image:none}
+body[data-avatar][data-full-body] main .sky h1{margin-top:0}
+body[data-full-body] .halo{opacity:.78}
+@media(max-width:599px){
+  body[data-avatar] header{gap:4px}
+  body[data-avatar] #changeShot,body[data-avatar] #appearance{font-size:13px;padding-inline:10px;margin-right:0}
+  body[data-avatar] #changeShot svg,body[data-avatar] #appearance svg{display:none}
+  body[data-avatar] .wordmark{font-size:12px;letter-spacing:0}
+  body[data-avatar] .wordmark svg{display:none}
+}
+@media(max-width:395px){
+  body[data-avatar] .wordmark span{display:none}
+  body[data-avatar] .wordmark svg{display:block;width:18px;margin-right:0}
+  body[data-avatar] #changeShot,body[data-avatar] #appearance{padding-inline:8px}
+}
 #appearance svg{width:16px;height:16px;color:#d0caff}
 body:not([data-mode=ready]) #appearance,.dragonStage{display:none}
 #appearanceSheet{max-width:calc(100vw - 28px);width:385px;color:#f8f6ff;background:linear-gradient(160deg,#2a2b50,#121529);
@@ -56,6 +79,11 @@ body[data-avatar] #viewfinder[data-source=camera] #flip{right:4px;bottom:4px;wid
 body[data-avatar] #viewfinder[data-source=camera] #flip svg{width:20px}
 body[data-avatar] #viewfinder[data-source=camera] #preview{object-fit:contain}
 @media(min-width:760px){
+  body[data-avatar] #record:not([hidden]){margin-right:9px}
+  body[data-avatar][data-full-body][data-device=desktop][data-mode=active] .sky:not(:has(#viewfinder[data-source=screen])) .dragonStage{
+    --stage:clamp(184px,100dvh - 375px - var(--vc-space,0px),758px)}
+  body[data-avatar][data-full-body][data-device=desktop][data-mode=active] .sky:not(:has(#viewfinder[data-source=screen])):has(#captions:not([hidden])) .dragonStage{
+    --stage:clamp(157px,100dvh - 469px - var(--vc-space,0px),680px)}
   body[data-avatar][data-device=desktop][data-mode=ready] .sky{padding-block:0}
   body[data-avatar][data-device=desktop][data-mode=ready] .dragonStage{--stage:clamp(250px,min(65dvh,47vw),610px)}
   body[data-avatar][data-device=desktop][data-mode=ready] h1{margin-top:-.55em;font-size:clamp(43px,min(5.2vw,7.1vh),74px)}

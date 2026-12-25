@@ -1152,8 +1152,8 @@ async function init(){
     if(result.avatar&&window.AstraAvatar&&window.AstraReactions){
       try{
         actor=window.AstraAvatar({
-          decisions:result.avatar.decisions===true,reduced,
-          load:signal=>post('avatar',{token},30000,signal),
+          decisions:result.avatar.decisions===true,reduced,appearance:result.avatar,
+          load:signal=>post('avatar',{token},90000,signal),
           changed:()=>{if(mode()==='active')note();},
           read:()=>({active:mode()==='active',screen:sharing&&videoSource==='screen',
             analyser:mode()==='active'&&ctx?.state==='running'&&

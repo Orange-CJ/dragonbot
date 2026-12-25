@@ -1,0 +1,371 @@
+import {profile,emotions,gestures,controls,specials} from '/avatar-options.js';
+
+const $=id=>document.getElementById(id);
+const each=(selector,fn)=>document.querySelectorAll(selector).forEach(fn);
+const on=(id,fn)=>$(id).addEventListener('click',fn);
+const pressed=(node,yes)=>node.setAttribute('aria-pressed',String(!!yes));
+const token=location.hash.slice(1);
+history.replaceState(null,'','/');
+let list,engines,current,draft,original,stage,abort,raf,pending=null,tab='frame',key='happy',busy=true;
+let talk=false,listen=false,gestureAt=0,mark='idle';
+const types={langcore:'LangCore',cubism:'Cubism'};
+const errorText='请从电脑端重新打开「形象设置」';
+function notice(text='',error=false){
+  $('status').textContent=text;
+  $('status').toggleAttribute('data-error',error);
+}
+function message(text=''){
+  $('message').textContent=text;
+  $('message').hidden=!text;
+}
+async function post(path,body={}){
+  if(!/^[0-9a-f]{48}$/.test(token))throw Error(errorText);
+  const binary=body instanceof Blob;
+  const result=await fetch('/local/'+path,{method:'POST',cache:'no-store',redirect:'error',credentials:'omit',
+    headers:{Authorization:'Bearer '+token,'Content-Type':binary?'application/octet-stream':'application/json'},
+    body:binary?body:JSON.stringify(body)}).catch(()=>{throw Error(errorText)});
+  if(!result.ok){
+    const err=await result.json().catch(()=>({}));
+    throw Error(err.message||errorText);
+  }
+  return path==='model'?result.arrayBuffer():result.json();
+}
+const saved=id=>list?.models.find(item=>item.id===id);
+const changed=()=>!!draft&&(pending?.id===current?.id||original!==JSON.stringify(profile(draft)));
+function controlsState(updateNotice=true){
+  const editing=!!stage&&!busy;
+  const dirty=changed(),use=!!current&&list.active!==current.id;
+  $('save').disabled=!editing||(!dirty&&!use);
+  $('save').querySelector('span').textContent=use?(dirty?'保存并使用':'使用此形象'):'保存设置';
+  $('models').disabled=busy||!list?.models.length;
+  $('import').disabled=busy||!engines||!(engines.langcore||engines.cubism);
+  for(const id of ['talk','listen','restore'])$(id).disabled=!editing;
+  document.querySelector('.pane').inert=!editing;
+  document.body.classList.toggle('loading',!editing);
+  if(updateNotice)notice(dirty?'修改尚未保存':use?'正在预览':'');
+}
+function refreshSelection(){
+  const rows=[...list.models];
+  if(pending&&!saved(pending.id))rows.push(pending);
+  $('models').replaceChildren(...rows.map(m=>new Option(m.label,m.id)));
+  if(current)$('models').value=current.id;
+  else $('models').add(new Option('尚未导入形象',''));
+  $('badge').hidden=!current||current.id!==list.active;
+}
+function normal(){
+  talk=listen=false;mark='idle';gestureAt=0;pressed($('talk'),false);pressed($('listen'),false);
+  stage?.clear();
+  each('#cues button',b=>pressed(b,false));
+}
+function loop(now){
+  if(!stage||abort.signal.aborted)return;
+  try{
+    if(now-loop.last>32){
+      const dt=Math.max(.001,Math.min(.06,(now-loop.last)/1000));
+      loop.last=now;
+      const progress=Math.min(1,(now-gestureAt)/1280);
+      const state={expression:mark==='expressions'?key:'neutral',power:1,listen,think:false,talking:talk,
+        gesture:mark==='gestures'&&progress<1?key:'none',progress,strength:1};
+      const jaw=talk?Math.max(0,.42+.34*Math.sin(now*.021)+.19*Math.sin(now*.037)):0;
+      const canvas=$('preview');canvas.dataset.shot=draft.view;
+      stage.paint(dt,state,jaw,false,draft);
+    }
+    raf=requestAnimationFrame(loop);
+  }catch{unload();message('这份形象暂时无法预览，可以换一个模型。');controlsState(false);notice('预览出错，原设置未改动',true);}
+}
+function unload(){
+  abort?.abort();
+  cancelAnimationFrame(raf);
+  try{stage?.dispose();}catch{}
+  const old=$('preview');
+  if(stage)old.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
+  stage=null;
+  const canvas=document.createElement('canvas');
+  canvas.id='preview';old.replaceWith(canvas);
+}
+async function select(item){
+  normal();unload();
+  current=item;
+  draft=profile(item?.settings);
+  original=JSON.stringify(draft);
+  busy=true;refreshSelection();controlsState(false);notice();
+  $('meta').textContent='';
+  tab='frame';buildFrame();
+  if(!item){
+    busy=false;controlsState(false);
+    message(engines.cubism||engines.langcore?'点「导入模型」，选择你的第一个形象。':'请先安装 Cubism 或 LangCore 组件。');
+    return;
+  }
+  message('正在准备形象…');
+  abort=new AbortController();
+  const {signal}=abort;
+  try{
+    if(!engines[item.kind])throw Error('请先安装 '+types[item.kind]+' 组件');
+    const bytes=await post('model',{id:item.id});
+    const instance=await window.AstraStage($('preview'),item.kind,bytes,signal);
+    if(signal.aborted){instance.dispose();return;}
+    stage=instance;
+    const info=stage.details;
+    $('meta').textContent=[types[item.kind],info.parameters.length+' 个参数',
+      info.expressions.length?info.expressions.length+' 个模型表情':'9 种基础表情',
+      info.motions.length?info.motions.length+' 段模型动作':'5 种基础动作'].join('　·　');
+    showTab('frame');message();loop.last=0;loop(performance.now());
+    busy=false;controlsState();
+  }catch(e){
+    if(signal.aborted)return;
+    busy=false;controlsState(false);
+    message('预览失败。请确认模型文件完整，浏览器已开启硬件加速。');
+    notice(/^[\u4e00-\u9fa5]/.test(e.message)?e.message:'模型加载失败，原形象已保留',true);
+  }
+}
+function confirmDiscard(){
+  if(!changed())return Promise.resolve(true);
+  const d=$('discard');d.returnValue='';
+  return new Promise(resolve=>{d.addEventListener('close',()=>resolve(d.returnValue==='ok'),{once:true});d.showModal();});
+}
+$('models').onchange=async e=>{
+  const next=saved(e.target.value);
+  if(!next||busy||!await confirmDiscard()){refreshSelection();return;}
+  pending=null;
+  await select(next);
+};
+on('save',async()=>{
+  if(!stage||busy)return;
+  busy=true;controlsState(false);notice('正在保存…');
+  try{
+    const id=current.id;
+    list=await post('save',{id,label:current.label,settings:draft,activate:true,revision:list.revision});
+    pending=null;current=saved(id);
+    draft=profile(current.settings);original=JSON.stringify(draft);refreshSelection();
+    notice('已保存，下次通话生效');
+  }catch(e){notice(e.message,true);}
+  finally{busy=false;controlsState(false);}
+});
+function slider(area,name,id,min,max,value,fn,suffix='%',step=1){
+  const line=document.createElement('label'),input=document.createElement('input'),out=document.createElement('output');
+  line.className='slider';line.htmlFor=id;
+  input.type='range';input.id=id;input.min=min;input.max=max;input.step=step;input.value=value;
+  input.setAttribute('aria-label',name);out.htmlFor.add(id);
+  const render=()=>{out.textContent=Number(input.value)+suffix;input.setAttribute('aria-valuetext',out.textContent);};
+  input.oninput=()=>{fn(Number(input.value));render();controlsState();};
+  line.append(name,input,out);area.append(line);render();
+}
+function buildFrame(){
+  each('[data-tab]',b=>pressed(b,b.dataset.tab===tab));
+  $('frame').hidden=false;$('assign').hidden=$('parameters').hidden=true;
+  each('[data-view]',b=>pressed(b,b.dataset.view===draft.view));
+  const full=draft.view==='full',shape=draft[draft.view],sliders=$('sliders');
+  sliders.replaceChildren();
+  slider(sliders,'大小','zoom',40,full?100:230,shape.zoom,v=>shape.zoom=v);
+  slider(sliders,'左右位置','moveX',-65,65,shape.x,v=>shape.x=v);
+  slider(sliders,'上下位置','moveY',-65,65,shape.y,v=>shape.y=v);
+  slider(sliders,'动作幅度','intensity',0,150,draft.intensity,v=>draft.intensity=v);
+  $('shotHelp').textContent=full?'全身会自动留出边距，移动范围随大小调整。通话时可以临时切回近景。':'近景和全身分别保存构图，动作幅度共用。通话时可以临时切换。';
+}
+each('[data-view]',b=>b.onclick=()=>{draft.view=b.dataset.view;buildFrame();controlsState();});
+on('reset',()=>{draft[draft.view]=profile()[draft.view];draft.intensity=100;buildFrame();controlsState();});
+on('solo',()=>{
+  const on=document.body.classList.toggle('solo');
+  const button=$('solo');pressed(button,on);
+  button.title=on?'退出放大':'放大预览';button.setAttribute('aria-label',button.title);
+  document.querySelector('.workspace').inert=on;document.querySelector('header').inert=on;
+});
+addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('solo'))$('solo').click();});
+on('talk',()=>{talk=!talk;pressed($('talk'),talk);});
+on('listen',()=>{listen=!listen;pressed($('listen'),listen);});
+on('restore',normal);
+
+const paramName=p=>p.name&&p.name!==p.id?p.name+' · '+p.id:p.id;
+function group(select,label,items,format,value){
+  if(!items.length)return;
+  const el=document.createElement('optgroup');el.label=label;
+  items.forEach((p,i)=>el.append(new Option(format(p,i),value(p,i))));
+  select.append(el);
+}
+function play(){
+  mark=tab;gestureAt=performance.now();
+  each('#cues button',b=>pressed(b,b.dataset.key===key));
+}
+function showAction(){
+  const choice=draft[tab][key],input=$('action'),face=tab==='expressions';
+  const kind=face?'expression':'motion',items=stage.details[face?'expressions':'motions'];
+  const special=!face&&Object.hasOwn(specials,key);
+  if(special)input.replaceChildren(new Option('不启用','auto'));
+  else input.replaceChildren(new Option('默认 · '+(face?emotions[key]:gestures[key]),'auto'),new Option('不触发','off'));
+  let suggested;
+  if(special){
+    const match={tail_wag:/tail.*(sway|swing|wag)|尾巴|尾摆/i,spread_wings:/wing.*(open|spread)|展翅/i,bristle:/bristle|炸毛/i}[key];
+    suggested=stage.details.parameters.find(p=>match.test(paramName(p)));
+    if(suggested)input.add(new Option('推荐 · '+paramName(suggested),'param:'+suggested.id));
+  }
+  group(input,face?'模型表情':'模型动作',items,x=>x.name,(_,i)=>'item:'+i);
+  group(input,'指定参数',stage.details.parameters.filter(p=>p!==suggested),paramName,p=>'param:'+p.id);
+  input.value=choice?.kind===kind?'item:'+choice.index:choice?.kind==='param'?'param:'+choice.id:choice?.kind||'auto';
+  const area=$('valueBox');area.replaceChildren();area.hidden=choice?.kind!=='param';
+  if(!area.hidden){
+    const p=stage.details.parameters.find(x=>x.id===choice.id);
+    const lo=p?.min??-1,hi=p?.max??1;
+    slider(area,'目标值','value',lo,hi,choice.value,v=>{choice.value=v;play();},'',hi-lo>5 ? .1:.01);
+  }
+  each('#cues button',b=>b.toggleAttribute('data-mapped',!!draft[tab][b.dataset.key]));
+  $('mapHelp').textContent=face?'选择表情即可预览。可以保留默认表情，或让她在这种情绪下使用模型自带的表情或指定参数。':
+    special?'特色动作默认关闭。选好动作或参数后，开启「随对话做表情」时，Decisions 才能选它。建议用全身预览。':
+    '选择动作即可预览。通话中，选中的动作会替代对应手势。模型里的声音不会播放。';
+}
+$('action').onchange=event=>{
+  const v=event.target.value;
+  if(v==='auto')delete draft[tab][key];
+  if(v==='off')draft[tab][key]={kind:'off'};
+  if(v.startsWith('item:'))draft[tab][key]={kind:tab==='expressions'?'expression':'motion',index:Number(v.slice(5))};
+  if(v.startsWith('param:')){
+    const id=v.slice(6),p=stage.details.parameters.find(item=>item.id===id);
+    draft[tab][key]={kind:'param',id,value:p?.max??1};
+  }
+  stage.clear();showAction();play();controlsState();
+};
+on('try',()=>{stage.clear();play();});
+on('resetMap',()=>{draft[tab]={};stage.clear();showAction();play();controlsState();});
+function buildLinks(){
+  const box=$('links'),params=stage.details.parameters;
+  box.replaceChildren();
+  for(const [role,name] of Object.entries(controls)){
+    const label=document.createElement('label'),select=document.createElement('select');
+    const auto=stage.details.auto?.[role]||params.find(p=>p.id===role)?.id;
+    select.setAttribute('aria-label',name);select.dataset.role=role;
+    select.add(new Option(auto?'自动 · '+auto:'未识别',''));
+    group(select,'可用参数',params,paramName,p=>p.id);
+    select.value=draft.links[role]||'';
+    select.onchange=()=>{if(select.value)draft.links[role]=select.value;else delete draft.links[role];controlsState();};
+    label.append(name,select);box.append(label);
+  }
+}
+on('resetLinks',()=>{draft.links={};buildLinks();controlsState();});
+function showTab(name){
+  tab=name;normal();
+  each('[data-tab]',b=>pressed(b,b.dataset.tab===name));
+  $('frame').hidden=name!=='frame';$('parameters').hidden=name!=='parameters';
+  $('assign').hidden=!['expressions','gestures'].includes(name);
+  if(name==='frame')buildFrame();
+  else if(name==='parameters')buildLinks();
+  else{
+    const face=name==='expressions',keys=face?emotions:gestures;
+    $('assignTitle').textContent=face?'表情联动':'动作联动';
+    key=face?'happy':'nod';$('cues').replaceChildren();
+    for(const [id,label] of Object.entries(keys)){
+      const b=document.createElement('button');b.dataset.key=id;b.textContent=label;
+      if(Object.hasOwn(specials,id)){b.dataset.special='';b.title='特色动作，需要绑定';}
+      b.onclick=()=>{stage.clear();key=id;showAction();play();};$('cues').append(b);
+    }
+    showAction();play();
+  }
+}
+each('[data-tab]',b=>b.onclick=()=>{if(stage&&!busy)showTab(b.dataset.tab);});
+
+// Only collect resources mentioned by the chosen descriptor. Directory
+// listings, other models, licenses, audio and executable files stay outside.
+function normalized(name){
+  if(typeof name!=='string')throw Error('模型引用的文件路径不正确');
+  const key=name.replaceAll('\\','/').replace(/^(\.\/)+/,'').normalize('NFC');
+  if(!key||key.split('/').some(s=>!s||s==='..'||s==='.'||/[:?#%\u0000-\u001f]/.test(s)))throw Error('请选择引用文件都在同一目录下的模型');
+  return key;
+}
+async function collect(entry,all){
+  const slash=entry.lastIndexOf('/')+1,base=entry.slice(0,slash),name=entry.slice(slash);
+  const chosen=new Map();
+  function link(raw,optional=false,ext=/\.(json|png|moc3)$/i){
+    if(!raw&&optional)return;
+    const key=normalized(raw),f=all.get(base+key);
+    if(!ext.test(key))throw Error('模型引用了不支持的文件类型');
+    if(!f){if(optional)return;throw Error('缺少文件 '+key);}
+    if(!f.size||f.size>48*1024*1024)throw Error('模型内有空文件或单个素材超过 48 MB');
+    chosen.set(key,f);
+    return f;
+  }
+  async function read(f){
+    if(!f||f.size>4*1024*1024)throw Error('模型说明文件缺失或过大');
+    try{return JSON.parse(await f.text());}catch{throw Error('无法读取 '+f.name);}
+  }
+  const data=await read(link(name));
+  if(name==='pack.json'||name==='rig.json'){
+    const rig=name==='rig.json'?data:await read(link(data.rig||'rig.json'));
+    if(!Array.isArray(rig.parts))throw Error('缺少 LangCore 图层');
+    for(const p of rig.parts)link(p.src,false,/\.png$/i);
+  }else{
+    const refs=data.FileReferences;
+    if(!refs||!Array.isArray(refs.Textures))throw Error('无法识别 Cubism 模型描述');
+    link(refs.Moc,false,/\.moc3$/i);
+    for(const p of refs.Textures)link(p,false,/\.png$/i);
+    for(const f of [refs.Pose,refs.Physics])if(f)link(f,false,/\.json$/i);
+    link(refs.DisplayInfo,true,/\.json$/i);
+    for(const e of refs.Expressions??[])link(e.File,false,/\.json$/i);
+    for(const list of Object.values(refs.Motions??{}))if(Array.isArray(list))for(const m of list)link(m.File,true,/\.json$/i);
+  }
+  const header=new TextEncoder().encode(JSON.stringify({entry:name,files:[...chosen].map(([k,v])=>[k,v.size])}));
+  const prefix=new ArrayBuffer(4);new DataView(prefix).setUint32(0,header.length,true);
+  const blob=new Blob([prefix,header,...chosen.values()],{type:'application/octet-stream'});
+  if(blob.size>128*1024*1024)throw Error('模型包不能超过 128 MB');
+  return blob;
+}
+let selectedFiles;
+function fileFailure(e){
+  busy=false;controlsState(false);
+  notice(e.message||'无法导入形象',true);
+}
+async function loadLocal(path){
+  $('picker').close();
+  if(!selectedFiles||!path)return;
+  busy=true;controlsState(false);notice('正在检查本地文件…');
+  try{
+    const blob=await collect(path,selectedFiles);
+    const item=await post('import',blob);
+    const existing=saved(item.id);
+    // Keep the new, verified copy saveable even if this is the active model.
+    // Reimporting can restore missing or damaged bytes without losing mappings.
+    pending=item;
+    await select(existing||item);
+    if(existing&&stage)notice('已保留原设置，保存后更新本机副本');
+  }catch(e){fileFailure(e);}
+  finally{selectedFiles=null;$('folder').value='';}
+}
+function scan(files){
+  const all=new Map();
+  for(const f of files){
+    const path=f.webkitRelativePath||f.name;
+    if(!/\.(moc3|json|png)$/i.test(path))continue;
+    const key=path.normalize('NFC');
+    if(all.has(key))throw Error('模型文件重名，请选择单个模型目录');
+    all.set(key,f);
+  }
+  selectedFiles=all;
+  const items=[...all.keys()].filter(s=>/\.model3\.json$/i.test(s)||s.endsWith('/pack.json')||
+    (s.endsWith('/rig.json')&&!all.has(s.slice(0,-8)+'pack.json')));
+  if(!items.length)throw Error('没有找到 .model3.json、pack.json 或 rig.json');
+  if(items.length===1)return void loadLocal(items[0]);
+  $('candidates').replaceChildren(...items.map(k=>new Option(k,k)));
+  $('candidates').hidden=false;
+  $('fileHelp').textContent='找到了多个模型，选择本次要预览的一个。';
+  $('browse').textContent='预览模型';
+}
+on('import',async()=>{
+  if(busy||!await confirmDiscard())return;
+  selectedFiles=null;$('folder').value='';
+  $('candidates').hidden=true;
+  $('fileHelp').textContent='选择解压后的模型文件夹，包含 '+[engines.cubism?'.model3.json':'',engines.langcore?'pack.json 或 rig.json':''].filter(Boolean).join(' 或 ')+'。';
+  $('browse').textContent='选择文件夹';
+  $('picker').showModal();
+});
+on('browse',()=>{
+  if(!$('candidates').hidden)void loadLocal($('candidates').value);
+  else $('folder').click();
+});
+$('folder').onchange=()=>{
+  if(!$('folder').files.length)return;
+  try{scan($('folder').files);}catch(e){$('picker').close();fileFailure(e);}
+};
+$('picker').addEventListener('close',()=>{if(!busy){selectedFiles=null;$('folder').value='';}});
+addEventListener('beforeunload',event=>{if(changed()){event.preventDefault();event.returnValue='';}});
+addEventListener('pagehide',()=>{abort?.abort();cancelAnimationFrame(raf);stage?.dispose();},{once:true});
+try{
+  list=await post('list');engines=list.engines;
+  await select(saved(list.active)||list.models.find(m=>engines[m.kind])||list.models[0]||null);
+}catch(e){notice(e.message,true);message(errorText);}

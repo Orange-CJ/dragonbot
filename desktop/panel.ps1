@@ -15,6 +15,7 @@ Remove-Item -LiteralPath Env:ASTRA_LIVE_INVITE_ONCE -ErrorAction SilentlyContinu
 $script:callPhase='idle'
 $script:callDesktop=$false
 $script:pendingDesktop=''
+$script:avatarRequestUntil=[datetime]::MinValue
 $script:launchFailed=$false
 $script:callDelivery=''
 $script:sample=$null
@@ -267,6 +268,8 @@ function Set-Available {
     $canEdit=$script:connected -and $script:hasReport -and (!$script:pendingUpdate -or $savingNumber) -and $script:state -notin $script:working
     foreach($control in $script:preferences){$control.IsEnabled=$canEdit}
     $uiTopicsEnabled.IsEnabled=$canEdit
+    $uiOpenAvatarStudio.IsEnabled=$script:connected
+    $uiEditAvatar.IsEnabled=$script:connected
     $uiTopicIdeas.IsEnabled=$canEdit
     $uiStopOnHide.IsEnabled=$canEdit
     foreach($picker in $script:callPickers){
@@ -1064,6 +1067,17 @@ function Receive-Bili($item){
 }
 function Receive-State($item) {
     $phase=$item.type
+    if($phase -eq 'avatarStudio'){
+        if([datetime]::UtcNow -gt $script:avatarRequestUntil){return}
+        $script:avatarRequestUntil=[datetime]::MinValue
+        try{
+            $url=[string]$item.localUrl
+            if($url -cnotmatch '\Ahttp://127\.0\.0\.1:([1-9][0-9]{3,4})/#[0-9a-f]{48}\z' -or [int]$Matches[1] -gt 65535){throw 'Invalid studio'}
+            Start-AstraBrowser $url
+            Clear-Feedback
+        }catch{Show-Feedback '形象设置没有打开，请稍后再试' $true}
+        return
+    }
     if($phase -eq 'rvcMenu'){
         if($script:pendingName -ne 'refreshRvc' -or !$script:connected){return}
         Reset-PendingPreferences
@@ -1346,6 +1360,19 @@ $uiBiliResume.Add_Click({Send-BiliAction 'resume'})
 $uiLiveTab.Add_Checked({if($script:tab -notin @('Live','LiveOptions')){Show-View 'Live'}})
 $uiLiveTab.Add_Click({if($script:tab -eq 'LiveOptions'){Show-View 'Live'}})
 $uiOpenCallSettings.Add_Click({Show-View 'LiveOptions'})
+foreach($button in @($uiOpenAvatarStudio,$uiEditAvatar)){
+    $button.Add_Click({
+        if(!$script:worker -or !$script:connected -or [datetime]::UtcNow -lt $script:avatarRequestUntil){return}
+        try{
+            $script:avatarRequestUntil=[datetime]::UtcNow.AddSeconds(12)
+            $script:worker.StandardInput.WriteLine('{"type":"avatarStudio"}')
+            $script:worker.StandardInput.Flush()
+        }catch{
+            $script:avatarRequestUntil=[datetime]::MinValue
+            Show-Feedback '请等 Astra 上线后再打开形象设置' $true
+        }
+    })
+}
 $uiBackToCall.Add_Click({Show-View 'Live'})
 $uiJumpToRvc.Add_Click({Show-CallSection $uiRvcSection})
 $uiRefreshRvc.Add_Click({Request-RvcRefresh})

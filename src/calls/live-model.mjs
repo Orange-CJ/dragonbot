@@ -14,8 +14,9 @@ const concise=t=>String(t).slice(0,880).trim();
 
 // A one-time description of the visible rig, never an action or a report of
 // what was rendered. Reduced motion suppresses the head, gaze and body cues.
-function avatarContext(mode){
+function avatarContext(mode,custom){
   if(mode!=='full'&&mode!=='reduced')return '';
+  if(custom)return '这通电话里，屏幕上的 Live2D 形象代表你。动作和表情会随对话和形象设置变化。你看不到自己的实时画面，不能确认某个动作或外观。对方提起时自然接话，不主动解说或念动作旁白。';
   return '这通电话里，屏幕上的 Live2D 银龙就是你。对方看得到你的口型和表情。无论是听对方说话还是自己开口，你都可能微笑、脸红或鼓脸。'+
     (mode==='full'?'你还可能点头、摇头、歪头、移开视线或凑近。':'')+
     '这些反应随对话自然发生，你不能指定或确认某个动作。对方提起时自然接话，别主动解说或念动作旁白。';
@@ -23,7 +24,7 @@ function avatarContext(mode){
 
 // Only send selected context directly from the trusted worker to OpenAI.
 // Never put historical chat, notes, credentials or instructions in the web response.
-export function liveSession({time='',notes=[],turns=[],digest='',callSummary='',previous='',web='off',silver=null,frost=null,sugar=null,nativeVoice}={},localMode=false,{avatarMode,topicIdeas}={}){
+export function liveSession({time='',notes=[],turns=[],digest='',callSummary='',previous='',web='off',silver=null,frost=null,sugar=null,nativeVoice}={},localMode=false,{avatarMode,customAvatar,topicIdeas}={}){
   const identity=persona().slice(0,6800);
   const input=[];
   const background={
@@ -38,7 +39,7 @@ export function liveSession({time='',notes=[],turns=[],digest='',callSummary='',
     input.push(message('user',concise(user)),message('assistant',concise(assistant)));
   }
   const session=(voice,instructions)=>({model:voiceModel,store:false,audio:{output:{voice}},delegation:{type:'client'},input,instructions});
-  const avatar=avatarContext(avatarMode);
+  const avatar=avatarContext(avatarMode,customAvatar===true);
   // RVC operates after Live. Only local TTS needs language-specific direction.
   const liveJa=localMode===true||localMode==='live-ja';
   if(!liveJa&&localMode!=='live-zh'){
@@ -156,7 +157,11 @@ export function listenSession(){
 
 // Transcript triggers are independent of delegation. These choices never enter
 // the spoken prompt, the subtitle text or the conversation's memory ledger.
-export function expressionTriggers(listenOnly=false){
+export function expressionTriggers(listenOnly=false,specials=[]){
+  // Fixed meanings only. No model name, filename, parameter or authored
+  // instruction can enter the model request via an imported character.
+  const hints={tail_wag:'Wag the tail for unmistakable delight.',spread_wings:'Spread wings for a triumphant or protective moment.',bristle:'Bristle at an unexpected shock.'};
+  const extra=Object.keys(hints).filter(key=>Array.isArray(specials)&&specials.includes(key));
   const choice=(name,instructions,values)=>({type:'choice',name,instructions,choices:values.map(value=>({value}))});
   return (listenOnly?['input']:['input','output']).map(side=>({
     type:'decisions',event_type:'session.'+side+'_transcript.delta',
@@ -167,21 +172,22 @@ export function expressionTriggers(listenOnly=false){
         'She is a proud, playful, protective silver dragon. Praise can make her shy, bad news concerned, a boast smug. Keep the same expression through a phrase. Use neutral for ordinary conversation.',
         ['neutral','happy','amused','shy','smug','concerned','annoyed','surprised','tender']),
       choice('intensity','How strongly should she show it? Save high for a clear emotional beat.',['low','medium','high']),
-      choice('gesture','Choose one small gesture only at a meaningful beat. Usually none. Tilt for curiosity, glance away if flustered.',['none','nod','shake','tilt','look_away','lean'])
+      choice('gesture',['Choose one small gesture only at a meaningful beat. Usually none. Tilt for curiosity, glance away if flustered.',...extra.map(id=>hints[id])].join(' '),
+        ['none','nod','shake','tilt','look_away','lean',...extra])
     ]}
   }));
 }
 
-export async function connectLive({key,sdp,context,signal,delegate,onClosed,remember=false,hybrid=null,getConversion,fetcher=fetch,Socket=WebSocket,topicQuietMs=6000,topicIdeas=false,avatarMode,reactions=false}){
+export async function connectLive({key,sdp,context,signal,delegate,onClosed,remember=false,hybrid=null,getConversion,fetcher=fetch,Socket=WebSocket,topicQuietMs=6000,topicIdeas=false,avatarMode,customAvatar=false,reactions=false,specials=[]}){
   if(!key||signal.aborted)throw new Error('unavailable');
   const direct=hybrid?.kind==='live-ja'||hybrid?.kind==='live-zh';
   const headers={Authorization:'Bearer '+key};
   const listenOnly=!!hybrid&&!direct;
-  const config=listenOnly?listenSession():liveSession(context,hybrid?.kind,{avatarMode,topicIdeas});
+  const config=listenOnly?listenSession():liveSession(context,hybrid?.kind,{avatarMode,customAvatar,topicIdeas});
   const deadline=AbortSignal.any([signal,AbortSignal.timeout(18000)]);
   const create=enabled=>fetcher('https://api.openai.com/v1/live/sessions',{
     method:'POST',redirect:'error',headers:{...headers,'Content-Type':'application/json'},
-    body:JSON.stringify({session:enabled?{...config,triggers:expressionTriggers(listenOnly)}:config,transport:{type:'webrtc',sdp}}),
+    body:JSON.stringify({session:enabled?{...config,triggers:expressionTriggers(listenOnly,avatarMode==='full'?specials:[])}:config,transport:{type:'webrtc',sdp}}),
     signal:deadline
   });
   // Retry only an explicit rejection before a session exists. A timeout or

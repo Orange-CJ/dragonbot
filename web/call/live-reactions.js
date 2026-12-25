@@ -9,7 +9,7 @@
   const strengths={low:.48,medium:.77,high:1};
   const idOK=id=>typeof id==='string'&&id.length>0&&id.length<=160;
   const cue=(expression,gesture='none',power=.68)=>({expression,gesture,power});
-  function unpack(event){
+  function unpack(event,allowed){
     const answers=event?.decision?.answers;
     if(event?.type!=='decision.completed'||!Array.isArray(answers)||answers.length>8)return;
     const read=name=>{
@@ -17,7 +17,7 @@
       return typeof a?.choice==='string'?a.choice:'';
     };
     const expression=read('expression'),gesture=read('gesture'),intensity=read('intensity');
-    if(expressions.includes(expression)&&gestures.includes(gesture)&&Object.hasOwn(strengths,intensity))
+    if(expressions.includes(expression)&&allowed.includes(gesture)&&Object.hasOwn(strengths,intensity))
       return cue(expression,gesture,strengths[intensity]);
   }
   function local(text,hearing,tone){
@@ -37,7 +37,8 @@
     map.set(key,value);
   }
 
-  window.AstraReactions=function({now=()=>performance.now()}={}){
+  window.AstraReactions=function({now=()=>performance.now(),specials=[]}={}){
+    const allowed=gestures.concat(['tail_wag','spread_wings','bristle'].filter(id=>Array.isArray(specials)&&specials.includes(id)));
     const sources=new Map(),early=new Map(),latest=new Map(),tails=new Map();
     const waiting=new Map(),lastLocal=new Map();
     let live=false,serial=0,visible=null,gesture=null,lastMotion=-Infinity,lastGesture='';
@@ -132,7 +133,7 @@
       const at=now();
       if(e.type==='decision.event'){
         if(!live||![input,output].includes(e.source_event_type)||!idOK(e.source_event_id))return;
-        const choice=unpack(e.event);
+        const choice=unpack(e.event,allowed);
         if(!choice&&e.event?.type!=='decision.failed')return;
         const src=sources.get(e.source_event_id);
         if(src){

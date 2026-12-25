@@ -6,7 +6,7 @@ import {modelRoot, localRoot, projectRoot, tunnelExe, tunnelSha256} from '../src
 import {voicePaths, referenceCatalog} from '../src/calls/voice-paths.mjs';
 import {canSpeak} from '../src/calls/live-speech.mjs';
 import {canConvert} from '../src/calls/live-vc-worker.mjs';
-import {loadAvatar} from '../src/calls/avatar.mjs';
+import {loadAvatar,avatarRuntimes} from '../src/calls/avatar.mjs';
 
 function report(label, ok, help, required = false) {
   const state = ok ? '通过' : required ? '缺少' : '可选';
@@ -46,7 +46,10 @@ if (existsSync(modelRoot)) {
 report('手机邀请隧道', await matches(tunnelExe, tunnelSha256), '需要指定版本的 local/bin/cloudflared.exe，电脑通话不受影响');
 report('个人插画', existsSync(join(localRoot, 'assets', 'astra-ns.jpg')), '未配置时使用默认界面');
 const dragon=loadAvatar();
-report('银龙动态形象'+(dragon?.decisions?' · 已允许 Decisions 表情':''),!!dragon,'使用静态头像，安装方式见 docs/可选组件.md');
+const renderers=avatarRuntimes();
+report('LangCore 渲染组件',renderers.has('/dragon-runtime.js'),'安装方式见 docs/可选组件.md');
+report('Cubism Web 渲染组件',renderers.has('/cubism-core.js'),'可用官方 5 R6 压缩包安装');
+report((dragon?.custom?'自选动态形象':'银龙动态形象')+(dragon?.decisions?' · 已允许 Decisions 表情':''),!!dragon,'使用静态头像，安装方式见 docs/可选组件.md');
 if (voicePaths.error) {
   report('本机语音配置', false, voicePaths.error);
   process.exitCode = 1;

@@ -38,6 +38,9 @@
   <main>
     <header>
       <div class="wordmark"><svg aria-hidden="true"><use href="#spark"/></svg><span id="callKind">通话邀请</span></div>
+      <button id="changeShot" type="button" aria-label="展示全身" aria-pressed="false" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4H9M15 4H20V9M20 15V20H15M9 20H4V15" stroke-linejoin="round"/><circle cx="12" cy="9" r="2.1"/><path d="M8.8 16c.4-3.7 6-3.7 6.4 0"/></svg><span id="shotLabel">全身</span>
+      </button>
       <button id="appearance" type="button" aria-haspopup="dialog" hidden>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 14.6 9.4 22 12 14.6 14.6 12 22 9.4 14.6 2 12 9.4 9.4Z"/></svg>形象
       </button>
@@ -127,7 +130,7 @@
     <section>
       <h2 id="appearanceTitle">通话形象</h2>
       <label class="option">
-        <span>动态银龙<small id="faceHint">眨眼、转头，跟着声音做口型</small></span>
+        <span><span id="dynamicTitle">动态银龙</span><small id="faceHint">眨眼、转头，跟着声音做口型</small></span>
         <input id="dynamicFace" type="checkbox" role="switch" autocomplete="off" aria-label="动态银龙" aria-describedby="faceHint">
         <span class="toggle"></span>
       </label>
@@ -138,7 +141,7 @@
       </label>
       <p>仅本次通话生效</p>
       <button type="button" id="appearanceDone" class="primary" autofocus>完成</button>
-      <footer>原案 <a href="https://space.bilibili.com/4168597" rel="noreferrer" target="_blank">ZipZipPipe</a> · 模型 <a href="https://github.com/Sonata1015/aigirls-live2d-usmodels/tree/main/characters/astra" rel="noreferrer" target="_blank">Sonata1015</a> · <a href="https://github.com/Misakago/langcore-live2d-studio" rel="noreferrer" target="_blank">LangCore</a><br>非官方同人，限个人非商业使用</footer>
+      <footer id="avatarCredit">原案 <a href="https://space.bilibili.com/4168597" rel="noreferrer" target="_blank">ZipZipPipe</a> · 模型 <a href="https://github.com/Sonata1015/aigirls-live2d-usmodels/tree/main/characters/astra" rel="noreferrer" target="_blank">Sonata1015</a> · <a href="https://github.com/Misakago/langcore-live2d-studio" rel="noreferrer" target="_blank">LangCore</a><br>非官方同人，限个人非商业使用</footer>
     </section>
   </dialog>
   <div id="recordNotice" role="status" hidden></div>

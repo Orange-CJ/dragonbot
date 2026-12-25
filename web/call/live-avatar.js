@@ -24,6 +24,7 @@
   function articulation(){
     let wave,bands,peak=.115;
     return (node,dt)=>{
+      if(typeof node==='number')return {jaw:clamp(node),round:0,wide:0};
       if(!node)return {jaw:0,round:0,wide:0};
       if(wave?.length!==node.fftSize){
         wave=new Float32Array(node.fftSize);bands=new Uint8Array(node.frequencyBinCount);
@@ -49,8 +50,8 @@
   function animate(p,reduced){
     const mouth=articulation();
     let t=0,next=2,gazeX=.08,gazeY=0,last='',since=0;
-    const motion=reduced?0:1;
-    return (dt,state,node,screen)=>{
+    return (dt,state,node,screen,intensity=1)=>{
+      const motion=reduced?0:Math.min(1,intensity);
       t+=dt;
       const {expression,power,gesture,progress,strength,listen,think,talking}=state;
       if(last!==expression){last=expression;since=t;}
@@ -96,10 +97,9 @@
     };
   }
 
-  async function bind(bytes,lib,renderer,signal){
+  async function bind(bytes,lib,renderer,signal,header){
     const n=new DataView(bytes).getUint32(0,true);
-    if(!n||n>1024*1024||n+4>=bytes.byteLength)throw Error('model');
-    const {rig,render,sizes}=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,4,n)));
+    const {rig,render,sizes}=header;
     const model=lib.parse(rig,'astra'),urls=new Map();
     // The studio's full-body editing mesh has over 52k cells. At call size
     // the same continuous warps can use fewer samples. The renderer retains
@@ -115,42 +115,127 @@
         const pixels=new Uint8Array(bytes,offset,size);offset+=size;
         urls.set(name,URL.createObjectURL(new Blob([pixels],{type:'image/png'})));
       }
+      if(offset!==bytes.byteLength)throw Error('model length');
       for(const part of model.parts){
         if(!urls.has(part.src))throw Error('texture');
         part.src=urls.get(part.src);
       }
       await renderer.loadRig(model,render,signal);
-      if(signal.aborted)return;
+      signal.throwIfAborted();
       renderer.updatePartState(Object.fromEntries(model.parts.map(p=>[p.id,{visible:p.visible,opacity:p.opacity}])));
       return model;
     }finally{for(const url of urls.values())URL.revokeObjectURL(url);}
   }
-  // One WebGL view for the screen and recorder. Keep the horn tips and lower
-  // edge of the hair inside the faded portrait as its aspect ratio changes.
-  function frame(canvas,model){
+  function bounds(model){
+    const boxes=model.parts.filter(p=>p.visible&&p.opacity>0).map(p=>p.bounds);
+    const left=Math.min(...boxes.map(b=>b.x)),top=Math.min(...boxes.map(b=>b.y));
+    const right=Math.max(...boxes.map(b=>b.x+b.w)),bottom=Math.max(...boxes.map(b=>b.y+b.h));
+    if(!(right>left&&bottom>top))throw Error('模型没有可见图层');
+    const face=model.parts.find(p=>p.id==='face_base')?.bounds;
+    return {width:right-left,height:bottom-top,x:(left+right)/2,y:(top+bottom)/2,top,face};
+  }
+  function frame(canvas,model,box,settings,placement){
     const w=canvas.clientWidth,h=canvas.clientHeight;
     if(!w||!h)return;
-    const scale=Math.min(h/672,w/500),cx=model.headPivot[0],cy=215+h/(2*scale);
+    const full=settings.view==='full',shot=settings[settings.view],unit=shot.zoom/100;
+    const factor=box.face?.h>0?box.face.h/265:model.canvasHeight/2304;
+    const scale=unit*(full ? .93*Math.min(w/box.width,h/box.height):Math.min(h/672,w/500)/factor);
+    const cx=full?box.x:model.headPivot[0];
+    const cy=full?box.y:(box.face?box.face.y-188*factor:box.top-44*factor)+h*factor/(2*Math.min(h/672,w/500));
+    const [dx,dy]=placement(shot,settings.view,w,h,box.width*scale,box.height*scale);
     return {showMeshWireframe:false,showPivots:false,showBounds:false,head9AxisEnabled:true,
       backgroundStyle:'transparent',zoom:scale/Math.min(w/model.canvasWidth,h/model.canvasHeight),
-      panX:(model.canvasWidth-2*cx)*scale/w,panY:(2*cy-model.canvasHeight)*scale/h};
+      panX:((model.canvasWidth-2*cx)*scale+2*dx)/w,panY:((2*cy-model.canvasHeight)*scale-2*dy)/h};
   }
 
-  window.AstraAvatar=function({load,decisions,read,changed,reduced=false}){
+  // Both the editor and calls use this mount. Loading a new model never imports
+  // a script from the model folder. Only the two locally verified engines run.
+  window.AstraStage=async function(canvas,kind,bytes,signal,reduced=false){
+    const n=new DataView(bytes).getUint32(0,true);
+    if(!n||n>4*1024*1024||n+4>=bytes.byteLength)throw Error('模型头部数据无效');
+    const header=JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,4,n)));
+    const options=await import('/avatar-options.js');
+    signal.throwIfAborted();
+    if(kind==='cubism'){
+      const {createCubism}=await import('/cubism.js');
+      const stage=await createCubism(canvas,header,bytes,4+n,signal,reduced);
+      const step=animate(stage.params,reduced);
+      return {details:stage.details,dispose:stage.dispose,clear:stage.clear,
+        paint(dt,state,source,screen,settings){
+          const {state:base}=options.mapping(state,settings);
+          const voiced=step(dt,base,source,screen,settings.intensity/100);
+          stage.draw(dt,state,settings);
+          return voiced;
+        }};
+    }
+    const lib=await import('/dragon-runtime.js');
+    signal.throwIfAborted();
+    const renderer=new lib.Renderer(canvas);
+    try{
+      const model=await bind(bytes,lib,renderer,signal,header),box=bounds(model);
+      const physics=new lib.Physics();physics.reset();
+      const params=lib.defaults(),step=animate(params,reduced);
+      const names=Object.keys(params).filter(id=>Number.isFinite(params[id]));
+      const expressions=header.expressions??[];
+      const blinks=reduced?{...sim,enabled:false,breathEnabled:false}:sim;
+      return {details:{parameters:names.map(id=>({id})),expressions,motions:[],layers:model.parts.length},
+        dispose:()=>renderer.dispose(),clear:()=>physics.reset(),
+        paint(dt,state,source,screen,settings){
+          const view=frame(canvas,model,box,settings,options.placement);
+          if(!view)return false;
+          const {state:base}=options.mapping(state,settings);
+          const voiced=step(dt,base,source,screen,settings.intensity/100);
+          const p={...params};
+          for(const [key,id] of Object.entries(settings.links)){
+            if(id!==key&&Object.hasOwn(p,id))p[id]=params[key];
+          }
+          const result=physics.update(dt,p,blinks,true);
+          // Tail, hair and clothing values are outputs of the simulator.
+          // An explicitly bound cue must blend after physics to be visible.
+          options.overrides(reduced?{...state,gesture:'none'}:state,settings,expressions,(key,value,power)=>{
+            const max=/TailSway|Ahoge/.test(key)?1.2:/Angle[XYZ]$/.test(key)?30:1;
+            if(Object.hasOwn(result,key))result[key]=options.blend(result[key],clamp(value,-max,max),power);
+          });
+          if(voiced)result[settings.links.ParamMouthOpenY||'ParamMouthOpenY']=params.ParamMouthOpenY;
+          renderer.render(result,view);
+          return voiced;
+        }};
+    }catch(e){renderer.dispose();throw e;}
+  };
+
+  window.AstraAvatar=function({load,decisions,read,changed,reduced=false,appearance={}}){
     const canvas=$('dragon'),button=$('appearance'),dialog=$('appearanceSheet');
     if(typeof dialog?.showModal!=='function')return null;
     const dynamic=$('dynamicFace'),react=$('reactFace'),stop=new AbortController();
-    const cues=window.AstraReactions();
-    let renderer,physics,model,params,step,raf,last=0,ready=false,disposed=false,active=false;
+    const cues=window.AstraReactions({specials:appearance.specials});
+    let stage,settings,raf,last=0,ready=false,disposed=false,active=false;
     let previousVoice=false;
+    const shot=$('changeShot');
+    if(appearance.custom){
+      $('dynamicTitle').textContent='动态形象';
+      dynamic.setAttribute('aria-label','动态形象');
+      $('avatarCredit').hidden=true;
+    }
+    function updateShot(){
+      const full=settings?.view==='full';
+      shot.hidden=!visible();
+      shot.setAttribute('aria-pressed',String(full));
+      shot.setAttribute('aria-label',full?'切换为近景':'展示全身');
+      shot.title=full?'切换为近景':'展示全身';
+      $('shotLabel').textContent=full?'近景':'全身';
+      canvas.dataset.shot=full?'full':'portrait';
+      if(full&&visible())document.body.dataset.fullBody='on';
+      else delete document.body.dataset.fullBody;
+    }
     const visible=()=>ready&&!disposed&&dynamic.checked;
     const {signal}=stop;
     function shutdown(broken=false){
       if(disposed)return;
       disposed=true;stop.abort();cancelAnimationFrame(raf);
       cues.clear();delete document.body.dataset.avatar;
-      try{renderer?.dispose();}catch{}
-      renderer=physics=model=params=step=null;
+      updateShot();
+      try{stage?.dispose();}catch{}
+      stage=null;
       canvas.width=canvas.height=1;
       if(broken){
         dynamic.checked=false;dynamic.disabled=react.disabled=true;
@@ -162,13 +247,10 @@
       if(!visible())return;
       const s=read();
       if(!force&&now-last<(reduced?62:s.active?30:40))return canvas;
-      const view=frame(canvas,model);
-      if(!view)return;
+      if(!canvas.clientWidth||!canvas.clientHeight)return;
       const dt=clamp((now-last)/1000,.001,.06);last=now;
       const state=cues.sample(previousVoice);
-      previousVoice=step(dt,state,s.analyser,s.screen);
-      const p=physics.update(dt,params,reduced?{...sim,enabled:false,breathEnabled:false}:sim,true);
-      renderer.render(p,view);
+      previousVoice=stage.paint(dt,state,s.analyser,s.screen,settings);
       return canvas;
     }
     function run(){
@@ -178,6 +260,7 @@
     function refresh(){
       cancelAnimationFrame(raf);
       react.disabled=!dynamic.checked||!decisions;
+      updateShot();
       if(visible()){
         document.body.dataset.avatar='on';
         try{paint(performance.now(),true);raf=requestAnimationFrame(run);}catch{shutdown(true);}
@@ -190,16 +273,20 @@
     $('appearanceDone').onclick=()=>dialog.close();
     dialog.onclick=e=>{if(e.target===dialog)dialog.close();};
     dynamic.onchange=refresh;
+    shot.onclick=()=>{
+      if(!visible())return;
+      settings.view=settings.view==='full'?'portrait':'full';
+      refresh();
+    };
     canvas.addEventListener('webglcontextlost',()=>shutdown(true),{once:true,signal});
     async function mount(){
       try{
-        const [lib,bytes]=await Promise.all([import('/dragon-runtime.js'),load(signal)]);
+        const [options,bytes]=await Promise.all([import('/avatar-options.js'),load(signal)]);
         if(disposed)return;
-        renderer=new lib.Renderer(canvas);
-        const rig=await bind(bytes,lib,renderer,signal);
-        if(disposed)return;
-        model=rig;physics=new lib.Physics();physics.reset();
-        params=lib.defaults();step=animate(params,reduced);ready=true;
+        settings=options.profile(appearance.settings);
+        const loaded=await window.AstraStage(canvas,appearance.kind,bytes,signal,reduced);
+        if(disposed){loaded.dispose();return;}
+        stage=loaded;ready=true;
         refresh();
       }catch{shutdown(true);}
     }

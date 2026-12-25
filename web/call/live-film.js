@@ -78,19 +78,28 @@ window.AstraCallFilm=function({avatar,preview,state,demo=false}){
     if(layer.width!==width||layer.height!==height){
       layer.width=width;layer.height=height;
     }
+    const full=canvas.dataset?.shot==='full';
     const w=height*canvas.width/canvas.height;
     l.clearRect(0,0,width,height);
     l.globalCompositeOperation='source-over';
-    l.drawImage(canvas,(width-w)*.5,0,w,height);
-    l.globalCompositeOperation='destination-in';
-    const fade=l.createLinearGradient(0,height*.74,0,height);
-    fade.addColorStop(0,'black');fade.addColorStop(1,'transparent');
-    l.fillStyle=fade;l.fillRect(0,0,width,height);
-    const edge=l.createLinearGradient(0,0,width,0);
-    const start=Math.max(0,(width-w)/2/width);
-    edge.addColorStop(start,'transparent');edge.addColorStop(start+.065,'black');
-    edge.addColorStop(1-start-.065,'black');edge.addColorStop(1-start,'transparent');
-    l.fillStyle=edge;l.fillRect(0,0,width,height);
+    if(full){
+      // The entire selected composition belongs in the recording, including
+      // the feet. Do not apply the portrait mask or crop a narrow side panel.
+      const fit=Math.min(width/canvas.width,height/canvas.height);
+      const fw=canvas.width*fit,fh=canvas.height*fit;
+      l.drawImage(canvas,(width-fw)/2,(height-fh)/2,fw,fh);
+    }else{
+      l.drawImage(canvas,(width-w)*.5,0,w,height);
+      l.globalCompositeOperation='destination-in';
+      const fade=l.createLinearGradient(0,height*.74,0,height);
+      fade.addColorStop(0,'black');fade.addColorStop(1,'transparent');
+      l.fillStyle=fade;l.fillRect(0,0,width,height);
+      const edge=l.createLinearGradient(0,0,width,0);
+      const start=Math.max(0,(width-w)/2/width);
+      edge.addColorStop(start,'transparent');edge.addColorStop(start+.065,'black');
+      edge.addColorStop(1-start-.065,'black');edge.addColorStop(1-start,'transparent');
+      l.fillStyle=edge;l.fillRect(0,0,width,height);
+    }
     g.save();
     const y=top+height*.46,r=Math.min(width*.44,height*.42);
     for(let i=0;i<3;i++){
@@ -242,7 +251,7 @@ window.AstraCallFilm=function({avatar,preview,state,demo=false}){
     }else{
       star(g,61,69,18,accent);
       write(preview.dataset.facing==='screen'?'屏幕共享':'语音通话',96,69,'500 26px '+fonts,accent);
-      if(dragon(s.dragon,360,102,720,681)){
+      if(dragon(s.dragon,360,102,720,s.dragon?.dataset?.shot==='full'?601:681)){
         write('Astra',360,753,'normal 68px Georgia,serif',light,'center');
       }else portrait(elapsed,level);
     }

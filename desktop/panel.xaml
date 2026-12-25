@@ -746,6 +746,8 @@
             <StackPanel>
               <Grid Margin="0,0,0,6">
                 <TextBlock Name="LiveOverviewTitle" FontSize="16" FontWeight="SemiBold" Text="通话偏好" VerticalAlignment="Center"/>
+                <Button Name="OpenAvatarStudio" HorizontalAlignment="Right" Margin="0,0,112,0" Height="34" Padding="13,5" Style="{StaticResource Tool}"
+                        Foreground="#6250B1" Background="#F1EFFC" BorderBrush="#E8E4F9" Content="形象设置" ToolTip="在本机预览形象，调整近景、全身和表情"/>
                 <Button Name="OpenCallSettings" HorizontalAlignment="Right" Height="34" Padding="13,5" Style="{StaticResource Tool}"
                         Foreground="#6250B1" Background="#F1EFFC" BorderBrush="#E8E4F9" AutomationProperties.Name="通话设置">
                   <StackPanel Orientation="Horizontal">
@@ -924,6 +926,18 @@
                 </StackPanel>
               <TextBlock Name="VoiceHelp" Style="{StaticResource Small}" Margin="0,10,0,0" Text="原生声线只选音色，不限定回复语言。"/>
             </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Card}" Padding="20,16" Margin="0,14,0,0">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                <TextBlock Text="通话形象" FontSize="16" FontWeight="SemiBold"/>
+                <TextBlock Style="{StaticResource Small}" Margin="0,4,0,0" TextWrapping="Wrap"
+                           Text="导入 Cubism 或 LangCore 模型，预览近景、全身和表情。"/>
+              </StackPanel>
+              <Button Name="EditAvatar" Grid.Column="1" Style="{StaticResource Tool}" Height="34" Padding="14,5"
+                      Foreground="#6250B1" Background="#F1EFFC" BorderBrush="#E8E4F9" Content="形象设置" ToolTip="在本机浏览器中预览和编辑"/>
+            </Grid>
           </Border>
           <Border Name="RvcSection" Style="{StaticResource Card}" Padding="20,18" Margin="0,14,0,0">
             <StackPanel>

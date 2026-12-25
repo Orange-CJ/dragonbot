@@ -1,7 +1,10 @@
-import {createHash} from 'node:crypto';
-import {lstatSync,readFileSync} from 'node:fs';
+import {createHash,randomBytes} from 'node:crypto';
+import {lstatSync,readFileSync,existsSync,mkdirSync,writeFileSync,renameSync,unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {localRoot} from '../paths.mjs';
+import {profile} from '../../web/call/avatar-options.js';
+import {cubismRuntime} from './cubism-runtime.mjs';
+import {digest,maxBundle,title} from './avatar-package.mjs';
 
 // Executable code shares the call's origin. Never serve a user-selected script
 // or a generic local directory. Only this audited, reproducible build can run.
@@ -17,17 +20,126 @@ function checked(path,size,digest){
   return bytes;
 }
 
-export function loadAvatar(root=localRoot){
+function silver(root){
   try{
     const base=join(root,'avatar'),dir=join(base,localVersion);
     if(!lstatSync(base).isDirectory()||!lstatSync(dir).isDirectory())return null;
     const code=checked(join(dir,'runtime.js'),166424,runtimeDigest);
     const model=checked(join(dir,'model.bin'),17854899,modelDigest);
-    let decisions=false;
-    try{
-      const flag=join(dir,'decisions.enabled'),info=lstatSync(flag);
-      decisions=info.isFile()&&info.size<=8&&readFileSync(flag,'utf8').trim()==='on';
-    }catch{} // Local animation never implies consent to the metered service.
-    return {code,model,decisions};
+    return {code,model};
   }catch{return null;}
+}
+
+const customId=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
+const libraryName='characters.json';
+const defaultId='silver';
+const dataDir=root=>join(root,'avatar','characters');
+const checkedDir=path=>{if(!lstatSync(path).isDirectory())throw Error('形象目录不可用');};
+const baseModel={id:defaultId,label:'银白龙姬',kind:'langcore'};
+function hasDecisions(root){
+  try{
+    const dir=join(root,'avatar',localVersion);
+    checkedDir(join(root,'avatar'));checkedDir(dir);
+    const flag=join(dir,'decisions.enabled'),info=lstatSync(flag);
+    return info.isFile()&&info.size<=8&&readFileSync(flag,'utf8').trim()==='on';
+  }catch{return false;}
+}
+export function avatarRuntimes(root=localRoot){
+  const js='text/javascript; charset=utf-8',available=new Map();
+  try{
+    const dir=join(root,'avatar',localVersion);
+    checkedDir(join(root,'avatar'));checkedDir(dir);
+    available.set('/dragon-runtime.js',{bytes:checked(join(dir,'runtime.js'),166424,runtimeDigest),type:js});
+  }catch{}
+  const sdk=cubismRuntime(root);
+  if(sdk){
+    available.set('/cubism-core.js',{bytes:sdk.core,type:js});
+    available.set('/cubism-framework.js',{bytes:sdk.framework,type:js});
+  }
+  return available;
+}
+function bounded(file,limit){
+  const info=lstatSync(file);
+  if(!info.isFile()||info.size>limit||info.size===0)throw Error('文件无效');
+  return readFileSync(file);
+}
+function catalog(root){
+  const file=join(dataDir(root),libraryName);
+  if(!existsSync(file))return {revision:0,active:defaultId,models:[]};
+  checkedDir(join(root,'avatar'));checkedDir(dataDir(root));
+  const raw=JSON.parse(bounded(file,2*1024*1024));
+  if(!Number.isSafeInteger(raw.revision)||!Array.isArray(raw.models)||raw.models.length>64)throw Error('形象清单损坏');
+  const models=raw.models.map(m=>{
+    if(m.id!==defaultId&&(!customId(m.id)||!['langcore','cubism'].includes(m.kind)))throw Error('无效形象');
+    const entry=m.id===defaultId?baseModel:{id:m.id,label:title(m.label),kind:m.kind};
+    return {...entry,settings:profile(m.settings)};
+  });
+  return {revision:raw.revision,active:raw.active===defaultId||customId(raw.active)?raw.active:defaultId,models};
+}
+export function avatarLibrary(root=localRoot){
+  const list=catalog(root);
+  if(silver(root)){
+    if(!list.models.some(m=>m.id===defaultId))list.models.unshift({...baseModel,settings:profile()});
+  }else list.models=list.models.filter(m=>m.id!==defaultId);
+  return list;
+}
+export function readCharacter(root,id){
+  if(id===defaultId)return silver(root)?.model;
+  if(!customId(id))throw Error('无效形象');
+  checkedDir(join(root,'avatar'));checkedDir(dataDir(root));
+  const bytes=bounded(join(dataDir(root),id+'.bin'),maxBundle);
+  if(digest(bytes)!==id)throw Error('形象文件已变化，请重新导入');
+  return bytes;
+}
+function atomic(file,data){
+  const tmp=file+'.'+randomBytes(8).toString('hex')+'.tmp';
+  writeFileSync(tmp,data,{flag:'wx',mode:0o600,flush:true});
+  try{renameSync(tmp,file);}catch(e){try{unlinkSync(tmp);}catch{}throw e;}
+}
+// A pending import is held only by the loopback editor. Commit the verified
+// bytes before changing the active id so interrupted saves keep the old model.
+export function saveCharacter(root,{id,label,settings,revision,activate},pending){
+  const list=catalog(root);
+  if(list.revision!==revision)throw Error('形象设置已在别处更新，请重新打开');
+  const at=list.models.findIndex(m=>m.id===id);
+  const incoming=pending&&id===pending.id&&customId(id)&&digest(pending.bytes)===id;
+  const existing=id===defaultId?baseModel:list.models[at];
+  if(!existing&&!incoming)throw Error('请重新选择模型');
+  const kind=incoming?pending.kind:existing.kind;
+  if(!avatarRuntimes(root).has(kind==='cubism'?'/cubism-core.js':'/dragon-runtime.js'))throw Error('请先安装对应的渲染组件');
+  if(!incoming&&!readCharacter(root,id))throw Error('形象文件不存在');
+  const entry={id,kind,label:id===defaultId?baseModel.label:title(label,existing?.label??pending?.label),settings:profile(settings)};
+  if(at<0){
+    if(list.models.length>=64)throw Error('最多保存 64 个形象');
+    list.models.push(entry);
+  }else list.models[at]=entry;
+  if(activate===true)list.active=id;
+  list.revision++;
+  const base=join(root,'avatar'),dir=dataDir(root);
+  checkedDir(base);
+  if(!existsSync(dir))mkdirSync(dir);
+  checkedDir(dir);
+  if(incoming)atomic(join(dir,id+'.bin'),pending.bytes);
+  atomic(join(dir,libraryName),JSON.stringify(list));
+  return avatarLibrary(root);
+}
+
+export function loadAvatar(root=localRoot){
+  let list;
+  try{
+    list=catalog(root);
+    const picked=list.models.find(m=>m.id===list.active);
+    if(picked&&picked.id!==defaultId){
+      const model=readCharacter(root,picked.id),decisions=hasDecisions(root);
+      const scripts=avatarRuntimes(root);
+      if(picked.kind==='cubism'&&scripts.has('/cubism-core.js'))
+        return {model,decisions,custom:true,kind:'cubism',settings:picked.settings,
+          core:scripts.get('/cubism-core.js').bytes,framework:scripts.get('/cubism-framework.js').bytes};
+      if(picked.kind==='langcore'&&scripts.has('/dragon-runtime.js'))
+        return {model,decisions,custom:true,kind:'langcore',settings:picked.settings,code:scripts.get('/dragon-runtime.js').bytes};
+    }
+  }catch{} // A broken optional component must not prevent dialling.
+  const builtIn=silver(root);
+  if(!builtIn)return null;
+  return {...builtIn,decisions:hasDecisions(root),settings:profile(list?.models.find(m=>m.id===defaultId)?.settings)};
 }

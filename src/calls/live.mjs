@@ -6,6 +6,7 @@ import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {once} from 'node:events';
 import {connectLive} from './live-model.mjs';
 import {loadAvatar} from './avatar.mjs';
+import {enabledSpecials} from '../../web/call/avatar-options.js';
 import {isStockVoice,voiceName} from './voice-settings.mjs';
 import {canSpeak,openSpeech} from './live-speech.mjs';
 import {conversation,exchange} from './live-hybrid.mjs';
@@ -42,6 +43,8 @@ const files=new Map([
   ['/phone.js',['live-client.js','text/javascript; charset=utf-8']],
   ['/avatar.css',['live-avatar.css','text/css; charset=utf-8']],
   ['/avatar.js',['live-avatar.js','text/javascript; charset=utf-8']],
+  ['/avatar-options.js',['avatar-options.js','text/javascript; charset=utf-8']],
+  ['/cubism.js',['live-cubism.js','text/javascript; charset=utf-8']],
   ['/reactions.js',['live-reactions.js','text/javascript; charset=utf-8']],
   ['/voice-stream.js',['live-vc-client.js','text/javascript; charset=utf-8']],
   ['/topics.js',['live-topics.js','text/javascript; charset=utf-8']],
@@ -59,7 +62,7 @@ const headers={
   'Content-Security-Policy':"default-src 'none'; img-src 'self' blob:; connect-src 'self'; media-src blob: 'self'; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 };
 const json='application/json; charset=utf-8';
-function end(res,status,body={},type=json,mediaOrigin,desktopPage=false){
+function end(res,status,body={},type=json,mediaOrigin,desktopPage=false,cubism=false){
   if(res.destroyed||res.writableEnded)return;
   const bytes=type===json?Buffer.from(JSON.stringify(body)):body;
   const extra=mediaOrigin?{'Content-Security-Policy':headers['Content-Security-Policy'].replace("connect-src 'self'",
@@ -67,6 +70,7 @@ function end(res,status,body={},type=json,mediaOrigin,desktopPage=false){
   // Only a locally dialled desktop page can ask for display access. A phone
   // invitation opened on a PC still gets the restrictive default.
   if(desktopPage)extra['Permissions-Policy']=headers['Permissions-Policy'].replace('display-capture=()','display-capture=(self)');
+  if(cubism&&mediaOrigin)extra['Content-Security-Policy']=extra['Content-Security-Policy'].replace("script-src 'self'","script-src 'self' 'wasm-unsafe-eval'");
   res.writeHead(status,{...headers,...extra,'Content-Type':type,'Content-Length':Buffer.byteLength(bytes)});
   res.end(bytes);
 }
@@ -253,7 +257,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       if(path===c.probe&&c.phase==='opening')return end(res,200,c.proof,'text/plain');
       const file=c.files.get(path);
       if(!file)return end(res,404);
-      return end(res,200,file.bytes,file.type,path==='/'?c.origin:undefined,path==='/'&&c.desktop);
+      return end(res,200,file.bytes,file.type,path==='/'?c.origin:undefined,path==='/'&&c.desktop,c.files.has('/cubism-core.js'));
     }
     if(req.method!=='POST'||req.headers.origin!==c.origin||!['/api/check','/api/watch','/api/art','/api/avatar','/api/session','/api/ping','/api/end','/api/cancel','/api/warm','/api/conversion','/api/next','/api/action','/api/frame'].includes(path))
       return end(res,403);
@@ -314,7 +318,8 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       return setTimeout(()=>{if(active(c))stop();},120).unref();
     }
     if(path==='/api/check')return end(res,200,{remaining:c.deadline-now(),duration:c.duration,topics:c.topics,video:c.video,...(c.desktop?{desktop:true}:{}),
-      ...(c.avatar?{avatar:{decisions:c.avatar.decisions===true}}:{}),
+      ...(c.avatar?{avatar:{decisions:c.avatar.decisions===true,...(c.avatar.settings?{
+        kind:c.avatar.kind??'langcore',custom:c.avatar.custom===true,settings:c.avatar.settings,specials:enabledSpecials(c.avatar.settings)}: {})}}:{}),
       autoRecord:suggestedRecording(),stopOnHide:c.stopOnHide,autoCamera:settings(c).autoCamera,
       hybrid:supports(c,'ja'),chinese:supports(c,'zh'),...(supports(c,'vc')?conversionInfo(previewVoice()):{}),
       preferred:c.preferred,revision:c.warmRevision});
@@ -349,7 +354,9 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     const remember=data.remember===true;
     // Local animation works even without the optional metered triggers.
     const avatarMode=c.avatar&&['full','reduced'].includes(data.avatarMode)?data.avatarMode:null;
+    const customAvatar=!!avatarMode&&c.avatar?.custom===true;
     const reactions=c.avatar?.decisions===true&&data.reactions===true;
+    const specials=avatarMode==='full'&&reactions?enabledSpecials(c.avatar.settings):[];
     c.avatar=null;
     try{
       const context=await readContext();
@@ -366,7 +373,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
             duration:c.duration,topics:c.topics,topicContext:context});
       }
       c.socket=await provider({key,sdp:data.sdp,context,remember,signal:c.abort.signal,delegate,hybrid:c.hybrid,
-        topicQuietMs:c.topics.quietMs,topicIdeas:c.topics.ideas,avatarMode,reactions,
+        topicQuietMs:c.topics.quietMs,topicIdeas:c.topics.ideas,avatarMode,customAvatar,reactions,specials,
         getConversion:()=>c.conversion,
         onClosed:({graceful,turns})=>{
           if(active(c))stop(graceful?'ended':'failed');
@@ -431,7 +438,11 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       for(const [path,[name,type]] of files)c.files.set(path,{type,bytes:readFileSync(new URL('../../web/call/'+name,import.meta.url))});
       c.art=artwork();
       c.avatar=avatar();
-      if(c.avatar)c.files.set('/dragon-runtime.js',{type:'text/javascript; charset=utf-8',bytes:c.avatar.code});
+      if(c.avatar?.code)c.files.set('/dragon-runtime.js',{type:'text/javascript; charset=utf-8',bytes:c.avatar.code});
+      if(c.avatar?.core&&c.avatar.framework){
+        c.files.set('/cubism-core.js',{type:'text/javascript; charset=utf-8',bytes:c.avatar.core});
+        c.files.set('/cubism-framework.js',{type:'text/javascript; charset=utf-8',bytes:c.avatar.framework});
+      }
       const server=c.server=http.createServer({maxHeaderSize:8192,headersTimeout:8500,requestTimeout:12000,
         keepAliveTimeout:3500},(req,res)=>{serve(c,req,res).catch(()=>end(res,400));});
       server.maxConnections=32;

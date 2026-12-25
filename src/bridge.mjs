@@ -5,6 +5,7 @@ import QRCode from 'qrcode-terminal/vendor/QRCode/index.js';
 import levels from 'qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel.js';
 import { createInterface } from 'node:readline';
 import { createCalls } from './calls/live.mjs';
+import {openAvatarStudio} from './calls/avatar-studio.mjs';
 import { readSilver,readFrost,readSugar } from './calls/voice-settings.mjs';
 import {referenceCatalog} from './calls/voice-paths.mjs';
 import {rvcCatalog,rvcMenu} from './calls/rvc-settings.mjs';
@@ -28,6 +29,7 @@ delete process.env.OPENAI_API_KEY;
 const recall=createRecall();
 let bot, endScan, configure, localCall, localBili, disconnect, refreshRvc, active=false, memoryKey, testOnce=false, liveOnce=false;
 const folder=join(process.env.LOCALAPPDATA,'AstraQQ');
+let studio;
 const input=createInterface({input:process.stdin,terminal:false});
 const fatal=()=>{emit('failed');setTimeout(()=>process.exit(1),200);};
 process.stdout.on('error',()=>process.exit(0));
@@ -125,6 +127,13 @@ input.on('line',async line=>{
     if(line.length>160)return;
     let item;
     try{item=JSON.parse(line);}catch{return;}
+    if(item?.type==='avatarStudio'){
+      try{
+        if(!studio||studio.closed)studio=await openAvatarStudio();
+        emit('avatarStudio',{localUrl:studio.url});
+      }catch{emit('avatarStudio');}
+      return;
+    }
     if(item?.type==='refreshRvc'&&refreshRvc){
       const catalog=rvcCatalog();
       emit('rvcMenu',{rvc:rvcMenu(catalog),...refreshRvc(catalog)});
@@ -155,6 +164,7 @@ input.on('line',async line=>{
   if(login?.appId&&login?.appSecret) connect(login); else bind();
 });
 input.on('close',()=>{
+  studio?.close();
   disconnect?.();endScan?.();bot?.stop();
   // Give the live sideband a brief chance to flush session.close.
   setTimeout(()=>process.exit(0),350).unref();
