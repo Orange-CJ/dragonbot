@@ -127,13 +127,9 @@
           <input id="autoRecord" type="checkbox" role="switch" autocomplete="off" aria-description="只对本次通话生效。录制文件保留在当前设备，结束后请手动保存。">
           <span class="toggle"></span>
         </label>
-        <label class="option preference" id="demoPreference" hidden>
-          <span class="setting"><svg aria-hidden="true"><use href="#displayGlyph"/></svg><span>演示模式<small id="demoHint">后台保留镜头或共享画面，允许主动搭话。录像会继续并录入当前画面。</small></span></span>
-          <input id="demoMode" type="checkbox" role="switch" autocomplete="off" aria-label="本次通话开启演示模式" aria-describedby="demoHint">
-          <span class="toggle"></span>
-        </label>
+        <p id="backgroundHint">切到后台会继续通话，手机系统可能暂停镜头或录制。</p>
         <div id="callActions">
-          <button id="start" class="primary"><svg aria-hidden="true"><use id="startIcon" href="#phone"/></svg><span id="startLabel">语音接听</span></button>
+          <button id="start" class="primary" aria-describedby="backgroundHint"><svg aria-hidden="true"><use id="startIcon" href="#phone"/></svg><span id="startLabel">语音接听</span></button>
         </div>
         <button id="cancelDesktop" type="button" class="light" hidden>取消</button>
         <button id="copyLink" class="light" hidden><svg><use href="#copy"/></svg>复制链接，去浏览器打开</button>
@@ -145,7 +141,7 @@
           <button id="mute" class="round" aria-pressed="false"><span><svg><use id="micIcon" href="#mic"/></svg></span><b id="micText">静音</b></button>
           <button id="camera" class="round" aria-pressed="false" disabled><span><svg><use href="#cam"/></svg></span><b id="camText">开镜头</b></button>
           <button id="hangup" class="round"><span><svg><use href="#phone"/></svg></span><b id="endText">挂断</b></button>
-          <button id="shareScreen" type="button" class="round" aria-pressed="false" aria-description="选择标签页、窗口或整个屏幕，不分享系统声音。共享画面不录入通话视频。" hidden disabled><span><svg aria-hidden="true"><use id="screenIcon" href="#displayGlyph"/></svg></span><b id="screenText">共享屏幕</b></button>
+          <button id="shareScreen" type="button" class="round" aria-pressed="false" aria-description="只分享所选画面，不分享系统声音。录视频时会录入共享画面。" hidden disabled><span><svg aria-hidden="true"><use id="screenIcon" href="#displayGlyph"/></svg></span><b id="screenText">共享屏幕</b></button>
           <button id="ccButton" class="round" aria-pressed="false" aria-controls="captions"><span><svg><use href="#cc"/></svg></span><b>字幕</b></button>
         </div>
         <p id="liveNote" class="note"></p>

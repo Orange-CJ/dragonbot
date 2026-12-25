@@ -817,29 +817,12 @@
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="1.4*"/><ColumnDefinition Width="1.4*"/></Grid.ColumnDefinitions>
                   <RadioButton Grid.Column="0" Name="RecordOff" Style="{StaticResource Pill}" GroupName="CallRecording" Content="关闭" ToolTip="需要时仍可在通话中手动录制"/>
                   <RadioButton Grid.Column="1" Name="RecordAudio" Style="{StaticResource Pill}" GroupName="CallRecording" Content="只录声音" ToolTip="录下你和 Astra 的声音"/>
-                  <RadioButton Grid.Column="2" Name="RecordVideo" Style="{StaticResource Pill}" GroupName="CallRecording" Content="通话视频" ToolTip="录下通话画面和双方声音。不开镜头时显示 Astra 头像。"/>
+                  <RadioButton Grid.Column="2" Name="RecordVideo" Style="{StaticResource Pill}" GroupName="CallRecording" Content="通话视频" ToolTip="录下双方声音和通话画面。共享屏幕时会录入你选择的画面。"/>
                   </Grid>
                 </Border>
               </Grid>
-              <Grid Grid.Row="3" Grid.ColumnSpan="3" Margin="0,11,0,0">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <TextBlock Text="切到后台停止录制" Style="{StaticResource Label}" VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="1" Name="StopOnHideHint" VerticalAlignment="Center" Margin="16,0,10,0">
-                  <TextBlock.Style>
-                    <Style TargetType="TextBlock" BasedOn="{StaticResource Small}">
-                      <Setter Property="Text" Value="切换标签页或最小化时停录。电脑演示模式下继续录制。"/>
-                      <Style.Triggers>
-                        <DataTrigger Binding="{Binding IsChecked, ElementName=StopOnHide}" Value="False">
-                          <Setter Property="Text" Value="后台继续录音。普通视频显示头像，演示模式保留分享画面。"/>
-                        </DataTrigger>
-                      </Style.Triggers>
-                    </Style>
-                  </TextBlock.Style>
-                </TextBlock>
-                <CheckBox Grid.Column="2" Name="StopOnHide" Style="{StaticResource Switch}" IsChecked="True"
-                          AutomationProperties.Name="切到后台停止录制" AutomationProperties.HelpText="{Binding Text, ElementName=StopOnHideHint}"
-                          ToolTipService.ShowOnDisabled="True" ToolTip="下次通话生效，手动和自动录制都适用。电脑通话页开启演示模式后，当前分享的画面也会录入视频。系统仍可能暂停后台网页。"/>
-              </Grid>
+              <TextBlock Grid.Row="3" Grid.ColumnSpan="3" Style="{StaticResource Small}" Margin="0,11,0,0" TextWrapping="Wrap"
+                         Text="切到后台后，通话、已分享的画面和录制会继续。电脑录横屏，手机录竖屏。"/>
             </Grid>
           </Border>
           <Border Name="PhoneCard" Style="{StaticResource Card}" Padding="20,14,20,15" Margin="0,14,0,0">

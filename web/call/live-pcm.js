@@ -1,8 +1,11 @@
 // One input, one silent output. No microphone monitoring or audio on the network.
 class AstraPcm extends AudioWorkletProcessor{
-  constructor(){
+  constructor({processorOptions}={}){
     super();
-    this.block=new Int16Array(4096);this.cursor=0;this.done=false;
+    // While filming, the same PCM deliveries can clock the picture when
+    // the browser throttles background timers. Keep audio-only batches big.
+    this.size=processorOptions?.video?Math.round(sampleRate/30):4096;
+    this.block=new Int16Array(this.size);this.cursor=0;this.done=false;
     this.port.onmessage=()=>{
       if(this.done)return;
       this.done=true;
@@ -14,7 +17,7 @@ class AstraPcm extends AudioWorkletProcessor{
     if(!this.cursor)return;
     const data=this.cursor===this.block.length?this.block:this.block.slice(0,this.cursor);
     this.port.postMessage(data,[data.buffer]);
-    this.block=new Int16Array(4096);this.cursor=0;
+    this.block=new Int16Array(this.size);this.cursor=0;
   }
   process(inputs,outputs){
     if(this.done)return false;

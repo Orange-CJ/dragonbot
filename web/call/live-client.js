@@ -4,7 +4,7 @@ const mode=()=>document.body.dataset.mode;
 const show=(id,on)=>{$(id).hidden=!on;};
 const say=(id,text)=>{$(id).textContent=text;};
 const statusLine=text=>say('status',text);
-let desktop=false,demo=false,fallback='想再聊，回 QQ 说「打个电话」就好。';
+let desktop=false,fallback='想再聊，回 QQ 说「打个电话」就好。';
 const pad=n=>String(n).padStart(2,'0');
 const stamp=ms=>{const s=Math.max(0,Math.floor(ms/1000));return pad(Math.floor(s/60))+':'+pad(s%60);};
 const speaker=$('speaker'),bars=[];
@@ -76,9 +76,10 @@ $('vcToggle').onchange=()=>{
     else if(enabled)void startConversion();
   }
 };
-const canChat=()=>mode()==='active'&&!muted&&!camBusy&&(demo||document.visibilityState==='visible')&&
+const livePicture=()=>sharing&&camTrack?.readyState==='live'&&camTrack.enabled!==false&&!camTrack.muted;
+const canChat=()=>mode()==='active'&&!muted&&!camBusy&&(!ctx||ctx.state==='running')&&
   localStream?.getAudioTracks().some(t=>t.readyState!=='ended'&&t.enabled!==false&&!t.muted)&&
-  (!sharing||camTrack?.readyState==='live'&&!camTrack.muted&&($('preview').readyState>=2||demo&&document.visibilityState==='hidden'))&&
+  (!livePicture()||$('preview').readyState>=2||document.visibilityState==='hidden')&&
   events?.readyState==='open'&&pc?.connectionState!=='disconnected'&&Date.now()-beat<15000&&deadline-Date.now()>12000;
 function liveDirection(content){
   if(events?.readyState!=='open')return null;
@@ -102,7 +103,7 @@ const topicRules=ideas=>'以下只管主动搭话，不影响正常对话。每�
 function offerLive(id,scene,unanswered){
   const prior=livePrompts.get(events);
   const ideas=topics.ideas===true;
-  const source=!sharing?'纯语音':videoSource==='screen'?'屏幕':'镜头';
+  const source=!livePicture()?'纯语音':videoSource==='screen'?'屏幕':'镜头';
   const cue=source+(scene?'新画面，'+(unanswered?'只说新感想，不提问。':'有趣才聊一句。'):
     ideas?(unanswered?'，换题，分享个新想法。':'，随口聊一句。'):
       (unanswered?'，换题，只说感想。':'，有话接一句。'));
@@ -126,9 +127,10 @@ const sceneDetector=window.AstraScene?.();
 const topics=window.AstraTopics({
   ready:canChat,makeId:()=>newControl(),
   async offer(id,{scene,unanswered}){
-    if(scene&&!sharing)return false;
+    const audioOnly=!livePicture();
+    if(scene&&audioOnly)return false;
     if(!hybrid||liveLocal)return offerLive(id,scene,unanswered);
-    const result=await action({action:'topic',version:camEpoch,after:rx,id,scene,audioOnly:!sharing});
+    const result=await action({action:'topic',version:camEpoch,after:rx,id,scene,audioOnly});
     return result?.accepted===true;
   },
   withdraw(id){
@@ -157,7 +159,7 @@ function watchQuiet(){
     const mic=micLevel?.audible();
     // The detector sees the already shared preview only. No frames leave
     // the device through this path; an offer uses the normal call channel.
-    const visible=sharing&&canChat();
+    const visible=livePicture()&&canChat();
     if(sharing&&!visible)sceneDetector?.reset();
     const changed=visible&&sceneDetector?.sample($('preview'),camTrack);
     topics.tick(busy,mic,changed,visible&&sceneDetector?.isStable);
@@ -175,13 +177,11 @@ $('topics').onclick=()=>{
 };
 const choices=[['chooseZh','zh'],['chooseJa','ja'],['chooseNative','native']];
 let selection='native',warmTarget='',warmRevision=0;
-const recorder=window.AstraRecorder?.(()=>({ctx,localStream,hybrid,localAudio,remote:speaker.srcObject,muted,captions,demo,
-  actor,liveCaption:subtitles.liveText,
-  track:demo?camTrack:null,
-  sharing:(videoSource==='camera'||demo&&videoSource==='screen')&&sharing&&camTrack?.readyState==='live'&&!camTrack.muted}));
+const recorder=window.AstraRecorder?.(()=>({ctx,localStream,hybrid,localAudio,remote:speaker.srcObject,muted,captions,
+  actor,liveCaption:subtitles.liveText,track:camTrack,
+  sharing:(videoSource==='camera'||desktop&&videoSource==='screen')&&livePicture()}));
 let offeredRecording='off',pendingRecording='off',canRecordVideo=false;
-function showRecordingChoice(type,stopOnHide){
-  recorder?.setStopOnHide(stopOnHide);
+function showRecordingChoice(type){
   const control=$('autoRecord');
   const Audio=window.AudioContext||window.webkitAudioContext;
   const enabled=type==='audio'||type==='video';
@@ -195,8 +195,8 @@ function showRecordingChoice(type,stopOnHide){
   if(!enabled)return;
   $('autoRecordIcon').setAttribute('href',canRecordVideo?'#cam':'#voice');
   const name=canRecordVideo?'录视频':type==='video'?'仅录声音':'录音';
-  say('autoRecordText',!canRecord?'此浏览器无法自动录制':
-    stopOnHide===false?'自动'+name+' · 后台继续':name==='仅录声音'?'接通后仅录声音':'接通后自动'+name);
+  say('autoRecordText',!canRecord?'此浏览器无法自动录制':desktop&&canRecordVideo?'自动录视频 · 含共享画面':
+    name==='仅录声音'?'接通后仅录声音':'接通后自动'+name);
 }
 function language(next){
   if(!['checking','ready'].includes(mode()))return;
@@ -263,16 +263,15 @@ function note(){
   show('shareScreen',desktop);
   $('shareScreen').disabled=!enabled||!!camBusy||!available;
   $('shareScreen').setAttribute('aria-pressed',String(screen));
-  const shareHint=demo?'只分享所选画面，不分享系统声音。录视频时会录入共享画面。':'选择标签页、窗口或整个屏幕，不分享系统声音。共享画面不录入通话视频。';
-  $('shareScreen').setAttribute('aria-description',shareHint);
+  const shareHint=$('shareScreen').getAttribute('aria-description');
   $('shareScreen').title=screen?'停止共享，继续语音通话':available?shareHint:'请在电脑版 Edge 或 Chrome 中共享屏幕';
   $('screenIcon').setAttribute('href',screen?'#displayStop':'#displayGlyph');
   say('screenText',screen?'停止共享':'共享屏幕');
-  say('callKind',(demo?'演示中 · ':'')+(screen?'屏幕共享':camera?'视频通话':'语音通话'));
+  say('callKind',screen?'屏幕共享':camera?'视频通话':'语音通话');
   if(screen){
     const surface=camTrack?.getSettings?.().displaySurface;
     say('sharing',camTrack?.muted?'共享已暂停':surface==='window'?'正在共享窗口':surface==='browser'?'正在共享标签页':'正在共享屏幕');
-  }else say('sharing','正在分享');
+  }else say('sharing',camTrack?.muted?'镜头已暂停':'正在分享');
   const hint=camProblem||(camBusy==='screen'?'请选择要分享的画面…':camBusy?'正在打开镜头…':!enabled?'这次只能用语音通话':'');
   say('cameraNote',hint);show('cameraNote',!!hint);
 }
@@ -347,15 +346,11 @@ function videoMuted(track){
   if(track!==camTrack)return;
   sharePreview?.update();
   recorder?.sourceChanged();
-  if(videoSource==='camera'&&!demo){
-    if(document.visibilityState==='hidden')stopCamera('',false,camBusy==='screen');
-    return;
-  }
-  // The browser may temporarily blank a minimized or protected window.
-  // Withdraw stale frames, then resume only if the very same track returns.
-  stopWatching();
+  // The browser may temporarily pause a camera or blank a shared window.
+  // Use voice-only topics until the same track returns. Never refer to a
+  // frozen camera or screen as though it were still live.
   reportSharing(!track.muted);
-  if(!track.muted)watchQuiet();
+  watchQuiet();
   note();
 }
 async function openVideo(kind,desired=lens,flip=false){
@@ -407,10 +402,12 @@ async function openVideo(kind,desired=lens,flip=false){
     show('viewfinder',true);
     recorder?.sourceChanged();
     if(desktop)document.title=screen?'正在共享屏幕 · Astra':'Astra · 视频通话';
-    reportSharing(!screen||!track.muted);note();voiceStatus();
+    reportSharing(!track.muted);note();voiceStatus();
     // A backgrounded preview can be paused independently of WebRTC.
-    view.play().catch(()=>{if(current()&&!screen)stopCamera('无法预览镜头，语音仍在继续');});
-    if(!screen||!track.muted)watchQuiet();
+    view.play().catch(()=>{
+      if(current()&&!screen&&document.visibilityState==='visible')stopCamera('无法预览镜头，语音仍在继续');
+    });
+    watchQuiet();
   }catch(e){
     if(!current()){retire(track);return;}
     pendingVideo=null;
@@ -441,7 +438,7 @@ async function pictureBlob(view,track,screen,live){
   try{
     // Background tabs can stop painting their preview. Read the selected
     // WebRTC video track directly rather than a cached or frozen thumbnail.
-    if((screen||demo&&document.visibilityState==='hidden')&&window.ImageCapture){
+    if((screen||document.visibilityState==='hidden')&&window.ImageCapture){
       try{bitmap=await new ImageCapture(track).grabFrame();}catch{}
     }
     if(!live()||(!bitmap&&(view.readyState<2||view.paused)))return null;
@@ -460,8 +457,7 @@ async function pictureBlob(view,track,screen,live){
 }
 async function sendFrame(event,own){
   const v=$('preview'),version=camEpoch,track=camTrack,screen=videoSource==='screen';
-  const live=()=>own===serial&&mode()==='active'&&sharing&&version===camEpoch&&version===event.version&&
-    (document.visibilityState==='visible'||demo||(screen&&!event.topic))&&track===camTrack&&track?.readyState==='live'&&!track.muted&&
+  const live=()=>own===serial&&mode()==='active'&&livePicture()&&version===camEpoch&&version===event.version&&track===camTrack&&
     (!event.topic||topics.valid(event.topic));
   let packet=null;
   try{
@@ -961,7 +957,7 @@ async function ice(peer){
   return peer.localDescription.sdp;
 }
 async function dial(){
-  if(mode()!=='ready')return;
+  if(mode()!=='ready'||document.visibilityState!=='visible')return;
   if(Date.now()>=expiry)return finish('邀请已过期');
   if(!navigator.mediaDevices?.getUserMedia||!window.RTCPeerConnection){
     if(desktop)return statusLine('请将 Edge 或 Chrome 设为默认浏览器后重新拨打');
@@ -970,13 +966,8 @@ async function dial(){
   }
   const own=++serial;
   lens='user';
-  // Only this desktop call can opt in. An invitation, model, previous call
-  // or phone cannot enable background capture or record a display surface.
-  demo=desktop&&$('demoMode').checked&&document.visibilityState==='visible';
-  if(demo)document.querySelector('#filmStart small').textContent='横屏录制当前分享的画面、可见字幕和双方声音';
-  else document.querySelector('#filmStart small').textContent='竖屏画面、可见字幕和双方声音';
-  pendingRecording=$('autoRecord').checked&&document.visibilityState==='visible'?offeredRecording:'off';
-  joinWithVideo=cameraDefault&&document.visibilityState==='visible';
+  pendingRecording=$('autoRecord').checked?offeredRecording:'off';
+  joinWithVideo=cameraDefault;
   setMode('dialing',joinWithVideo?'请允许麦克风，接通后再开启镜头':'请允许使用麦克风');
   timeout=setTimeout(()=>{if(own===serial)finish('等待麦克风超时');},65000);
   try{
@@ -1112,23 +1103,19 @@ $('copyLink').onclick=async()=>{
   }catch{statusLine('点右上角菜单，选择在浏览器打开');}
 };
 $('remember').checked=false;
-$('demoMode').checked=false;
 window.addEventListener('pagehide',()=>{if(desktop||redeemed||mode()==='dialing')finish();});
 document.addEventListener('visibilitychange',()=>{
   if(document.visibilityState==='visible'){
-    tick();void screenOn();if(hybrid)ctx?.resume().catch(()=>{});
+    tick();void screenOn();
+    if(mode()==='active')ctx?.resume().catch(()=>{});
     recorder?.visible();
-    if(videoSource==='screen'||demo&&sharing)$('preview').play().catch(()=>{});
+    if(sharing)$('preview').play().catch(()=>{});
   }else{
     recorder?.hidden();pendingRecording='off';
-    if(!demo){topics.cancel();sceneDetector?.reset();}
     joinWithVideo=false;
-    // Picking another tab may hide this page before the picker resolves.
-    // Never initiate camera access in the background. A desktop demo may
-    // only retain a previously opened track or finish the user's picker.
-    if(camBusy==='screen'){
-      if(videoSource==='camera'&&!demo)stopCamera('',false,true);
-    }else if(videoSource!=='screen'&&(camBusy||camTrack&&!demo))stopCamera('已停止分享镜头，回来后可手动开启');
+    // Keep existing tracks. A screen picker can itself hide this page,
+    // but a pending camera request must not turn on a lens while away.
+    if(camBusy==='camera')stopCamera('回来后可手动开启镜头');
   }
 });
 window.addEventListener('pageshow',tick);
@@ -1140,7 +1127,8 @@ function desktopLayout(lifetime){
   fallback='想再聊，回到 Astra 的「通话中心」就好。';
   try{history.replaceState(null,'',location.pathname);}catch{}
   show('flip',false);show('cancelDesktop',true);show('desktopHeading',true);
-  show('demoPreference',true);
+  say('backgroundHint','切到后台后，已开启的镜头、共享和录制会继续。');
+  document.querySelector('#filmStart small').textContent='横屏画面、可见字幕和双方声音';
   document.querySelector('#soundStart small').textContent='录下你和 Astra 的声音';
   // The local listener closing also ends this page, even before the mic opens.
   const closed=()=>{
@@ -1162,7 +1150,7 @@ async function init(){
     $('topics').setAttribute('aria-checked',String(topics.enabled));
     cameraDefault=result.autoCamera===true;
     if(result.desktop===true)desktopLayout(result.remaining+result.duration);
-    showRecordingChoice(result.autoRecord,result.stopOnHide);
+    showRecordingChoice(result.autoRecord);
     $('startIcon').setAttribute('href',cameraDefault?'#cam':'#phone');
     say('startLabel',desktop?(cameraDefault?'开始视频通话':'开始语音通话'):(cameraDefault?'开视频接听':'语音接听'));
     const art=post('art',{token}).then(blob=>{

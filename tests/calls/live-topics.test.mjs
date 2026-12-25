@@ -55,7 +55,7 @@ test('A spoken pause spans fragments and only restores the automatic switch, nev
   assert.equal(c.toggle(),false);
   assert.equal(c.hear({delta:'继续聊吧'}),false);assert.equal(c.enabled,false);
 });
-test('Toggle, backgrounding, mute and resumed speech retire pending opportunities. A switch never counts as an answer',()=>{
+test('Toggling, losing readiness and resuming speech retire pending opportunities. A switch never counts as an answer',()=>{
   const {c,opened,closed,allow,tick}=phone();
   c.configure(topicPolicy({topicInterval:15,topicCooldown:0}));
   tick(6000);c.toggle();assert.equal(c.valid('1'),false);tick(65000);assert.equal(opened.length,1);
@@ -503,6 +503,7 @@ function liveCues(ideas=false){
   assert.doesNotMatch(code,/nativeJapanese/);
   const start=code.indexOf('function reportSharing(');
   const report=code.slice(start,code.indexOf('\n}',start)+2);
+  const picture=code.slice(code.indexOf('const livePicture='),code.indexOf('const canChat='));
   const topics=code.slice(code.indexOf('function liveDirection('),code.indexOf('function stopWatching('));
   const sent=[];
   let seq=0;
@@ -510,9 +511,24 @@ function liveCues(ideas=false){
   const context={camEpoch:0,sharing:false,videoSource:'',hybrid:false,liveLocal:false,selection:'native',converted:false,
     window:{AstraTopics:opts=>({...opts,ideas})},canChat:()=>true,newControl:()=>++seq,
     events:channel(),performance:{now:()=>100},liveCue:null};
-  const cues=runInNewContext(topics+report+'\ntopics',context);
+  context.camTrack={readyState:'live',muted:false};
+  const cues=runInNewContext(picture+topics+report+'\ntopics',context);
   return {sent,context,cues,channel};
 }
+test('a paused picture allows only voice cues until the current track returns',async()=>{
+  for(const videoSource of ['screen','camera']){
+    const {context,cues,sent}=liveCues();
+    Object.assign(context,{sharing:true,videoSource});
+    context.camTrack.muted=true;
+    assert.equal(await cues.offer('stale',{scene:true}),false);
+    assert.equal(sent.length,0);
+    assert.ok(await cues.offer('audio',{}));
+    assert.ok(sent.at(-1).content.endsWith('\n纯语音，有话接一句。'));
+    context.camTrack.muted=false;
+    assert.ok(await cues.offer('resumed',{scene:true}));
+    assert.ok(sent.at(-1).content.startsWith(videoSource==='screen'?'屏幕新画面':'镜头新画面'));
+  }
+});
 test('without ideas every Live route returns to the original context-first rules, including after an unanswered remark',async()=>{
   for(const selection of ['native','vc','ja','zh']){
     const {sent,context,cues}=liveCues();

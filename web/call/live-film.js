@@ -1,8 +1,8 @@
 'use strict';
-// Only the caller's current shared source can enter a take. A desktop demo
-// opts in to screen frames for this take; regular videos remain camera-only.
-window.AstraCallFilm=function({avatar,preview,state,demo=false}){
-  const wide=demo===true,W=wide?1920:720,H=wide?1080:1280;
+// Use the invitation's device, not viewport dimensions. A narrow desktop
+// window still records in landscape and only desktop calls accept a screen.
+window.AstraCallFilm=function({avatar,preview,state,desktop=false}){
+  const wide=desktop===true,W=wide?1920:720,H=wide?1080:1280;
   const stageH=H-108; // Leave a fixed caption rail so the shared view never jumps.
   const make=()=>Object.assign(document.createElement('canvas'),{width:W,height:H});
   const canvas=make(),sky=make(),g=canvas.getContext('2d',{alpha:false}),b=sky.getContext('2d',{alpha:false});
@@ -111,12 +111,10 @@ window.AstraCallFilm=function({avatar,preview,state,demo=false}){
     g.drawImage(layer,x-width/2,top);
     g.restore();return true;
   }
-  // Never retain a frame across a source change. Only a desktop demo can
-  // supply background VideoFrames or include screen pixels in a recording.
+  // Background VideoFrames belong to the same selected source on both devices.
   function source({sharing,frame}){
     const facing=preview.dataset.facing;
     if(!sharing||!(facing==='user'||facing==='environment'||wide&&facing==='screen'))return null;
-    if(!wide)frame=null;
     if(!frame&&preview.readyState<2)return null;
     const width=frame?(frame.displayWidth??frame.width):preview.videoWidth;
     const height=frame?(frame.displayHeight??frame.height):preview.videoHeight;
@@ -270,20 +268,34 @@ window.AstraCallFilm=function({avatar,preview,state,demo=false}){
   const stream=canvas.captureStream(fps);
   const [track]=stream.getVideoTracks();
   if(!track)throw Error('no video');
-  let timer,raf,prev=-Infinity,stopped=false;
+  let timer,raf,prev=-Infinity,stopped=false,nextFrame=-Infinity;
   const rafMode=fps===30&&typeof requestAnimationFrame==='function';
   function halt(){
     stopped=true;clearInterval(timer);
     if(raf!==undefined)cancelAnimationFrame(raf);
   }
-  return {track,redraw(){render();track.requestFrame?.();},start(failed){
+  function redraw(paced=false){
+    if(stopped)return;
+    // Camera frames, existing audio blocks and the backup timer can all
+    // arrive together. Coalesce them, but draw source changes immediately.
+    if(paced){
+      const now=performance.now(),period=1000/fps;
+      if(now+3<nextFrame)return;
+      nextFrame=Math.max(nextFrame+period,now+period*.75);
+    }else nextFrame=-Infinity;
+    render();track.requestFrame?.();
+  }
+  return {track,redraw,start(failed){
     render();
     function draw(){
       if(stopped)return;
       try{
         if(track.readyState==='ended')throw Error('ended');
-        render();
-        if(rafMode)track.requestFrame?.();
+        if(document.visibilityState==='hidden')redraw(true);
+        else{
+          render();
+          if(rafMode)track.requestFrame?.();
+        }
       }catch{halt();failed();}
     }
     function visibleFrame(now){
@@ -294,8 +306,7 @@ window.AstraCallFilm=function({avatar,preview,state,demo=false}){
       if(!stopped)raf=requestAnimationFrame(visibleFrame);
     }
     if(rafMode)raf=requestAnimationFrame(visibleFrame);
-    // The browser can suspend rAF in a background demo. Its existing
-    // recorder is the sole owner of background capture permission.
+    // A background tab can suspend rAF. Keep drawing the same take.
     timer=setInterval(()=>{if(!rafMode||document.visibilityState==='hidden')draw();},1000/fps);
   },close(){
     halt();track.stop();

@@ -128,7 +128,7 @@ window.AstraSeekableMp4=(()=>{
           // rounding drift into the previous sample prevents long-call skew.
           if(t.deltas.length){
             const last=t.deltas.at(-1)+start-t.end;
-            check(last>0&&last<=limit);t.deltas[t.deltas.length-1]=last;
+            check(last>=0&&last<=limit);t.deltas[t.deltas.length-1]=last;
           }else t.start=start;
           t.end=start;first=false;
         }
@@ -137,7 +137,7 @@ window.AstraSeekableMp4=(()=>{
           const dt=f&256?next():duration,bytes=f&512?next():size;
           const sf=f&1024?next():i===0?firstFlags:sampleFlags;
           const offset=f&2048?next():0;
-          check(dt>0&&bytes>0);
+          check((dt>0||t.video&&(f&256))&&bytes>0);
           t.deltas.push(dt);t.sizes.push(bytes);
           t.offsets.push((f>>>24)===1?(offset|0):offset);
           if(t.video&&!(sf&0x10000)&&(sf>>>24&3)!==1)t.sync.push(t.sizes.length);
@@ -148,6 +148,24 @@ window.AstraSeekableMp4=(()=>{
       implicitBase=address;
     }
   }
+  // Chromium can timestamp two canvas frames at the same tick during a
+  // tab switch. Give each frame a tick, borrowing from the next interval
+  // (or the previous one at the tail). Never extend the video or move audio.
+  function separateFrames(t){
+    if(!t.deltas.includes(0))return;
+    check(t.video&&t.offsets.every(n=>n===0));
+    let debt=0;
+    for(let i=0;i<t.deltas.length;i++){
+      const available=t.deltas[i]-debt;
+      t.deltas[i]=Math.max(1,available);
+      debt=t.deltas[i]-available;
+    }
+    for(let i=t.deltas.length-1;debt&&i>=0;i--){
+      const take=Math.min(debt,t.deltas[i]-1);
+      t.deltas[i]-=take;debt-=take;
+    }
+    check(!debt);
+  }
   // Replace timing and indexing. Preserve codec descriptions, rotation,
   // dimensions and language from the recorder's track and media headers.
   function replace(type,list,changes){
@@ -155,6 +173,7 @@ window.AstraSeekableMp4=(()=>{
   }
   function trackWriter(t,scale,origin){
     check(t.sizes.length&&(!t.video||t.sync[0]===1));
+    separateFrames(t);
     const duration=t.end-t.start,span=Math.ceil(duration*scale/t.timescale);
     const lead=Math.max(0,Math.round((t.start/t.timescale-origin)*scale));
     check(lead<=limit&&span<=limit);

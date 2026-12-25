@@ -96,6 +96,27 @@ test('different track start times keep the late audio offset via an empty edit',
   assert.deepEqual(unpack(sub(audio.edits,'elst')),[0,2,50,0xffffffff,65536,200,0,65536]);
 });
 
+test('coincident canvas frames keep every sample and the total duration, including across fragments',async()=>{
+  const moov=box('moov',movieHeader,track(5),box('mvex',box('trex',words(0,5,1,0,2,0x2000000))));
+  function run(start,...deltas){
+    const make=pos=>box('moof',box('traf',box('tfhd',words(0x20000,5)),box('tfdt',words(0,start)),
+      box('trun',words(0x101,deltas.length,pos,...deltas))));
+    return Buffer.concat([make(make(0).length+8),box('mdat',Buffer.alloc(deltas.length*2,0x61))]);
+  }
+  for(const [fragments,expected,total] of [
+    [[run(0,12,0,20)],[0,3,1,12,1,1,1,19],32],
+    [[run(0,0,0,7,0)],[0,3,2,1,1,4,1,1],7],
+    [[run(0,9,2),run(9,10)],[0,3,1,9,1,1,1,9],19]
+  ]){
+    const out=await buf(await convert(mp4(ftyp,moov,...fragments)));
+    const v=unpackTrack(sub(out,'moov'),0);
+    assert.deepEqual(v.get('stts'),expected);assert.equal(v.track,total);
+    assert.equal(v.get('stsz')[2]*2,sub(out,'mdat').length);
+  }
+  await assert.rejects(convert(mp4(ftyp,moov,run(0,0,1))));
+  await assert.rejects(convert(mp4(ftyp,moov,run(0,20,10),run(10,10))));
+});
+
 test('a malformed or unsupported fragment never yields a misleading partial index',async()=>{
   const full=mp4(ftyp,init(),fragment(0));
   for(const file of [

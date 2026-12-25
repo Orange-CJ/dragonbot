@@ -154,7 +154,7 @@ function Write-State([string]$phase) {
     } catch {}
 }
 $script:statNames='handled','bubbles','multiReply','webMode','searches','searchEngine','exaCalls','webCalls','calls','tokens','notes','turns','contextTurns','contextChars','contextWindow','contextTrigger','estimatedHistory','summaryTurns','compressions','lastInput','lastCached','lastWritten','lastTurns','lastMode','allInput','allCached','allWritten','temporary','summaryFailed','retrieval','hits','proactive','waiting','pushed','pushLimit','browsed','browseLimit','browseEnabled','result','code','browsePreference','voiceChoice','callMode','cameraMode','autoRecord','hasSilver','hasFrost','hasSugar','biliEnabled','biliSharing','biliReplies','biliComments','biliCount'
-$script:statNames+=@('callMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa','stopOnHide')
+$script:statNames+=@('callMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')
 $script:rvcStatNames=@('rvcModel','rvcIndex','rvcIndexRate','rvcPitch','rvcReady')
 $script:statNames+=$script:rvcStatNames
 $script:statNames+=@('qqVoice','qqVoiceReady','qqVoiceCaption','qqVoiceIssue','qqVoicePhase')
@@ -271,7 +271,6 @@ function Set-Available {
     $uiOpenAvatarStudio.IsEnabled=$script:connected
     $uiEditAvatar.IsEnabled=$script:connected
     $uiTopicIdeas.IsEnabled=$canEdit
-    $uiStopOnHide.IsEnabled=$canEdit
     foreach($picker in $script:callPickers){
         $picker.IsEnabled=$canEdit -and $picker.Items.Count -gt 0
     }
@@ -327,7 +326,6 @@ function Sync-Statistics {
     try{
         $uiQQVoice.IsChecked=[bool]$s.qqVoice
         $uiQQVoiceCaption.IsChecked=$s.qqVoiceCaption -ne $false
-        $uiStopOnHide.IsChecked=![object]::Equals($s.stopOnHide,$false)
         $uiTopicIdeas.IsChecked=[object]::Equals($s.topicIdeas,$true)
     }finally{$script:syncPreferenceSwitches=$false}
     $uiBrowse.IsChecked=if($null -eq $s.browsePreference){[bool]$s.browseEnabled}else{[bool]$s.browsePreference}
@@ -1101,7 +1099,7 @@ function Update-LiveView([string]$phase,$rows=$null,[bool]$desktop=$false,[bool]
             else{'选好通话模式，点「开始语音通话」。请允许浏览器使用麦克风，接通后也能打开镜头。'}
         }
         'connecting' {'正在建立实时语音连接。接通后就可以说话了。'}
-        'active' {if($desktop){'在浏览器中开关镜头、静音、看字幕或挂断。'}else{"可在手机上开关镜头、静音、看字幕或挂断。`n切到后台会关镜头，也可能中断语音。"}}
+        'active' {if($desktop){'切到后台仍在通话。可在浏览器中关闭镜头、停止共享或挂断。'}else{"可在手机上开关镜头、静音、看字幕或挂断。`n切到后台仍在通话，手机系统可能暂停镜头或录制。"}}
         'expired' {if($desktop){'超过 5 分钟未开始，请重新选择语音或视频通话。'}else{'超过 5 分钟未接听，临时链接和二维码已经失效。可以重新生成。'}}
         'ended' {if($desktop -and $script:launchFailed){'请检查 Windows 的默认浏览器设置，然后重新拨打。'}else{'想再聊一会儿，选语音或视频通话就好。手机也可以扫码接听。'}}
         'failed' {if($desktop){'请检查浏览器权限、网络和 API 额度，再试一次。'}else{'手机临时网址可能暂时无法访问。也可以在这台电脑上直接通话。'}}
@@ -1316,7 +1314,6 @@ function Receive-State($item) {
         elseif($script:pendingName -eq 'callMode'){Show-Feedback '回复方式已保存，下次接通时生效'}
         elseif($script:pendingName -eq 'cameraMode'){Show-Feedback '镜头设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -eq 'autoRecord'){Show-Feedback '录制设置已保存，下次打开通话邀请时生效'}
-        elseif($script:pendingName -eq 'stopOnHide'){Show-Feedback '后台录制设置已保存，下次新建通话时生效'}
         elseif($script:pendingName -in $script:rvcStatNames){Show-Feedback '变声设置已保存，下次新建通话时生效'}
         elseif($script:pendingName -in @('callMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','ttsZh','ttsJa')){Show-Feedback '通话设置已保存，下次拨打时生效'}
         else{Show-Feedback '设置已保存，下一条消息生效'}
@@ -1433,7 +1430,6 @@ function Start-Bridge([bool]$fresh) {
   foreach($choice in $script:preferences){$choice.IsChecked=$false}
   $uiQQVoice.IsChecked=$false
   $uiQQVoiceCaption.IsChecked=$true
-  $uiStopOnHide.IsChecked=$true
   $uiQQVoiceName.Text='日语声线'
   $uiQQVoiceHint.Text='连接后可设置日语语音回复'
   $uiQQVoiceHint.Foreground=$window.FindResource('Muted')
@@ -1660,13 +1656,12 @@ function Set-PreferenceSwitch($sender){
     $name=switch($sender.Name){
         'QQVoice' {'qqVoice'}
         'QQVoiceCaption' {'qqVoiceCaption'}
-        'StopOnHide' {'stopOnHide'}
         'TopicIdeas' {'topicIdeas'}
         default {return}
     }
     Send-Preference $name ([bool]$sender.IsChecked)
 }
-foreach($field in @($uiQQVoice,$uiQQVoiceCaption,$uiStopOnHide,$uiTopicIdeas)){
+foreach($field in @($uiQQVoice,$uiQQVoiceCaption,$uiTopicIdeas)){
     $field.Add_Checked({param($sender,$e) Set-PreferenceSwitch $sender})
     $field.Add_Unchecked({param($sender,$e) Set-PreferenceSwitch $sender})
 }

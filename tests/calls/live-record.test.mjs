@@ -7,13 +7,13 @@ import {createCalls} from '../../src/calls/live.mjs';
 const file=name=>readFileSync(new URL('../../web/call/'+name,import.meta.url),'utf8');
 const worklet=file('live-pcm.js');
 
-function processor(){
+function processor(video=false,sampleRate=48000){
   let PCM;const chunks=[];
   class Base{
     constructor(){this.port={postMessage:part=>chunks.push(part)};}
   }
-  runInNewContext(worklet,{AudioWorkletProcessor:Base,registerProcessor(name,type){assert.equal(name,'astra-pcm');PCM=type;}});
-  return {work:new PCM(),chunks};
+  runInNewContext(worklet,{sampleRate,AudioWorkletProcessor:Base,registerProcessor(name,type){assert.equal(name,'astra-pcm');PCM=type;}});
+  return {work:new PCM({processorOptions:{video}}),chunks};
 }
 test('phone invitations block display capture and recording uses only static local assets',async t=>{
   const calls=createCalls({key:'unused',available:()=>false,
@@ -65,11 +65,31 @@ test('a missing or muted source preserves time and never duplicates voice buffer
   for(let i=0;i<67;i++)assert.equal(a[i*128],i===35?0:Math.round(Math.fround((i+1)/100)*32767));
 });
 
+test('film clock uses the audio sample rate and preserves samples across render quanta',()=>{
+  for(const rate of [24000,44100,48000,96000]){
+    const {work,chunks}=processor(true,rate);
+    const frames=rate+73;
+    for(let i=0;i<frames;i+=128){
+      const wave=new Float32Array(Math.min(128,frames-i)).fill((i/128%8)/8);
+      work.process([[wave]],[[new Float32Array(wave.length)]]);
+    }
+    assert.equal(chunks.length,30);
+    work.port.onmessage();
+    assert.equal(chunks.at(-2).length,73);
+    assert.equal(chunks.at(-1),null);
+    let i=0;
+    for(const block of chunks.slice(0,-1)){
+      for(const sample of block)assert.equal(sample,Math.round((Math.floor(i++/128)%8)/8*32767));
+    }
+    assert.equal(i,frames);
+  }
+});
+
 // Drive the same buttons and download URLs as a browser, without opening a
 // device. The clock, MediaRecorder events and PCM input are independent.
 function recorderPage(source={},device='desktop'){
   const noop=()=>{},ui={},files=[],timers=new Set();
-  let now=0,video,port,tail=0,frame;
+  let now=0,video,port,tail=0,frame,wide,draws=0;
   const schedule=(fn,ms,repeat=false)=>{
     const timer={fn,at:now+ms,repeat:repeat?ms:0};
     timers.add(timer);return timer;
@@ -102,8 +122,9 @@ function recorderPage(source={},device='desktop'){
     stop(){this.state='inactive';queueMicrotask(()=>this.onstop?.());}
   }
   const window={AudioWorkletNode,MediaRecorder,HTMLCanvasElement:{prototype:{captureStream:noop}},
-    AstraCallFilm:({state})=>{
-      const draw=()=>{frame=state();};
+    AstraCallFilm:({state,desktop})=>{
+      wide=desktop;
+      const draw=()=>{draws++;frame=state();};
       return {track:{},start:draw,redraw:draw,close:noop};
     }};
   runInNewContext(file('live-record.js'),{window,document,AudioWorkletNode,MediaRecorder,MediaStream:class{},
@@ -113,7 +134,10 @@ function recorderPage(source={},device='desktop'){
     setTimeout:schedule,clearTimeout:id=>timers.delete(id)});
   const recorder=window.AstraRecorder(()=>({ctx,localStream:stream,hybrid:true,sharing:true,...source}));
   return {ui,files,ctx,recorder,window,get video(){return video;},get frame(){return frame;},
+    get wide(){return wide;},
+    get draws(){return draws;},
     hide(){document.visibilityState='hidden';recorder.hidden();},
+    show(){document.visibilityState='visible';recorder.visible();},
     async start(mode){
       ui.record.onclick();
       assert.ok(!ui.filmStart.disabled&&!ui.soundStart.disabled,'previous takes must not disable recording');
@@ -130,7 +154,7 @@ function recorderPage(source={},device='desktop'){
     },
     silence(seconds){
       const block=new Int16Array(4096);
-      let samples=seconds*ctx.sampleRate;
+      let samples=seconds*ctx.sampleRate+tail;
       while(samples>=block.length){port.onmessage({data:block});samples-=block.length;}
       tail=samples; // Delivered only when the worklet receives its end message.
     }};
@@ -256,77 +280,115 @@ test('an indexing error preserves the raw MP4 with a notice, and WebM bypasses t
   }
 });
 
-test('a hidden page stops by default and cannot start a new take even with background recording allowed',async()=>{
-  const page=recorderPage();
-  await page.start('sound');
-  page.silence(1);page.hide();await flush();
-  assert.equal(page.files.length,1);
-  assert.equal(page.files[0].size,44+48000*2);
-  page.recorder.setStopOnHide(false);
-  page.hide();page.recorder.startOnAnswer('video');await flush();
-  assert.equal(page.video,undefined);
-  assert.equal(page.files.length,1);
+for(const device of ['desktop','phone']){
+  test(device+' keeps a running take in the background but never starts another there',async()=>{
+    const page=recorderPage({},device);
+    await page.start('sound');
+    page.silence(1);page.hide();page.tick(10000);await flush();
+    assert.equal(page.files.length,0);
+    assert.equal(page.ui.record.title,'停止录制');
+    await page.recorder.end();
+    assert.equal(page.files.length,1);
+    assert.equal(page.files[0].size,44+48000*2);
+    page.recorder.startOnAnswer('video');page.ui.filmStart.onclick();await flush();
+    assert.equal(page.video,undefined);
+    assert.equal(page.files.length,1);
+    const pending=recorderPage({},device);
+    pending.recorder.startOnAnswer('video');pending.hide();pending.show();await flush();
+    assert.equal(pending.video,undefined,'hiding also cancels pending starts');
+  });
+
+  test(device+' keeps the chosen picture and closes stale frames on change, return and hangup',async()=>{
+    let stops=0,closed=0;
+    const source={sharing:true,track:{clone:()=>({stop(){stops++;}})}};
+    const page=recorderPage(source,device);
+    const queue=[];
+    page.window.MediaStreamTrackProcessor=class {
+      constructor(){
+        this.readable={getReader:()=>({
+          read:()=>new Promise(resolve=>queue.push(resolve)),cancel:async()=>{}
+        })};
+      }
+    };
+    await page.start('film');page.hide();
+    assert.equal(page.wide,device==='desktop');
+    assert.equal(page.video.state,'recording');
+    assert.equal(page.frame.sharing,true);
+    const value={close(){closed++;}};
+    queue.shift()({value});await flush();
+    assert.equal(page.frame.frame,value);
+    source.sharing=false;
+    page.recorder.sourceChanged();
+    assert.equal(page.frame.sharing,false);assert.equal(page.frame.frame,null);
+    assert.equal(stops,1);assert.equal(closed,1);
+    queue.shift()({value});await flush();
+    assert.equal(closed,2);assert.equal(page.frame.frame,null);
+    source.sharing=true;page.recorder.sourceChanged();
+    queue.shift()({value});await flush();
+    page.show();
+    assert.equal(page.frame.frame,null);assert.equal(page.frame.sharing,true);
+    assert.equal(stops,2);assert.equal(closed,3);
+    queue.shift()({done:true});page.hide();
+    queue.shift()({value});await flush();
+    await page.recorder.end();
+    assert.equal(stops,3);assert.equal(closed,4);
+    assert.equal(page.video.state,'inactive');
+  });
+
+  test(device+' automatic video continues in the background without a track processor and finalizes on hangup',async()=>{
+    const page=recorderPage({},device);
+    page.recorder.startOnAnswer('video');await flush();
+    assert.equal(page.wide,device==='desktop');
+    assert.equal(page.frame.sharing,true);
+    page.video.ondataavailable({data:new Blob(['fixture'],{type:'video/mp4'})});
+    page.ui.preview.dataset.facing=device==='desktop'?'screen':'user';
+    page.hide();page.tick(10000);
+    assert.equal(page.frame.sharing,true);
+    assert.equal(page.video.state,'recording');assert.equal(page.files.length,0);
+    page.silence(1);
+    await page.recorder.end();
+    assert.equal(page.video.state,'inactive');assert.equal(page.files.length,2);
+  });
+}
+
+test('audio drives background animation without a camera, but never repaints after stop',async()=>{
+  const page=recorderPage({sharing:false});
+  await page.start('film');
+  const first=page.draws;
+  page.silence(1);assert.equal(page.draws,first);
+  page.hide();
+  const hidden=page.draws;
+  page.silence(1);
+  assert.ok(page.draws>hidden);
+  const last=page.draws;
+  await page.recorder.end();
+  assert.equal(page.draws,last);
 });
 
-test('only a desktop demo retains the chosen source on hide and releases stale frames on a change',async()=>{
-  let stops=0,closed=0;
-  const source={sharing:true,demo:true,track:{clone:()=>({stop(){stops++;}})}};
-  const page=recorderPage(source);
-  const queue=[];
-  page.window.MediaStreamTrackProcessor=class {
-    constructor(){
-      this.readable={getReader:()=>({
-        read:()=>new Promise(resolve=>queue.push(resolve)),cancel:async()=>{}
-      })};
-    }
-  };
-  await page.start('film');page.hide();
-  assert.equal(page.video.state,'recording');
-  assert.equal(page.frame.sharing,true);
-  const value={close(){closed++;}};
-  queue.shift()({value});await flush();
-  assert.equal(page.frame.frame,value);
-  source.sharing=false;
-  page.recorder.sourceChanged();
-  assert.equal(page.frame.sharing,false);assert.equal(page.frame.frame,null);
-  assert.equal(stops,1);assert.equal(closed,1);
-  queue.shift()({value:{close(){closed++;}}});await flush();
-  assert.equal(closed,2);assert.equal(page.frame.frame,null);
-  await page.recorder.end();
-  for(const [device,demo] of [['phone',true],['desktop','true']]){
-    const other=recorderPage({demo},device);
-    await other.start('film');other.hide();await flush();
-    assert.equal(other.video.state,'inactive');
+test('temporary mobile audio suspension preserves the original take during return to the foreground',async()=>{
+  for(const state of ['interrupted','suspended']){
+    const page=recorderPage({},'phone');
+    await page.start('sound');page.silence(1);
+    page.hide();page.ctx.state=state;page.tick(10000);await flush();
+    assert.equal(page.ui.record.title,'停止录制');
+    page.show();page.tick(1000);page.ctx.state='running';page.tick(5000);await flush();
+    assert.equal(page.files.length,0);
+    page.silence(1);await page.recorder.end();
+    assert.equal(page.files[0].size,44+2*48000*2);
   }
 });
 
-test('allowing background recording preserves the take but hides footage and still finalizes on hangup',async()=>{
-  const page=recorderPage();
-  await page.start('film');
-  assert.equal(page.frame.sharing,true);
-  page.video.ondataavailable({data:new Blob(['fixture'],{type:'video/mp4'})});
-  page.recorder.setStopOnHide(false);
-  page.ui.preview.dataset.facing='screen';
-  page.hide();
-  assert.equal(page.frame.sharing,false,'redraw immediately before background timers can be throttled');
-  page.tick(10000);
-  assert.equal(page.video.state,'recording');
-  assert.equal(page.files.length,0);
-  page.silence(1);
-  await page.recorder.end();
-  assert.equal(page.video.state,'inactive');
-  assert.equal(page.files.length,2);
-});
-
-test('an interrupted audio device still finalizes a background take',async()=>{
-  const page=recorderPage();
-  page.recorder.setStopOnHide(false);
-  await page.start('sound');
-  page.hide();page.tick(1000);
-  assert.equal(page.ui.record.title,'停止录制');
-  page.silence(1);page.ctx.state='interrupted';page.tick(1000);await flush();
-  assert.equal(page.files.length,1);
-  assert.equal(page.files[0].size,44+48000*2);
+test('closed audio or a failed return still preserves the part that was captured',async()=>{
+  for(const state of ['closed','interrupted']){
+    const page=recorderPage({},'phone');
+    await page.start('sound');page.silence(1);page.hide();
+    page.ctx.state=state;page.tick(10000);await flush();
+    if(state==='interrupted'){
+      assert.equal(page.files.length,0);
+      page.show();page.tick(2100);await flush();
+    }
+    assert.equal(page.files.length,1);assert.equal(page.files[0].size,44+48000*2);
+  }
 });
 
 test('film chooses the visible call state, respects CC, mirror and camera off, stops only its own track',()=>{
@@ -337,7 +399,8 @@ test('film chooses the visible call state, respects CC, mirror and camera off, s
     measureText:t=>({width:t.length*31})},{get:(x,p)=>x[p]??noop});
   const track={readyState:'live',stop(){closeCount++;}};
   const canvas=()=>({getContext:()=>ctx,captureStream:()=>({getVideoTracks:()=>[track]})});
-  const global={window:{},document:{createElement:canvas},setInterval:fn=>(frame=fn,1),clearInterval:()=>{}};
+  let now=0;
+  const global={window:{},document:{createElement:canvas},performance:{now:()=>now},setInterval:fn=>(frame=fn,1),clearInterval:()=>{}};
   runInNewContext(file('live-film.js'),global);
   const avatar={naturalWidth:1180,naturalHeight:490,complete:true},preview={videoWidth:720,videoHeight:1280,readyState:2,dataset:{facing:'user'}};
   const live={sharing:false,level:.1,elapsed:10,clock:'00:10',caption:'',muted:false};
@@ -348,14 +411,21 @@ test('film chooses the visible call state, respects CC, mirror and camera off, s
   assert.ok(draws.includes(preview));assert.ok(text.includes('是蓝色的。'));assert.equal(mirrors,1);
   preview.dataset.facing='environment';live.caption='';text=[];frame();
   assert.ok(!text.includes('是蓝色的。'));assert.equal(mirrors,1);
-  // Desktop screen sharing alone never grants consent to record the screen.
+  // Phone calls cannot record a display, even with a stale facing value.
   preview.dataset.facing='screen';draws=[];frame();
   assert.ok(draws.includes(avatar));assert.ok(!draws.includes(preview));
   live.sharing=false;live.muted=true;draws=[];frame();
-  assert.ok(!draws.includes(preview));assert.ok(text.includes('麦克风已静音'));film.close();assert.equal(closeCount,1);
+  assert.ok(!draws.includes(preview));assert.ok(text.includes('麦克风已静音'));
+  global.document.visibilityState='hidden';
+  draws=[];frame();
+  const n=draws.length;assert.ok(n);
+  film.redraw(true);frame();assert.equal(draws.length,n,'audio, picture and timer pulses coalesce');
+  now+=50;film.redraw(true);assert.equal(draws.length,2*n);
+  film.redraw();assert.equal(draws.length,3*n,'source changes bypass the pace limit');
+  film.close();assert.equal(closeCount,1);
 });
 
-function demoFilm(t,demo=true){
+function callFilm(t,desktop=true){
   const canvases=[],draws=[],text=[],noop=()=>{};
   let mirrors=0;
   const ctx=new Proxy({
@@ -373,7 +443,7 @@ function demoFilm(t,demo=true){
   const avatar={complete:true,naturalWidth:1180,naturalHeight:490};
   const preview={readyState:2,videoWidth:1920,videoHeight:1080,dataset:{facing:'screen'}};
   const live={sharing:true,elapsed:10,clock:'00:10',muted:false,level:.1,caption:''};
-  const film=window.AstraCallFilm({avatar,preview,demo,state:()=>live});
+  const film=window.AstraCallFilm({avatar,preview,desktop,state:()=>live});
   t.after(()=>film.close());
   return {preview,live,canvas:canvases[0],draw(){
     draws.length=text.length=mirrors=0;film.redraw();
@@ -383,15 +453,15 @@ function demoFilm(t,demo=true){
   }};
 }
 
-test('an animated portrait can only accompany a screen in demo mode and never covers its edges',t=>{
+test('an animated portrait can accompany a desktop screen and never covers its edges',t=>{
   const dragon={width:370,height:420};
-  const normal=demoFilm(t,false);
+  const normal=callFilm(t,false);
   normal.live.dragon=dragon;
   normal.live.frame={displayWidth:1920,displayHeight:1080};
   const regular=normal.draw();
   assert.ok(regular.sources.some(([src])=>src===dragon));
   assert.ok(!regular.sources.some(([src])=>src===normal.live.frame||src===normal.preview));
-  const {preview,live,draw}=demoFilm(t);
+  const {preview,live,draw}=callFilm(t);
   live.dragon=dragon;
   const {sources}=draw();
   const [,x,y,w,h]=sources.find(([src])=>src===preview);
@@ -405,14 +475,14 @@ test('an animated portrait can only accompany a screen in demo mode and never co
   assert.equal(draw().portrait,true);
 });
 
-test('only an explicit demo draws the full selected screen, with captions outside it and no mirroring',t=>{
+test('only a desktop call draws the full selected screen, with captions outside it and no mirroring',t=>{
   for(const value of [false,'true']){
-    const normal=demoFilm(t,value);
+    const normal=callFilm(t,value);
     normal.live.frame={displayWidth:1920,displayHeight:1080};
     assert.deepEqual([normal.canvas.width,normal.canvas.height],[720,1280]);
     assert.deepEqual(normal.draw().sources,[]);
   }
-  const {preview,canvas,live,draw}=demoFilm(t);
+  const {preview,canvas,live,draw}=callFilm(t);
   assert.deepEqual([canvas.width,canvas.height],[1920,1080]);
   live.caption='你　看这里\nAstra　最后一行';
   const screen=draw();
@@ -435,8 +505,8 @@ test('only an explicit demo draws the full selected screen, with captions outsid
   assert.deepEqual(draw().sources,[[live.frame,0,126,1920,720]]);
 });
 
-test('demo switches between one active source and Astra, never reusing a revoked or unavailable frame',t=>{
-  const {preview,live,draw}=demoFilm(t);
+test('desktop recording switches between one active source and Astra, never reusing a revoked or unavailable frame',t=>{
+  const {preview,live,draw}=callFilm(t);
   live.frame={width:1280,height:720};
   assert.equal(draw().sources[0][0],live.frame);
   function expectPortrait(){
@@ -459,8 +529,8 @@ test('demo switches between one active source and Astra, never reusing a revoked
 });
 
 test('the camera stays in the top right without shrinking the character in either orientation',t=>{
-  for(const demo of [false,true]){
-    const {live,preview,canvas,draw}=demoFilm(t,demo);
+  for(const desktop of [false,true]){
+    const {live,preview,canvas,draw}=callFilm(t,desktop);
     preview.dataset.facing='user';
     live.caption='你　看得见我吗？\nAstra　当然。';
     for(const shot of ['portrait','full']){
@@ -487,7 +557,7 @@ test('the camera stays in the top right without shrinking the character in eithe
     live.frame={displayWidth:720,displayHeight:1280};
     const rear=draw();
     assert.equal(rear.mirrors,0);
-    assert.equal(rear.sources.at(-1)[0],demo?live.frame:preview);
+    assert.equal(rear.sources.at(-1)[0],live.frame);
     live.sharing=false;
     assert.ok(!draw().sources.some(([src])=>src===preview||src===live.frame));
   }

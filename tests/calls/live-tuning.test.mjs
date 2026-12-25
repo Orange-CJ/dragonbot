@@ -12,7 +12,7 @@ import {tunnelLifetime} from '../../src/calls/live-tunnel.mjs';
 import {createCalls} from '../../src/calls/live.mjs';
 
 const voices=[{id:'iro'},{id:'alto'},{id:'luna'}];
-const prefs={callMinutes:37,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,topicIdeas:true,ttsZh:'alto',ttsJa:'luna',stopOnHide:false};
+const prefs={callMinutes:37,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,topicIdeas:true,ttsZh:'alto',ttsJa:'luna'};
 function sandbox(t){
   const folder=mkdtempSync(join(tmpdir(),'astra-calls-'));
   t.after(()=>rmSync(folder,{recursive:true,force:true}));
@@ -41,10 +41,10 @@ test('Call times accept all whole values in their range, with no implicit text o
     assert(!acceptsCallOption('rvcLanguage',invalid));
     assert.deepEqual(callOptions({rvcLanguage:invalid}),defaults);
   }
-  assert.equal(defaults.stopOnHide,true);
-  for(const wrong of [0,1,null,'false','off',{},[]]){
+  assert(!Object.hasOwn(defaults,'stopOnHide'));
+  for(const wrong of [true,false,0,1,null,'false','off',{},[]]){
     assert(!acceptsCallOption('stopOnHide',wrong));
-    assert.equal(callOptions({stopOnHide:wrong}).stopOnHide,true);
+    assert.deepEqual(callOptions({stopOnHide:wrong}),defaults);
   }
   const pacing={retryMs:[30000,90000,180000],sceneGapMs:60000};
   assert.deepEqual(topicPolicy(),{enabled:true,ideas:false,quietMs:6000,intervalMs:30000,cooldownMs:30000,limit:30,...pacing});
@@ -167,7 +167,7 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
     const post=await next('ja');
     saved={...defaults,callMinutes:5};
     const data=await post('check',{callMinutes:60,topicCooldown:0,stopOnHide:true});
-    assert.equal(data.stopOnHide,false);
+    assert(!Object.hasOwn(data,'stopOnHide'));
     assert.equal(data.duration,37*60000);
     assert.equal(data.remaining,5*60000);
     assert.deepEqual(data.topics,topicPolicy(prefs,data.duration));
@@ -198,7 +198,7 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
     const fresh=await second('check',{stopOnHide:false,topicIdeas:true});
     assert.equal(fresh.topics.ideas,false);
     assert.equal(fresh.duration,300000);
-    assert.equal(fresh.stopOnHide,true);
+    assert(!Object.hasOwn(fresh,'stopOnHide'));
     assert.deepEqual(spawned.at(-1),['zh','iro',true]);
   });
 }

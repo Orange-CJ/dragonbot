@@ -66,6 +66,43 @@ test('fullscreen is opt-in for desktop calls and hangup only exits the session t
   phase='ended';sync();assert(button.hidden);
 });
 
+for(const desktop of [false,true])test((desktop?'desktop':'phone')+' visibility leaves a connected call and its topics running',()=>{
+  const code=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
+  const ready=code.slice(code.indexOf('const livePicture='),code.indexOf('function liveDirection('));
+  const lifecycle=code.slice(code.indexOf("window.addEventListener('pagehide'"),code.indexOf('function desktopLayout('));
+  const window={addEventListener(k,v){this[k]=v;}};
+  const document={visibilityState:'visible',addEventListener:window.addEventListener};
+  let closed=0,stopped=0,resumed=0,played=0;
+  const changes=[],mic={readyState:'live',enabled:true};
+  const preview={readyState:2,async play(){played++;}};
+  const view={window,document,desktop,redeemed:true,mode:()=>'active',finish:()=>closed++,tick(){},screenOn(){},
+    $:()=>preview,muted:false,camBusy:'',sharing:true,camTrack:{readyState:'live',enabled:true,muted:false},
+    stopCamera:()=>stopped++,joinWithVideo:true,pendingRecording:'video',
+    ctx:{state:'running',async resume(){resumed++;}},localStream:{getAudioTracks:()=>[mic]},
+    recorder:{hidden:()=>changes.push('hide'),visible:()=>changes.push('show')},
+    events:{readyState:'open'},pc:{connectionState:'connected'},beat:Date.now(),deadline:Date.now()+60000};
+  const canChat=runInNewContext(ready+lifecycle+'\ncanChat',view);
+  assert.ok(canChat());
+  document.visibilityState='hidden';document.visibilitychange();
+  assert.equal(closed,0);assert.equal(stopped,0);assert.ok(canChat());
+  assert.equal(view.joinWithVideo,false);assert.equal(view.pendingRecording,'off');
+  preview.readyState=0;assert.ok(canChat());
+  view.camTrack.muted=true;assert.ok(canChat(),'a paused camera can fall back to voice-only topics');
+  view.sharing=false;assert.ok(canChat(),'voice-only topics stay available');
+  view.muted=true;assert.ok(!canChat());
+  view.muted=false;mic.muted=true;assert.ok(!canChat());
+  mic.muted=false;view.ctx.state='interrupted';assert.ok(!canChat());
+  view.ctx.state='running';view.camTrack.muted=false;view.sharing=true;
+  document.visibilityState='visible';document.visibilitychange();
+  assert.equal(resumed,1);assert.equal(played,1);assert.deepEqual(changes,['hide','show']);
+  preview.readyState=2;assert.ok(canChat());
+  document.visibilityState='hidden';
+  view.camBusy='screen';document.visibilitychange();assert.equal(stopped,0);
+  view.camBusy='camera';document.visibilitychange();assert.equal(stopped,1);
+  assert.equal(closed,0);
+  window.pagehide();assert.equal(closed,1,'leaving the page ends the call');
+});
+
 for(const video of [false,true])test('desktop '+(video?'video':'voice')+' overrides phone defaults, skips public transport, redeems once',async t=>{
   const {calls,log}=setup(t,{recordingDefault:()=>'video',callDefaults:()=>({cameraMode:video?'off':'on'})});
   const url=await calls.invite({desktop:true,video});
@@ -83,6 +120,8 @@ for(const video of [false,true])test('desktop '+(video?'video':'voice')+' overri
   assert.match(html.headers.get('permissions-policy'),/display-capture=\(self\)/);
   assert.match(html.headers.get('content-security-policy'),/frame-ancestors 'none'/);
   const page=await html.text();
+  assert.doesNotMatch(page,/demoPreference|演示模式|stopOnHide/);
+  assert.match(page,/id="backgroundHint"/);
   assert.match(page,/id="shareScreen"[^>]*hidden disabled/);
   assert.match(page,/id="fullScreen"[^>]*aria-pressed="false"[^>]*hidden/);
   assert.match(page,/rel="stylesheet" href="\/wide.css"/);

@@ -129,7 +129,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     const duration=maxDuration??(acceptsCallOption('callMinutes',prefs.callMinutes)?prefs.callMinutes*minutes:callMs);
     let rvc;
     try{rvc=conversionSettings();}catch{rvc=null;}
-    return {duration,topics:topicPolicy(prefs,duration),stopOnHide:prefs.stopOnHide!==false,checked:new Map(),
+    return {duration,topics:topicPolicy(prefs,duration),checked:new Map(),
       rvc:rvc?{...rvc}:rvc,
       voices:{zh:prefs.ttsZh??'iro',ja:prefs.ttsJa??'iro'}};
   }
@@ -328,7 +328,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     if(path==='/api/check')return end(res,200,{remaining:c.deadline-now(),duration:c.duration,topics:c.topics,video:c.video,...(c.desktop?{desktop:true}:{}),
       ...(c.avatar?{avatar:{decisions:c.avatar.decisions===true,...(c.avatar.settings?{
         kind:c.avatar.kind??'langcore',custom:c.avatar.custom===true,settings:renderProfile(c.avatar.settings),specials:enabledSpecials(c.avatar.settings)}: {})}}:{}),
-      autoRecord:suggestedRecording(),stopOnHide:c.stopOnHide,autoCamera:settings(c).autoCamera,
+      autoRecord:suggestedRecording(),autoCamera:settings(c).autoCamera,
       hybrid:supports(c,'ja'),chinese:supports(c,'zh'),...(supports(c,'vc')?conversionInfo(previewVoice()):{}),
       preferred:c.preferred,revision:c.warmRevision});
     if(path==='/api/warm'){
