@@ -98,6 +98,7 @@ function connect(login){
       const voices=referenceCatalog();
       ttsOptions.splice(0,ttsOptions.length,...voices.map(({id,language})=>({id,language})));
       emit('voiceMenu',{voices});
+      dialogue.refreshVoices();
     }
     return outcome;
   };

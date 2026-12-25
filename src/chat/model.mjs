@@ -25,6 +25,10 @@ const withBreaks=schema=>obj({...schema.properties,
 });
 const splitChatSchema=withBreaks(chatSchema);
 const splitVisionSchema=withBreaks(visionSchema);
+const mandarinVoiceRules=[
+  '这轮是 QQ 私聊。把给对方的回复写在 out，只回答一次。闲聊、回应梗图时，用一两句适合直接说出口的简体中文，保留角色的语气，不加旁白、动作、注音、表情或排版。尽量不超过 60 字。',
+  '只有适合原样朗读的中文短回复才将 speak 设为 true，语音会直接读出 out。对方只要文字、需要复制、代码、链接、复杂解答、长段落、指定其他语言、决定联网或发起通话时将 speak 设为 false，完整回答即可。'
+].join('\n');
 const qqVoiceRules=[
   '本轮是 QQ 私聊语音条，不是电话。只回答一次。日常聊天和看图时，out 写一句或两句简短自然的简体中文，ja 是同一句话的口语日语。两者意思、称呼、数字和否定都要一致，不能借翻译添加信息。中文可能会紧跟语音一起发给对方。',
   'ja 用自然的日语常体，保留银龙的亲昵和嘴硬，尽量在 60 字以内。只写能直接念的台词，不写角色名、动作、注音、表情、格式或括号。tone 依情绪选 warm、tease、soft、bright 或 quiet。',
@@ -115,8 +119,10 @@ function chatPayload(history,text,context={}){
   const chat=mode==='chat';
   const vision=chat&&!!context.images?.length;
   const spoken=chat&&context.qqVoice===true;
+  const mandarin=spoken&&context.qqVoiceLanguage==='zh';
   const multi=chat&&!spoken&&context.multiReply!==false;
-  const baseSchema=spoken?obj({...(vision?visionSchema:chatSchema).properties,ja:str,tone:phoneTone}):
+  const voiceFields=mandarin?{speak:{type:'boolean'}}:{ja:str,tone:phoneTone};
+  const baseSchema=spoken?obj({...(vision?visionSchema:chatSchema).properties,...voiceFields}):
     vision?(multi?splitVisionSchema:visionSchema):chat?(multi?splitChatSchema:chatSchema):initiateSchema;
   const canPlan=chat&&context.web?.plan===true;
   const browse=mode==='active'&&context.browseTopics?.length?context.browseTopics:null;
@@ -128,8 +134,11 @@ function chatPayload(history,text,context={}){
   const tracking=!!topic&&!vision&&(chat||mode==='active');
   const schema=obj({...(canCall?{callIntent:{type:'string',enum:callChoices}}:{}),
     ...normalSchema.properties,...(tracking?{followedUp:{type:'boolean'}}:{})});
-  const rules=(vision?visionRules:chat?chatRules:mode==='test'?testRules:reachRules)+
-    (spoken?'\n'+(companion.legacy?qqVoiceRules:qqVoiceRules.replace('银龙的亲昵和嘴硬','角色的语气')):multi?'\n'+rhythm:chat?'本轮一次发完，全部内容写在 out。':'')+(chat?'\n'+planningRule(context):browse?'\n'+browseRules:'当前是主动消息，不得联网、冒充查到新闻或索取联网权限。')+
+  let delivery=multi?'\n'+rhythm:chat?'本轮一次发完，全部内容写在 out。':'';
+  if(mandarin)delivery='\n'+mandarinVoiceRules;
+  else if(spoken)delivery='\n'+(companion.legacy?qqVoiceRules:qqVoiceRules.replace('银龙的亲昵和嘴硬','角色的语气'));
+  const rules=(vision?visionRules:chat?chatRules:mode==='test'?testRules:reachRules)+delivery+
+    (chat?'\n'+planningRule(context):browse?'\n'+browseRules:'当前是主动消息，不得联网、冒充查到新闻或索取联网权限。')+
     (tracking?'\n参考资料中只有一件到期话题。合适才自然接上，别生硬追问或顺带盘问其他事情。只有本轮确实聊到了这件事或对方已明确交代结果时才把 followedUp 写成 true。聊别的、沉默、发链接或调用工具时写 false。':'');
   const current=vision?[{type:'input_text',text:text||'分享给你看看。'},...context.images]:text;
   const data={本地时间:time,本轮长期记忆摘选:notes.map(n=>({编号:n.ref,手动:n.pinned,内容:n.text})),可跟进的话题:topic,上一次主动发过的内容:previous};
@@ -160,7 +169,7 @@ function chatPayload(history,text,context={}){
     prompt_cache_options:{mode:'explicit',ttl:'30m'},
     text:{format:{type:'json_schema',name:vision?'picture_reply':chat?'chat_reply':'opening',strict:true,schema}}
   };
-  return {body,chat,multi,canPlan,canCall,spoken};
+  return {body,chat,multi,canPlan,canCall,spoken,mandarin};
 }
 
 // /input_tokens accepts rendered messages and schema, not store, cache
@@ -340,7 +349,7 @@ export async function liveCaption(key,text,{signal,needJapanese=false,vcSubtitle
 export async function answer(key,history,text,context={}){
   if(context.liveCaption===true)return liveCaption(key,text,context);
   if(context.hybrid)return phoneAnswer(key,history,text,context);
-  const {body,chat,multi,canPlan,canCall,spoken}=chatPayload(history,text,context);
+  const {body,chat,multi,canPlan,canCall,spoken,mandarin}=chatPayload(history,text,context);
   const result=await request(key,body);
   const parts=(result.output??[]).flatMap(i=>i.type==='message'?i.content:[]);
   const bill=metering(result);
@@ -356,7 +365,8 @@ export async function answer(key,history,text,context={}){
   delete parsed.callIntent;
   if(typeof parsed.out!=='string'||(chat&&!parsed.out.trim()&&!parsed.searchQuery?.trim()))throw new Error('empty');
   if(!multi){delete parsed.more;delete parsed.late;}
-  if(!spoken||parsed.searchQuery?.trim()||typeof parsed.ja!=='string'){
+  if(!mandarin||parsed.speak!==true||parsed.searchQuery?.trim())delete parsed.speak;
+  if(!spoken||mandarin||parsed.searchQuery?.trim()||typeof parsed.ja!=='string'){
     delete parsed.ja;delete parsed.tone;
   }
   return {...parsed,out:parsed.out.trim(),...bill};

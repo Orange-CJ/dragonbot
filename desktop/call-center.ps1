@@ -22,6 +22,41 @@ function Set-CenterChoices($box,$items,[string]$selected){
     if($box.SelectedValue -cne $selected){$box.SelectedValue=$selected}
     $box.ToolTip=[string]$box.SelectedItem.Content
 }
+# Reuse the language-filtered call catalog. The reserved @call entry follows
+# future call changes; a concrete ID pins just this companion's QQ speaker.
+function Sync-QQVoicePicker {
+    $zh=$script:stats.qqVoiceLanguage -eq 'zh'
+    $source=if($zh){$uiTtsZh}else{$uiTtsJa}
+    $key=if($zh){'qqTtsZh'}else{'qqTtsJa'}
+    $selected=$script:stats[$key]
+    if(!$selected){$selected='@call'}
+    $label=if($source.SelectedItem){'跟随通话 · '+$source.SelectedItem.Content}else{'跟随通话 · 未配置'}
+    $options=@([pscustomobject]@{Tag='@call';Content=$label})+@($source.Items)
+    $script:syncQQPicker=$true
+    try{
+        $uiQQVoiceZh.IsChecked=$zh
+        $uiQQVoiceJa.IsChecked=!$zh
+        $uiQQVoicePicker.Tag=$key
+        Set-CenterChoices $uiQQVoicePicker $options $selected
+        $uiQQVoiceEmpty.Visibility=if($uiQQVoicePicker.SelectedIndex -lt 0){'Visible'}else{'Collapsed'}
+        $uiQQVoiceEmpty.Text='原声线不可用，请重新选择'
+    }finally{$script:syncQQPicker=$false}
+}
+foreach($option in $uiQQVoiceLanguages.Children){
+    $option.Add_Click({
+        param($sender,$e)
+        if($script:syncQQPicker -or !$script:hasReport -or !$sender.IsEnabled){return}
+        Stop-VoiceSample
+        Send-Preference 'qqVoiceLanguage' $sender.Tag
+    })
+}
+$uiQQVoicePicker.Add_SelectionChanged({
+    param($sender,$e)
+    if($script:syncQQPicker -or $script:updatingPickers -or !$script:hasReport -or !$sender.IsEnabled -or !$sender.SelectedItem){return}
+    Stop-VoiceSample
+    Send-Preference $sender.Tag $sender.SelectedItem.Tag
+})
+$uiQQVoiceImport.Add_Click({Open-FileImport 'voice'})
 function Sync-CallCenter([bool]$busy){
     if($script:centerSync){return}
     $script:centerSync=$true
@@ -121,6 +156,9 @@ function Get-SampleLabel {
     return '试听'
 }
 function Update-TrialLabel {
+    $qq=$script:sampleKind -eq 'qqVoiceId'
+    $uiQQTrialLabel.Text=if($qq -and $script:audition){'取消试听'}elseif($qq -and $script:trialStream){'停止'}else{'试听'}
+    $uiQQTrialGlyph.Data=if($qq -and ($script:audition -or $script:trialStream)){'M2 1 H14 V13 H2 Z'}else{'M2 1 L12 7 L2 13 Z'}
     $uiCenterTrial.Content=if($script:audition){'取消试听'}elseif($script:trialStream){'停止播放'}else{'合成试听'}
     $uiCenterTrialInfo.Text=if($script:audition){'正在准备本机声线…'}
         elseif($script:trialStream){'正在播放问候语'}
@@ -174,14 +212,23 @@ function Send-VoiceEnvelope([byte[]]$wav){
 }
 function Start-LocalTrial {
     if($script:audition -or $script:trialStream){Stop-VoiceSample;return}
-    $choice=$uiCenterVoice.SelectedItem.Tag
-    if(!$uiCenterTrial.IsEnabled -or !$choice -or !$script:connected -or $script:tab -ne 'Live'){return}
+    if(!$script:connected){return}
+    if($script:tab -eq 'Settings' -and $uiQQVoiceTrial.IsEnabled){
+        $choice=$script:stats.qqVoiceId
+        $kind='qqVoiceId'
+        $language=$script:stats.qqVoiceLanguage
+    }elseif($script:tab -eq 'Live' -and $uiCenterTrial.IsEnabled){
+        $choice=$uiCenterVoice.SelectedItem.Tag
+        $kind=$uiCenterVoice.Tag
+        $language=if($uiSoundZh.IsChecked){'zh'}else{'ja'}
+    }else{return}
+    if(!$choice -or $language -notin @('ja','zh')){return}
     Stop-VoiceSample
     $script:auditionSerial++
-    $script:sampleKind=$uiCenterVoice.Tag
+    $script:sampleKind=$kind
     $script:sampleChoice=$choice
-    $language=if($uiSoundZh.IsChecked){'zh'}else{'ja'}
-    $script:audition=@{request=$script:auditionSerial;id=$script:activeId;worker=$script:worker;until=[datetime]::UtcNow.AddSeconds(85)}
+    $script:sampleLanguage=$language
+    $script:audition=@{request=$script:auditionSerial;id=$script:activeId;worker=$script:worker;tab=$script:tab;until=[datetime]::UtcNow.AddSeconds(85)}
     Update-TrialLabel
     Write-State $script:state
     try{
@@ -195,7 +242,7 @@ function Receive-Audition($item){
     if(!$job -or $job.request -ne $item.request -or $job.worker -ne $script:worker -or $job.id -cne $script:activeId){return}
     $script:audition=$null
     Write-State $script:state
-    if($script:tab -ne 'Live' -or !$script:connected -or $script:callPhase -in @('opening','ready','connecting','active')){
+    if($script:tab -ne $job.tab -or !$script:connected -or $script:callPhase -in @('opening','ready','connecting','active')){
         Stop-VoiceSample
         return
     }
@@ -223,6 +270,7 @@ function Receive-Audition($item){
     }catch{Stop-VoiceSample;Show-Feedback '无法播放合成的问候语。' $true}
 }
 $uiCenterTrial.Add_Click({Start-LocalTrial})
+$uiQQVoiceTrial.Add_Click({Start-LocalTrial})
 
 # Only a verified WPF SDK is loaded, on demand. Do not depend on the user's
 # normal browser profile. This surface cannot dial, access devices or edit.

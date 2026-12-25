@@ -334,3 +334,193 @@ test('calls, QQ replies, account changes and cancellation always take priority o
     assert.equal(created.filter(w=>!w.closed).length,event==='close'?0:1);
   }
 });
+
+const bilingualMenu=[{id:'iro'},{id:'nagi',language:'ja'},{id:'yun',language:'zh'}];
+const availableIn=(language,id)=>bilingualMenu.some(v=>v.id===id&&(!v.language||language===v.language));
+const zhShort={out:'这道题你自己做，我就在旁边看着。',speak:true};
+
+test('QQ Chinese uses the original text, keeps one turn and saves a distinct voice per language',async t=>{
+  const asked=[];
+  const f=fixture(t,{bot:{ttsVoices:bilingualMenu,ask:async(h,text,ctx)=>{
+    asked.push(ctx.qqVoiceLanguage);
+    return ctx.qqVoiceLanguage==='zh'?{...zhShort,ja:'無関係です。'}:{...pair};
+  }},worker:{available:availableIn}});
+  assert.equal(f.current().qqVoiceLanguage,'ja');
+  assert.equal(f.current().qqTtsJa,'@call');
+  assert.equal(f.bot.configure('qqTtsJa','nagi'),'ok');
+  assert.equal(f.bot.configure('qqTtsZh','yun'),'ok');
+  assert.equal(f.bot.configure('qqVoiceLanguage','zh'),'ok');
+  assert.equal(f.workers.length,0);
+  assert.equal(f.bot.configure('qqVoice',true),'ok');
+  assert.deepEqual(f.workers[0].options,{language:'zh',voiceId:'yun',accelerated:true});
+  await f.bot.handle(incoming('cn1'));
+  assert.deepEqual(asked,['zh']);
+  assert.deepEqual(f.sent,[['cn1','voice',1],['cn1',zhShort.out,2]]);
+  assert.equal(f.spoken[0].text,zhShort.out);
+  assert.deepEqual(f.db().turns,[{user:'还没睡呀',assistant:zhShort.out}]);
+  assert.equal(f.bot.configure('qqVoiceCaption',false),'ok');
+  await f.bot.handle(incoming('cn2'));
+  assert.deepEqual(f.sent.slice(2),[['cn2','voice',1]]);
+  assert.equal(f.db().turns[1].assistant,zhShort.out);
+  assert.equal(f.bot.configure('qqVoiceLanguage','ja'),'ok');
+  assert(f.workers[0].closed);
+  assert.equal(f.workers[1].options.voiceId,'nagi');
+  await f.bot.handle(incoming('jp'));
+  assert.equal(f.spoken.at(-1).text,pair.ja);
+  assert.deepEqual(asked,['zh','zh','ja']);
+  f.bot.disconnect();const next=f.create();
+  assert.equal(f.current().qqTtsZh,'yun');assert.equal(f.current().qqTtsJa,'nagi');
+  assert.equal(f.current().qqVoiceLanguage,'ja');
+  assert.equal(f.current().ttsZh,'iro');assert.equal(f.current().ttsJa,'iro');
+  assert.equal(next.configure('qqVoiceLanguage','zh'),'ok');
+  assert.equal(f.workers.at(-1).options.voiceId,'yun');
+  assert.equal(f.current().qqVoiceCaption,false);
+  assert(!JSON.stringify(f.db()).includes('無関係'));
+});
+
+test('For both languages following the call is reversible, and a shared WAV cannot keep the wrong engine',async t=>{
+  const f=fixture(t,{bot:{ttsVoices:bilingualMenu},worker:{available:availableIn}});
+  const change=(name,value)=>assert.equal(f.bot.configure(name,value),'ok');
+  change('qqVoice',true);
+  change('qqVoiceLanguage','zh');
+  assert.equal(f.workers.length,2);
+  assert(f.workers[0].closed);
+  assert.deepEqual(f.workers[1].options,{language:'zh',voiceId:'iro',accelerated:true});
+  change('ttsZh','yun');assert.equal(f.current().qqVoiceId,'yun');
+  change('qqTtsZh','iro');assert.equal(f.current().ttsZh,'yun');
+  const worker=f.workers.at(-1);
+  change('ttsZh','iro');change('ttsZh','yun');change('ttsJa','nagi');
+  assert.equal(worker,f.workers.at(-1));assert(!worker.closed);
+  change('qqTtsZh','@call');assert(worker.closed);
+  assert.equal(f.current().qqVoiceId,'yun');
+  f.voiceReplies.call(true);
+  const count=f.workers.length;
+  change('qqVoiceLanguage','ja');
+  assert.equal(f.workers.length,count);
+  f.voiceReplies.call(false);await wait(0);
+  assert.equal(f.workers.at(-1).options.language,'ja');
+  assert.equal(f.workers.at(-1).options.voiceId,'nagi');
+  assert(f.workers.slice(0,-1).every(w=>w.closed));
+  assert.deepEqual(f.sent,[]);
+});
+
+test('QQ voice commands change only the owner language and never enable audio implicitly',async t=>{
+  const f=fixture(t,{worker:{available:availableIn}});
+  await f.bot.handle(incoming('stranger','/语音回复 中文','someone'));
+  assert.equal(f.current().qqVoiceLanguage,'ja');
+  assert.deepEqual(f.sent,[]);
+  for(const cmd of ['中文','开','日语','中文','状态'])await f.bot.handle(incoming('m'+f.sent.length,'/语音回复 '+cmd));
+  assert.match(f.sent[0][1],/中文语音回复已关/);
+  assert.match(f.sent[1][1],/中文语音回复已开/);
+  assert.match(f.sent[2][1],/日语语音回复已开/);
+  assert.equal(f.current().qqVoiceLanguage,'zh');assert.equal(f.current().callSound,'ja');
+  assert.equal(f.current().qqVoiceCaption,true);
+  assert.deepEqual(f.queries,[]);assert.deepEqual(f.uploads,[]);
+  assert.deepEqual(f.db().turns,[]);
+  await f.bot.handle(incoming('help','/帮助'));
+  assert.match(f.sent.at(-1)[1],/语音回复 中文/);
+  assert.doesNotMatch(f.sent.at(-1)[1],/深度/);
+});
+
+test('Language and speaker validation, missing pinned voice and reimport never pick a substitute',async t=>{
+  const voices=bilingualMenu.slice();
+  const f=fixture(t,{bot:{ttsVoices:voices},worker:{available:availableIn}});
+  for(const [key,invalid] of [['qqTtsJa','yun'],['qqTtsZh','nagi'],['qqVoiceLanguage','vc'],['qqVoiceLanguage',['ja']],
+    ['qqVoiceLanguage',true],['qqTtsJa','../outside'],['qqTtsZh',false],['qqTtsZh','missing'],['qqVoiceId','yun']])
+    assert.equal(f.bot.configure(key,invalid),'invalid');
+  assert.equal(f.bot.configure('qqVoiceLanguage','zh'),'ok');
+  assert.equal(f.bot.configure('qqTtsZh','yun'),'ok');
+  assert.equal(f.bot.configure('qqVoice',true),'ok');
+  f.bot.disconnect();const dropped=voices.pop();
+  const next=f.create();
+  assert.equal(f.current().qqVoice,true);
+  assert.equal(f.current().qqVoiceReady,false);
+  assert.equal(f.current().qqTtsZh,'yun');
+  assert.equal(f.current().qqVoiceId,'');
+  assert(f.workers.every(w=>w.closed));
+  await next.handle(incoming('missing'));
+  assert.equal(f.queries.at(-1).ctx.qqVoice,undefined);
+  assert.deepEqual(f.sent,[['missing',pair.out,1]]);
+  voices.push(dropped);next.refreshVoices();
+  assert.equal(f.current().qqVoiceReady,true);
+  assert.equal(f.workers.at(-1).options.voiceId,'yun');
+  assert(!f.workers.at(-1).closed);
+});
+
+test('Mandarin asks for a speak flag, never an extra translation or hidden speaker metadata',async t=>{
+  const bodies=[];let result={...zhShort,ja:'不应该读',tone:'quiet'};
+  t.mock.method(globalThis,'fetch',async(url,{body})=>{
+    bodies.push(JSON.parse(body));
+    if(url.endsWith('input_tokens'))return Response.json({input_tokens:42});
+    return Response.json({output:[{type:'message',content:[{text:JSON.stringify(result)}]}]});
+  });
+  const ctx={qqVoice:true,qqVoiceLanguage:'zh',web:{plan:true},callSkill:true,qqTtsZh:'my-private-wav'};
+  const r=await answer('test',[],'咱们打个电话吧',ctx);
+  assert.equal(r.speak,true);assert.equal(r.ja,undefined);assert.equal(r.tone,undefined);
+  const schema=bodies[0].text.format.schema;
+  for(const key of ['out','speak','callIntent','notes','searchQuery'])assert(schema.required.includes(key));
+  assert.equal(schema.properties.speak.type,'boolean');
+  for(const key of ['ja','tone','more'])assert(!(key in schema.properties));
+  assert.doesNotMatch(JSON.stringify(bodies[0]),/my-private-wav/);
+  await countInput('test',[],'咱们打个电话吧',ctx);
+  assert.deepEqual(bodies.at(-1).text.format.schema,schema);
+  await answer('test',[],'看这张图',{...ctx,images:[{type:'input_image',image_url:'data:image/png;base64,AAAA'}]});
+  assert(bodies.at(-1).text.format.schema.required.includes('scene'));
+  assert(bodies.at(-1).text.format.schema.required.includes('speak'));
+  for(const plain of [{},{...ctx,mode:'active'},{...ctx,qqVoiceLanguage:'ja'},{...ctx,qqVoice:false}]){
+    assert.equal((await answer('test',[],'在吗',plain)).speak,undefined);
+    assert(!('speak' in bodies.at(-1).text.format.schema.properties));
+  }
+  result={...zhShort,searchQuery:'明天天气'};
+  assert.equal((await answer('test',[],'天气',ctx)).speak,undefined);
+  result={...zhShort,speak:'true'};
+  assert.equal((await answer('test',[],'你好',ctx)).speak,undefined);
+});
+
+test('Chinese opt-out, code, credentials, multi-part and non-Mandarin output stay text only',()=>{
+  assert.equal(voiceLine(zhShort,'zh').text,zhShort.out);
+  assert.equal(voiceLine(zhShort,'fallback'),null);
+  for(const change of [{speak:false},{speak:undefined},{speak:1},{out:'长'.repeat(91)},{out:'/视频通话'},
+    {out:'参考 https://example.invalid'},{out:'查 example.com'},{out:'你好 12345678'},
+    {out:'口令：abc123'},{out:'一行\n两行'},{out:'- 清单'},{out:'**标题**'},
+    {out:'<style>普通话'},{out:'[笑]你好呀'},{out:'今日はね'},{out:'hello'},{more:['还有']}])
+    assert.equal(voiceLine({...zhShort,...change},'zh'),null);
+});
+
+test('Chinese picture replies and text-only messages coexist, failed upload sends original text once',async t=>{
+  const f=fixture(t,{bot:{
+    readImages:async()=>[{type:'input_image',image_url:'data:image/png;base64,AAAA'}],
+    ask:async(h,q,c)=>c.images?{...zhShort,scene:'一本书'}:{...zhShort,speak:q!=='请发文字'}
+  },worker:{available:availableIn}});
+  assert.equal(f.bot.configure('qqVoiceLanguage','zh'),'ok');assert.equal(f.bot.configure('qqVoice',true),'ok');
+  await f.bot.handle({...incoming('pic','看这个'),attachments:[{content_type:'image/png'}]});
+  await f.bot.handle(incoming('text','请发文字'));
+  assert.deepEqual(f.sent,[['pic','voice',1],['pic',zhShort.out,2],['text',zhShort.out,1]]);
+  assert.equal(f.spoken.length,1);
+  assert.equal(f.db().turns.length,2);
+  assert.doesNotMatch(JSON.stringify(f.db()),/base64|clip/);
+  const fail=fixture(t,{bot:{ask:async()=>zhShort},worker:{available:availableIn,upload:async()=>{throw Error('offline');}}});
+  fail.bot.configure('qqVoiceLanguage','zh');fail.bot.configure('qqVoice',true);fail.bot.configure('qqVoiceCaption',false);
+  await fail.bot.handle(incoming('fail'));
+  assert.deepEqual(fail.sent,[['fail',zhShort.out,1]]);
+  assert.equal(fail.current().qqVoiceIssue,'upload');
+});
+
+test('A Chinese resident worker shares its own preview, rejects stale Japanese jobs and resumes on interruption',async t=>{
+  const created=[];
+  const pool=createVoiceReplies({available:availableIn,upload:()=>assert.fail('unexpected upload'),
+    speech:({language,voiceId})=>{
+      const worker={language,voiceId,ready:Promise.resolve({sound:language,fmt:'wav',duration:500}),closed:false,
+        close(){this.closed=true;},speak(){throw Error('no playback')}};
+      created.push(worker);return worker;
+    }});
+  t.after(()=>pool.close());
+  pool.select('iro','zh');
+  assert.equal((await pool.audition('zh','iro')).sound,'zh');
+  assert.equal(created.length,1);assert.equal(created[0].closed,false);
+  assert.deepEqual(await pool.prepare({},'iro',{text:'違う'},new AbortController().signal,'ja'),{});
+  assert.equal((await pool.audition('ja','iro')).sound,'ja');
+  await wait(0);
+  assert.equal(created.length,3);assert(created[0].closed&&created[1].closed);
+  assert.equal(created[2].language,'zh');assert.equal(created[2].closed,false);
+});

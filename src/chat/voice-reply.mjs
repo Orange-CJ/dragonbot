@@ -1,31 +1,39 @@
 import {canSpeak,openSpeech} from '../calls/live-speech.mjs';
 import {sensitive} from '../memory/memory.mjs';
 
-// Only a short pair from the same ordinary reply can become a voice message.
+// Only an approved short reply or its paired translation can become a voice message.
 // Never read a command, URL, list, synthetic speech markup or private identifier.
 function plain(text,max){
   return typeof text==='string'&&text.trim()&&Array.from(text).length<=max&&!sensitive(text)&&
     !/[\x00-\x1f<>\\\[\]{}`|]|(?:www\.|:\/\/|data:|(?:\w+\.)+(?:com|net|org|cn|io|tv)\b)|^(?:\/|[-#*]\s|\d+[.、)]\s)/iu.test(text);
 }
-export function voiceLine(reply){
+export function voiceLine(reply,language='ja'){
   const {out,ja,tone,more}=reply;
-  if(more?.length||!plain(out,90)||!plain(ja,110)||!/[ぁ-んァ-ヿ]/u.test(ja)||
-     !/[\p{L}\p{N}]/u.test(out))return null;
+  if(more?.length||!plain(out,90)||!/[\p{L}\p{N}]/u.test(out))return null;
+  if(language==='zh'){
+    // Never ask for or read a second transcript in Mandarin. Caption,
+    // memory and the input to VoxCPM all use the same original reply.
+    if(reply.speak!==true||!/\p{Script=Han}/u.test(out)||/[ぁ-んァ-ヿ*_]|~~/u.test(out))return null;
+    return {text:out.trim(),tone:'warm'};
+  }
+  if(language!=='ja'||!plain(ja,110)||!/[ぁ-んァ-ヿ]/u.test(ja))return null;
   return {text:ja.trim(),tone:['quiet','tease','bright','soft'].includes(tone)?tone:'warm'};
 }
 
-// Prewarm exactly one Japanese worker while the owner opts in. A call has
-// first claim on the GPU, even while an invitation is still being prepared.
+// Only the selected QQ speaker stays resident. A call has first claim
+// on the GPU, even while an invitation is still being prepared.
 const desktopSpeech=options=>openSpeech({...options,waveGreeting:true});
 export function createVoiceReplies({upload,speech=desktopSpeech,available=canSpeak,
   onPhase=()=>{},prepareMs=45000}){
-  let worker,selected,job,trial,paused=false,phase='off';
+  let worker,selected,selectedLanguage='ja',job,trial,paused=false,phase='off';
   const ready=new Map();
-  function supports(id){
-    // The file catalog is fixed for this connection. openSpeech rechecks
-    // the selected WAV and its digest every time the worker starts.
-    if(!ready.has(id))ready.set(id,available('ja',id));
-    return ready.get(id);
+  function supports(id,language='ja'){
+    if(!id||!['ja','zh'].includes(language))return false;
+    // The same WAV may work in both engines. openSpeech verifies it again
+    // on startup, and an import refreshes previously missing references.
+    const key=language+':'+id;
+    if(!ready.has(key))ready.set(key,available(language,id));
+    return ready.get(key);
   }
   function publish(next){
     if(phase!==next){phase=next;onPhase(phase);}
@@ -39,7 +47,7 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=canSpe
     if(!selected||paused||trial||worker&&!worker.closed)return;
     publish('loading');
     try{
-      const active=worker=speech({language:'ja',voiceId:selected,accelerated:true});
+      const active=worker=speech({language:selectedLanguage,voiceId:selected,accelerated:true});
       active.ready.then(()=>{
         if(active===worker)publish('ready');
       },()=>{
@@ -47,8 +55,10 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=canSpe
       });
     }catch{worker=null;publish('failed');}
   }
-  function select(id){
-    if(selected!==id){cancelAudition(false);release();selected=id;}
+  function select(id,language='ja'){
+    if(selected!==id||selectedLanguage!==language){
+      cancelAudition(false);release();selected=id;selectedLanguage=language;
+    }
     if(!selected)publish('off');
     else if(paused)publish('paused');
     else warm();
@@ -76,7 +86,7 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=canSpe
   async function audition(language,voiceId){
     if(paused||job||trial)return {result:'busy'};
     if(!['ja','zh'].includes(language)||typeof voiceId!=='string'||!available(language,voiceId))return {result:'missing'};
-    const shared=language==='ja'&&selected===voiceId;
+    const shared=language===selectedLanguage&&selected===voiceId;
     if(shared)warm();
     else{
       release();
@@ -92,8 +102,8 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=canSpe
     }catch{return {result:trial===current?'failed':'cancelled'};}
     finally{if(trial===current)cancelAudition();}
   }
-  async function prepare(target,voiceId,line,signal){
-    if(signal.aborted||job||paused||!selected||selected!==voiceId)return {};
+  async function prepare(target,voiceId,line,signal,language='ja'){
+    if(signal.aborted||job||paused||!selected||selected!==voiceId||selectedLanguage!==language)return {};
     cancelAudition(false);
     warm();
     if(!worker)return {issue:'speech'};
@@ -123,5 +133,5 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=canSpe
       job=null;
     }
   }
-  return {supports,select,prepare,call,audition,cancelAudition,get phase(){return phase;},close(){cancelAudition(false);select(null);}};
+  return {supports,select,prepare,call,audition,cancelAudition,refresh(){ready.clear();},get phase(){return phase;},close(){cancelAudition(false);select(null);}};
 }

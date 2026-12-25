@@ -167,7 +167,7 @@ $script:statNames='handled','bubbles','multiReply','webMode','searches','searchE
 $script:statNames+=@('chatModel','callAvailable','callMinutes','inviteMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','callSound','ttsZh','ttsJa')
 $script:rvcStatNames=@('rvcModel','rvcIndex','rvcIndexRate','rvcPitch','rvcReady')
 $script:statNames+=$script:rvcStatNames
-$script:statNames+=@('qqVoice','qqVoiceReady','qqVoiceCaption','qqVoiceIssue','qqVoicePhase')
+$script:statNames+=@('qqVoice','qqVoiceReady','qqVoiceCaption','qqVoiceIssue','qqVoicePhase','qqVoiceLanguage','qqVoiceId','qqTtsJa','qqTtsZh')
 # Keep the usual Windows caption behavior while drawing the header into the title bar.
 $chrome=[Windows.Shell.WindowChrome]::new()
 $chrome.GlassFrameThickness='0'
@@ -337,6 +337,9 @@ function Set-Available {
     $uiBrowse.IsEnabled=$canEdit -and $script:stats.proactive -and $script:stats.webMode -eq 'auto'
     $uiQQVoice.IsEnabled=$canEdit -and ($script:stats.qqVoiceReady -or $script:stats.qqVoice)
     $uiQQVoiceCaption.IsEnabled=$canEdit -and [bool]$script:stats.qqVoice
+    $uiQQVoiceLanguages.IsEnabled=$canEdit -and !$script:pendingUpdate
+    $uiQQVoicePicker.IsEnabled=$uiQQVoiceLanguages.IsEnabled -and ($uiQQVoicePicker.Items.Count -gt 1 -or ($uiQQVoicePicker.Items.Count -and !$uiQQVoicePicker.SelectedItem))
+    $uiQQVoiceImport.IsEnabled=$uiVoiceImport.IsEnabled
     $uiUsageTab.IsEnabled=$script:connected
     $uiGoLinks.IsEnabled=$script:connected
     $uiReconnect.IsEnabled=$script:state -notin @('loading','connecting') -and !$script:pendingUpdate
@@ -378,7 +381,8 @@ function Sync-Statistics {
     $uiWebOff.IsChecked=$s.webMode -eq 'off'
     $uiEngineExa.IsChecked=$s.searchEngine -eq 'Exa'
     $uiEngineOpen.IsChecked=$s.searchEngine -eq 'OpenAI'
-    if(($script:sample -or $script:audition) -and $script:sampleChoice -ne $s[$script:sampleKind]){Stop-VoiceSample}
+    if(($script:sample -or $script:audition) -and ($script:sampleChoice -ne $s[$script:sampleKind] -or
+       ($script:sampleKind -eq 'qqVoiceId' -and $script:sampleLanguage -ne $s.qqVoiceLanguage))){Stop-VoiceSample}
     $uiVoiceSugar.IsChecked=$s.voiceChoice -eq 'sugar'
     $uiVoiceFrost.IsChecked=$s.voiceChoice -eq 'frost'
     $uiVoiceSilver.IsChecked=$s.voiceChoice -eq 'silver'
@@ -837,18 +841,21 @@ function Update-RvcHint {
 }
 function Update-QQVoiceHint {
     $s=$script:stats
+    $lang=if($s.qqVoiceLanguage -eq 'zh'){'中文'}else{'日语'}
+    $engine=if($lang -eq '中文'){'VoxCPM'}else{'Irodori'}
     $issue=if($s.qqVoice -and $s.qqVoiceReady){$s.qqVoiceIssue}
     $phase=if($s.qqVoice -and $s.qqVoiceReady){$s.qqVoicePhase}
     $uiQQVoiceHint.Text=if($phase -eq 'paused' -and $script:audition){'正在合成试听，QQ 语音回复会优先处理。'}
         elseif($phase -eq 'paused'){'通话期间先用文字回复，挂断后自动恢复。'}
-        elseif($phase -eq 'loading'){'正在加载日语声线，第一次会稍久一点。'}
+        elseif($phase -eq 'loading'){"正在加载$($lang)声线，首次准备会稍久一点。"}
         elseif($phase -eq 'failed'){'本机声线加载失败，下次回复时会重试。'}
-        elseif($issue -eq 'speech'){'日语合成失败，已改用文字。'}
+        elseif($issue -eq 'speech'){'语音合成失败，已改用文字。'}
         elseif($issue -in @('upload','rejected')){'QQ 未接收语音，已改用文字。'}
-        elseif($phase -eq 'ready'){'短回复用日语语音，和「通话设置」共用日语声线。'}
-        elseif($s.qqVoiceReady){'开启后短回复用日语语音，声线会常驻显存。'}
-        elseif($s.qqVoice){'日语声线暂不可用，先用文字回复。可在「通话设置」里检查声线。'}
-        else{'先在「通话设置」里配置日语声线，就能用日语语音回复短消息。'}
+        elseif($phase -eq 'ready'){"$engine 已就绪，简短私聊用$($lang)语音回复。"}
+        elseif($s.qqVoiceReady){"用$($lang)语音回复短消息，开启后 $engine 常驻显存。"}
+        elseif(!$script:speechEngines.([string]$s.qqVoiceLanguage)){"本机尚未配置 $engine，暂用文字回复。"}
+        else{"请选择或导入可用的$($lang)声线，暂用文字回复。"}
+    $uiQQVoiceCaptionHint.Text=if($lang -eq '中文'){'语音后另发一条中文原文'}else{'语音后另发一条中文译文'}
     $warn=$phase -eq 'failed' -or ($phase -notin @('paused','loading') -and $issue -in @('speech','upload','rejected'))
     $uiQQVoiceHint.Foreground=if($warn){'#975814'}else{$window.FindResource('Muted')}
 }
@@ -882,7 +889,7 @@ function Sync-CallOptions([bool]$rvcOnly=$false){
     $native=switch($s.voiceChoice){'sugar'{'星糖'}'silver'{'银月'}'frost'{'霜羽'}'harema'{'Harema'}'bailin'{'Bailin'}default{'Marin'}}
     $zh=if($uiTtsZh.SelectedItem){$uiTtsZh.SelectedItem.Content}else{'未配置'}
     $ja=if($uiTtsJa.SelectedItem){$uiTtsJa.SelectedItem.Content}else{'未配置'}
-    $uiQQVoiceName.Text=if($uiTtsJa.SelectedItem){"日语 · $ja"}else{'日语声线'}
+    Sync-QQVoicePicker
     Update-QQVoiceHint
     $uiLiveVoices.Text="中文  $zh   ·   日语  $ja   ·   原生  $native"
     $uiVoiceHelp.Text=if(!$script:voiceClips.Count){'本机暂无参考音。原生声线只选音色，不限定回复语言。'}else{'原生声线只选音色，不限定回复语言。试听播放参考原音，通话时语气会略有不同。'}
@@ -1111,6 +1118,8 @@ function Update-LiveButtons {
     $uiVoiceSample.ToolTip=if($sampleExists){'播放本机试听片段'}else{'尚未添加这条声线的本地试听片段'}
     if(($script:sample -or $script:audition) -and !$preview){Stop-VoiceSample}
     $busy=$script:callPhase -in @('opening','ready','connecting','active')
+    $uiQQVoiceTrial.IsEnabled=$preview -and !$busy -and $script:connected -and $script:stats.qqVoiceReady -and $script:stats.qqVoiceId
+    $uiQQVoiceTrial.ToolTip=if($busy){'通话结束后可试听'}elseif(!$script:stats.qqVoiceReady){'请先配置本机合成器并选择声线'}else{'用所选声线在本机合成一句问候，不会发到 QQ。首次加载可能较慢。'}
     $uiLiveOverviewTitle.Text=if($busy){'下次通话声音'}else{'通话声音'}
     if(!$busy -and $script:stats.callMinutes){$uiLiveLimit.Text="最长 $($script:stats.callMinutes) 分钟"}
     $uiCallSettingsHint.Text=if($busy){'下次新建通话时生效，不影响本次通话'}else{'隧道需单独保存，其他设置自动保存'}
@@ -1424,7 +1433,7 @@ function Receive-State($item) {
         'viewing' {Set-Display 'Astra 正在看图' '只处理你私聊发来的附件，图片不会存入长期记忆。'}
         'pictureError' {Set-Display '图片没能打开' '可以换成 JPG、PNG 或 GIF，从相册重新发送。'}
         'typing' {Set-Display 'Astra 正在打字' ("已发送 "+$item.done+" / "+$item.total+" 条。你现在接话，她会停下来听你说。")}
-        'speaking' {Set-Display 'Astra 正在准备语音' '正在本机为这条 QQ 回复合成日语语音。'}
+        'speaking' {Set-Display 'Astra 正在准备语音' '正在本机为这条 QQ 回复合成语音。'}
         'searching' {Set-Display 'Astra 正在联网搜索' ("正在用 "+$engine+" 查公开资料。发 /搜索引擎 查看或切换。")}
         'reading' {Set-Display 'Astra 正在读资料' '正在核对 Exa 返回的内容和原文。'}
         'noSources' {Set-Display '暂时没有可核对的来源' '未能取得有出处的结果。可以换个关键词再试。'}
@@ -1489,6 +1498,8 @@ function Clear-BridgeDisplay {
    try{
        $script:voiceClips=@{}
        foreach($picker in $script:callPickers){$picker.Items.Clear()}
+       $uiQQVoicePicker.Items.Clear()
+       $uiQQVoiceEmpty.Visibility='Visible'
    }finally{$script:updatingPickers=$false}
    Update-LiveView 'idle'
    Set-SourceLinks @()
@@ -1522,8 +1533,9 @@ function Initialize-BridgeDisplay {
   foreach($choice in $script:preferences){$choice.IsChecked=$false}
   $uiQQVoice.IsChecked=$false
   $uiQQVoiceCaption.IsChecked=$true
-  $uiQQVoiceName.Text='日语声线'
-  $uiQQVoiceHint.Text='连接后可设置日语语音回复'
+  $uiQQVoiceJa.IsChecked=$true
+  $uiQQVoiceHint.Text='连接后可设置 QQ 语音回复'
+  $uiQQVoiceCaptionHint.Text='语音后另发一条中文消息'
   $uiQQVoiceHint.Foreground=$window.FindResource('Muted')
   $uiBrowseHint.Text='连接后可用'
   $uiEngineHint.Text='连接后可用'
@@ -1753,7 +1765,6 @@ foreach($field in @($uiQQVoice,$uiQQVoiceCaption,$uiTopicIdeas)){
     $field.Add_Checked({param($sender,$e) Set-PreferenceSwitch $sender})
     $field.Add_Unchecked({param($sender,$e) Set-PreferenceSwitch $sender})
 }
-$uiQQVoiceSettings.Add_Click({Show-CallSection $uiVoiceSettings})
 $uiWebAuto.Add_Click({Send-Preference 'webMode' 'auto'})
 $uiWebManual.Add_Click({Send-Preference 'webMode' 'manual'})
 $uiWebOff.Add_Click({Send-Preference 'webMode' 'off'})

@@ -20,6 +20,7 @@ function Close-FileImport([bool]$force=$false){
         if($was.kind -eq 'export'){[void]$uiMemoryExport.Focus()}
         elseif($was.kind -eq 'memory'){[void]$uiMemoryImport.Focus()}
         elseif($script:tab -eq 'Live'){[void]$uiCenterImport.Focus()}
+        elseif($script:tab -eq 'Settings'){[void]$uiQQVoiceImport.Focus()}
         else{[void]$uiVoiceImport.Focus()}
         Write-State $script:state
     }
@@ -59,6 +60,8 @@ function Open-FileImport([string]$kind){
     $uiImportHint.Text=if($kind -eq 'memory'){'预览不会写入记忆。'}else{'仅在本机读取 WAV 文件。'}
     $uiImportLanguages.SelectedIndex=if($kind -eq 'voice' -and $script:tab -eq 'Live'){
         if($uiSoundJa.IsChecked){2}else{1}
+    }elseif($kind -eq 'voice' -and $script:tab -eq 'Settings'){
+        if($uiQQVoiceZh.IsChecked){1}else{2}
     }else{0}
     $uiImportShade.Visibility='Visible'
     $uiImportConfirm.Content=if($kind -eq 'memory'){'确认合并'}else{'加入声线库'}

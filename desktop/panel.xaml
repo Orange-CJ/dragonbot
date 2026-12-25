@@ -962,18 +962,37 @@
                 </Viewbox>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,7,10,7">
                   <TextBlock Style="{StaticResource Label}" Text="QQ 语音回复"/>
-                  <TextBlock Name="QQVoiceHint" Style="{StaticResource Small}" Text="短回复用日语语音，和「通话设置」共用日语声线。" Margin="0,4,0,0"/>
+                  <TextBlock Name="QQVoiceHint" Style="{StaticResource Small}" Text="私聊时用语音回复短消息" TextWrapping="Wrap" Margin="0,4,0,0"/>
                 </StackPanel>
-                <Button Grid.Column="2" Name="QQVoiceSettings" Style="{StaticResource Plain}" VerticalAlignment="Center" Foreground="#6453AF" Margin="0,0,12,0"
-                        AutomationProperties.Name="在通话设置里选择日语声线" ToolTip="和日语通话共用 Irodori 声线，点这里更换或试听。">
-                  <StackPanel Orientation="Horizontal">
-                    <TextBlock Name="QQVoiceName" VerticalAlignment="Center" Text="日语声线" MaxWidth="136" TextTrimming="CharacterEllipsis"/>
-                    <Path Data="M1 1 L5 5 L1 9" Stroke="#756E9C" StrokeThickness="1.6" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="8,0,0,0"/>
-                  </StackPanel>
-                </Button>
+                <Button Grid.Column="2" Name="QQVoiceImport" Style="{StaticResource Plain}" Content="＋ 导入声线" VerticalAlignment="Center"
+                        Padding="6,3" Margin="0,0,12,0" Foreground="#6957B7" FontSize="13"
+                        ToolTip="为当前伙伴导入本机 WAV 参考音，通话和 QQ 都可以选用。"/>
                 <CheckBox Grid.Column="3" Name="QQVoice" Style="{StaticResource Switch}" AutomationProperties.Name="QQ 语音回复"
                           AutomationProperties.HelpText="{Binding Text, ElementName=QQVoiceHint}" ToolTipService.ShowOnDisabled="True"
-                          ToolTip="QQ 私聊的短回复使用日语语音。和「通话设置」共用日语声线（Irodori）。"/>
+                          ToolTip="用本机声线回复简短的 QQ 私聊。指令、链接和长内容继续用文字。"/>
+              </Grid>
+              <Grid Margin="55,1,20,14">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="155"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <Border CornerRadius="9" Background="#F2F1F9" Padding="3" VerticalAlignment="Center">
+                  <UniformGrid Name="QQVoiceLanguages" Rows="1" Columns="2" AutomationProperties.Name="QQ 语音语言">
+                    <RadioButton Name="QQVoiceJa" GroupName="QQVoiceLanguage" Tag="ja" Style="{StaticResource Pill}" Content="日语" ToolTip="Irodori 日语配音" IsChecked="True"/>
+                    <RadioButton Name="QQVoiceZh" GroupName="QQVoiceLanguage" Tag="zh" Style="{StaticResource Pill}" Content="中文" ToolTip="VoxCPM 普通话配音"/>
+                  </UniformGrid>
+                </Border>
+                <TextBlock Grid.Column="1" Style="{StaticResource Label}" Text="声线" VerticalAlignment="Center" Margin="22,0,12,0"/>
+                <Grid Grid.Column="2">
+                  <ComboBox Name="QQVoicePicker" Style="{StaticResource CallPicker}" SelectedValuePath="Tag" AutomationProperties.Name="QQ 语音声线"
+                            AutomationProperties.HelpText="可跟随通话声线，或为 QQ 单独选择。中文和日语分别保存。"/>
+                  <TextBlock Name="QQVoiceEmpty" Style="{StaticResource Small}" VerticalAlignment="Center" IsHitTestVisible="False"
+                             TextTrimming="CharacterEllipsis" Margin="11,0,29,0" Text="尚无可用声线"/>
+                </Grid>
+                <Button Name="QQVoiceTrial" Grid.Column="3" Width="96" Height="35" Style="{StaticResource Tool}" Foreground="#6657B2"
+                        Padding="6,3" Margin="10,0,0,0" ToolTipService.ShowOnDisabled="True" AutomationProperties.Name="试听 QQ 语音">
+                  <StackPanel Orientation="Horizontal">
+                    <Path Name="QQTrialGlyph" Data="M2 1 L12 7 L2 13 Z" Fill="#7361BE" VerticalAlignment="Center" Margin="0,0,7,0"/>
+                    <TextBlock Name="QQTrialLabel" Text="试听" FontSize="13" VerticalAlignment="Center"/>
+                  </StackPanel>
+                </Button>
               </Grid>
               <Border Style="{StaticResource Rule}"/>
               <Grid MinHeight="42" Margin="55,0,20,2">
