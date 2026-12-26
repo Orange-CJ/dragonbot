@@ -10,6 +10,7 @@ import {openPhoneSettings,phoneControl} from './calls/phone-tunnel.mjs';
 import {probeFixed} from './calls/live-tunnel.mjs';
 import {openAvatarStudio} from './calls/avatar-studio.mjs';
 import { readSilver,readFrost,readSugar } from './calls/voice-settings.mjs';
+import {nativeStudio} from './calls/native-studio.mjs';
 import {installReferenceLibrary,configuredReferences} from './calls/voice-paths.mjs';
 import {openReferenceLibrary} from './calls/voice-import.mjs';
 import {rvcCatalog,rvcMenu} from './calls/rvc-settings.mjs';
@@ -35,7 +36,7 @@ const recall=createRecall();
 let bot, endScan, configure, editMemory, localCall, localBili, disconnect, refreshRvc, active=false, memoryKey, testOnce=false, liveOnce=false;
 const sharedRoot=join(process.env.LOCALAPPDATA,'AstraQQ');
 let folder=sharedRoot,pendingLogin,pendingChoices,confirmBinding=false;
-let studio,phone,voiceLibrary,importVoice,reloadVoices,voiceChanges,voiceReplies,changeQQ,closing=false;
+let studio,native,phone,voiceLibrary,importVoice,reloadVoices,voiceChanges,voiceReplies,changeQQ,closing=false;
 const input=createInterface({input:process.stdin,terminal:false});
 const fatal=()=>{emit('failed');setTimeout(()=>process.exit(1),200);};
 process.stdout.on('error',()=>process.exit(0));
@@ -120,12 +121,13 @@ function startProfile(login){
   voiceReplies=createVoiceReplies({upload:(target,clip)=>uploadQQVoice(bot,target,clip),
     onPhase:phase=>emit('qqSpeech',{phase})});
   const dialogue=createDialogue({bili,voiceReplies,rvc,canConvert,contextPolicy:contextPolicy(companion),ttsVoices:ttsOptions,voiceChanges,
+    onNativeMenu:menu=>emit('nativeMenu',menu),
     owner:login?.userOpenid,recall,silverVoice:readSilver(folder),frostVoice:readFrost(folder),sugarVoice:readSugar(folder),
     voiceFactory:!key?undefined:hooks=>calls=createCalls({key,...hooks,phoneRoute:()=>phone.route(),prewarm:true,
       companionName:companion.name,avatar:()=>loadAvatar(undefined,companion.avatar),
       ...(!companion.legacy?{artwork:()=>null}:{}),
       onStatus:(phase,url,local,expiresAt)=>{
-      if(phase==='opening')voiceReplies.call(true);
+      if(phase==='opening'){native?.cancel();voiceReplies.call(true);}
       if(['ended','expired','failed'].includes(phase))voiceReplies.call(false);
       // Only the panel's private pipe receives the loopback capability.
       if(local?.desktop)emit('liveStatus',{phase,desktop:true,video:local.video,
@@ -153,6 +155,8 @@ function startProfile(login){
     composeSearch:input=>composeSearch(key,input),
     publishSources:items=>emit('sources',{items}),report:emit
   });
+  native=nativeStudio({key,dialogue,calling:()=>!!calls?.busy,
+    progress:(request,stage)=>emit('nativeProgress',{request,stage})});
   configure=dialogue.configure;
   editMemory=dialogue.editMemory;
   refreshRvc=dialogue.refreshRvc;
@@ -241,6 +245,16 @@ input.on('line',async line=>{
       emit('memoryResult',{request:item.request,...response});
       return;
     }
+    if(item?.type==='nativeVoice'){
+      if(item.action==='cancel'){native?.cancel();return;}
+      if(!Number.isSafeInteger(item.request)||item.request<1)return;
+      let response;
+      try{
+        response=line.length>30000?{result:'invalid'}:await native?.handle(item)??{result:'offline'};
+      }catch{response={result:'failed'};}
+      if(!closing)emit('nativeResult',{request:item.request,...response});
+      return;
+    }
     if(line.length>8192)return;
     if(item?.type==='refreshVoices'){reloadVoices?.(false,item.removed);return;}
     if(item?.type==='import'||item?.type==='export'){
@@ -263,6 +277,7 @@ input.on('line',async line=>{
       if(item.cancel===true){voiceReplies?.cancelAudition();return;}
       if(!Number.isSafeInteger(item.request)||item.request<1||typeof item.voiceId!=='string'||
          !/^[a-z][a-z0-9_-]{0,30}$/.test(item.voiceId)||!['ja','zh'].includes(item.language))return;
+      native?.cancel();
       let result;
       try{result=await voiceReplies?.audition(item.language,item.voiceId);}catch{}
       emit('auditionResult',{request:item.request,...(result??{result:'failed'})});
@@ -276,6 +291,7 @@ input.on('line',async line=>{
       return;
     }
     if(item?.type==='refreshRvc'&&refreshRvc){
+      native?.refresh();
       const catalog=rvcCatalog();
       emit('rvcMenu',{rvc:rvcMenu(catalog),...refreshRvc(catalog)});
       return;
@@ -289,6 +305,7 @@ input.on('line',async line=>{
       return;
     }
     if(item?.type!=='preference')return;
+    if(['callSound','voiceChoice','rvcModel','rvcIndex','rvcIndexRate','rvcPitch'].includes(item.name))native?.cancel();
     const reason=configure?.(item.name,item.value)??'unavailable';
     if(reason!=='ok')emit('preferenceError',{reason});
     return;
@@ -324,6 +341,7 @@ input.on('line',async line=>{
 input.on('close',()=>{
   closing=true;
   phone?.cancel();
+  native?.close();
   studio?.close();
   disconnect?.();endScan?.();bot?.stop();
   // Give the live sideband a brief chance to flush session.close.

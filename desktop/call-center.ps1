@@ -70,6 +70,8 @@ function Sync-CallCenter([bool]$busy){
         $uiCenterRvcGroup.Visibility=if($vc){'Visible'}else{'Collapsed'}
         $uiCenterImport.Visibility=if($tts){'Visible'}else{'Collapsed'}
         $uiCenterImport.IsEnabled=$uiVoiceImport.IsEnabled
+        $uiCenterTune.Visibility=if($tts){'Collapsed'}else{'Visible'}
+        $uiCenterTune.IsEnabled=$script:connected -and $script:hasReport
         $uiCenterVoiceLabel.Text=switch($sound){'ja'{'日语声线'}'zh'{'中文声线'}'vc'{'原声'}default{'原生声线'}}
         if($tts){
             $picker=if($sound -eq 'ja'){$uiTtsJa}else{$uiTtsZh}
@@ -81,16 +83,11 @@ function Sync-CallCenter([bool]$busy){
             $uiCenterListen.ToolTip='播放本机参考音，合成时语气可能略有不同'
         }else{
             $uiCenterVoice.Tag='voiceChoice'
-            $available=@(foreach($voice in 'marin','harema','bailin','sugar','frost','silver'){
-                $button=$window.FindName('Voice'+$voice.Substring(0,1).ToUpperInvariant()+$voice.Substring(1))
-                if($button.Visibility -eq 'Visible'){[pscustomobject]@{Tag=$voice;Content=$button.Content}}
-            })
             $choice=Get-EditorValue 'voiceChoice'
-            if(!$choice){$choice='marin'}
-            Set-CenterChoices $uiCenterVoice $available $choice
-            $uiCenterVoice.IsEnabled=$uiVoiceMarin.IsEnabled
-            $uiCenterListen.IsEnabled=$uiVoiceSample.IsEnabled
-            $uiCenterListen.ToolTip=if($vc -and $uiVoiceSample.IsEnabled){'播放变声前的原声片段'}else{$uiVoiceSample.ToolTip}
+            Set-CenterChoices $uiCenterVoice $script:nativeChoices $choice
+            $uiCenterVoice.IsEnabled=$uiNativePicker.IsEnabled
+            $uiCenterListen.IsEnabled=if($vc){$uiNativeConvert.IsEnabled}else{$uiVoiceSample.IsEnabled}
+            $uiCenterListen.ToolTip=if($vc){$uiNativeConvert.ToolTip}else{$uiVoiceSample.ToolTip}
         }
         if(!$script:sample -or $script:trialStream){$uiCenterListenText.Text=Get-SampleLabel}
         $uiCenterVoiceEmpty.Visibility=if($uiCenterVoice.SelectedIndex -lt 0){'Visible'}else{'Collapsed'}
@@ -100,7 +97,9 @@ function Sync-CallCenter([bool]$busy){
         $uiCenterRvcEmpty.Text=$uiRvcModelPlaceholder.Text
         $uiLiveBadge.Visibility=if($busy){'Visible'}else{'Collapsed'}
         $notice=$busy -or $script:callPhase -in @('expired','failed') -or $script:launchFailed -or ($script:hasReport -and $script:stats.callAvailable -eq $false)
-        $uiCenterTrialBar.Visibility=if($tts -and !$busy){'Visible'}else{'Collapsed'}
+        $uiCenterTrialBar.Visibility=if(!$busy){'Visible'}else{'Collapsed'}
+        $uiCenterTrial.Visibility=if($tts){'Visible'}else{'Collapsed'}
+        $uiCenterTrialInfo.Margin=if($tts){'10,0,0,0'}else{'0,0,0,0'}
         $uiCenterTrial.IsEnabled=$script:trialStream -or $script:audition -or
             ($tts -and !$busy -and $uiCenterVoice.IsEnabled -and $uiCenterVoice.SelectedItem -and $script:speechEngines.$sound)
         Update-TrialLabel
@@ -143,7 +142,12 @@ foreach($box in $uiCenterVoice,$uiCenterRvc){
         Send-Preference $sender.Tag $sender.SelectedItem.Tag
     })
 }
-$uiCenterListen.Add_Click({Invoke-VoiceSample $uiCenterVoice.Tag})
+$uiCenterListen.Add_Click({
+    if($uiCenterVoice.Tag -eq 'voiceChoice'){
+        if($uiSoundVc.IsChecked){Start-NativeTrial 'vc'}else{Start-NativeTrial 'native'}
+    }else{Invoke-VoiceSample $uiCenterVoice.Tag}
+})
+$uiCenterTune.Add_Click({Show-CallSection $uiNativeSettings})
 $uiCenterImport.Add_Click({Open-VoiceEditor $uiCenterVoice.SelectedValue})
 $uiCenterRvcSettings.Add_Click({Show-CallSection $uiRvcSection})
 
@@ -152,14 +156,19 @@ $script:audition=$null
 $script:trialStream=$null
 function Get-SampleLabel {
     if($uiCenterVoice.Tag -in @('ttsJa','ttsZh')){return '参考音'}
-    if($uiSoundVc.IsChecked){return '听原声'}
-    return '试听'
+    if($script:sampleKind -eq 'voiceChoice'){
+        if($script:audition){return '取消试听'}
+        if($script:trialStream){return '停止播放'}
+    }
+    if($uiSoundVc.IsChecked){return '试听变声'}
+    return '试听原生'
 }
 function Update-TrialLabel {
     $qq=$script:sampleKind -eq 'qqVoiceId'
     $uiQQTrialLabel.Text=if($qq -and $script:audition){'取消试听'}elseif($qq -and $script:trialStream){'停止'}else{'试听'}
     $uiQQTrialGlyph.Data=if($qq -and ($script:audition -or $script:trialStream)){'M2 1 H14 V13 H2 Z'}else{'M2 1 L12 7 L2 13 Z'}
     $uiCenterTrial.Content=if($script:audition){'取消试听'}elseif($script:trialStream){'停止播放'}else{'合成试听'}
+    if($uiCenterVoice.Tag -eq 'voiceChoice'){Update-NativeTrial;return}
     $uiCenterTrialInfo.Text=if($script:audition){'正在准备本机声线…'}
         elseif($script:trialStream){'正在播放问候语'}
         elseif(($uiSoundJa.IsChecked -and !$script:speechEngines.ja) -or ($uiSoundZh.IsChecked -and !$script:speechEngines.zh)){'尚未配置本机合成器'}
@@ -171,7 +180,8 @@ function Stop-LocalTrial {
     $script:audition=$null
     if($job){
         try{
-            $job.worker.StandardInput.WriteLine('{"type":"audition","cancel":true}')
+            if($job.native){$job.worker.StandardInput.WriteLine('{"type":"nativeVoice","action":"cancel"}')}
+            else{$job.worker.StandardInput.WriteLine('{"type":"audition","cancel":true}')}
             $job.worker.StandardInput.Flush()
         }catch{}
     }
@@ -267,7 +277,8 @@ function Receive-Audition($item){
         $script:sample.Play()
         $script:sampleUntil=[datetime]::UtcNow.AddMilliseconds(150+$item.duration)
         Update-TrialLabel
-    }catch{Stop-VoiceSample;Show-Feedback '无法播放合成的问候语。' $true}
+        if($job.native){Update-NativeTrial}
+    }catch{Stop-VoiceSample;Show-Feedback '无法播放试听音频，请检查声音输出。' $true}
 }
 $uiCenterTrial.Add_Click({Start-LocalTrial})
 $uiQQVoiceTrial.Add_Click({Start-LocalTrial})
@@ -345,7 +356,7 @@ function Start-CenterPreview($mark,$entry){
     }
 }
 function Update-CenterPreview {
-    if(!$window.IsVisible -or $script:tab -ne 'Live' -or $script:quitting -or
+    if(!$window.IsVisible -or $window.WindowState -eq 'Minimized' -or $script:tab -ne 'Live' -or $script:quitting -or
        $script:callPhase -in @('opening','ready','connecting','active')){
         Stop-CenterPreview
         return

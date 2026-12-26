@@ -27,6 +27,9 @@ function Find-Runtime {return $env:TEST_NODE}
 function Receive-State($item){$script:state=$item.type}
 function Receive-FileImport($item){$script:importAnswer=$item}
 function Set-CallChoices($menu){}
+function Set-NativeMenu($menu){$script:selectedNative=$menu}
+function Receive-NativeResult($item){$script:nativeResponse=$item}
+function Receive-NativeProgress($item){throw 'no Live session expected'}
 function Send-FixtureRequest($item){
     $script:worker.StandardInput.WriteLine((ConvertTo-BridgeLine $item))
     $script:worker.StandardInput.Flush()
@@ -94,6 +97,18 @@ try{
     if($script:slots[$id].report.turns -ne 2 -or $script:slots.astra.report.turns -ne 1){throw 'mixed context'}
     if($script:slots[$id].report.webMode -ne 'off'){throw 'implicit search'}
     if($script:slots[$id].report.callAvailable -or !$script:slots.astra.report.callAvailable){throw 'shared key'}
+    # No OpenAI key on the second profile. Local settings persist, the
+    # primary's key is never borrowed and a quote cannot start a session.
+    $script:worker=$script:slots[$id].worker
+    if($script:selectedNative.choices.Count -ne 48){throw 'catalog not loaded'}
+    $settings=@{gain=-2;eagerness='low';tone='calm';pace=1;pitch=0;style='本地风格'}
+    Send-FixtureRequest @{type='nativeVoice';action='save';request=901;tuning=$settings}
+    Wait-TestState {$script:nativeResponse.request -eq 901}
+    if($script:nativeResponse.result -ne 'ok' -or $script:slots[$id].nativeMenu.tuning.style -ne '本地风格' -or
+        $script:slots.astra.nativeMenu.tuning.style){throw 'tuning scope'}
+    Send-FixtureRequest @{type='nativeVoice';action='preview';request=902;mode='native';tuning=$settings;choice=$script:slots[$id].report.voiceChoice;text='试音';confirmed=$false}
+    Wait-TestState {$script:nativeResponse.request -eq 902}
+    if($script:nativeResponse.result -ne 'noKey'){throw 'voice crossed profiles'}
     # Import through the secondary worker, then ensure the primary sees the
     # same library but never inherits another companion's voice selection.
     $script:worker=$script:slots[$id].worker
@@ -157,6 +172,7 @@ try{
     Start-CompanionWorker $second
     Wait-TestState {$script:slots[$id].phase -eq 'answered'}
     if($script:slots[$id].report.qqTtsZh -ne '' -or (Read-Login $usageFile).changes){throw 'paused replacement not applied on resume'}
+    if($script:slots[$id].nativeMenu.tuning.gain -ne -2){throw 'lost voice preferences'}
     Stop-CompanionWorker $id
     Start-CompanionWorker $second $true $true
     Wait-TestState {$script:slots[$id].phase -eq 'chooseBot'}
@@ -170,6 +186,11 @@ try{
     Start-CompanionWorker $primary
     Wait-TestState {$script:slots.astra.report.qqState -eq 'paused'}
     $paused=$script:slots.astra
+    $script:activeId='astra'
+    $script:worker=$paused.worker
+    Send-FixtureRequest @{type='nativeVoice';action='preview';request=903;mode='native';tuning=$paused.nativeMenu.tuning;choice=$paused.report.voiceChoice;text='只查缓存';confirmed=$false}
+    Wait-TestState {$script:nativeResponse.request -eq 903}
+    if($script:nativeResponse.result -ne 'confirm' -or $script:nativeResponse.sound){throw 'unexpected automatic generation'}
     if($paused.report.turns -ne 1 -or !$paused.report.callAvailable -or
         (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA ($paused.worker.Id.ToString()+'.sdk')))){throw 'paused profile not local'}
     $paused.worker.StandardInput.WriteLine((ConvertTo-BridgeLine @{type='qqConnection';enabled=$true}))

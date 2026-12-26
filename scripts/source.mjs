@@ -7,7 +7,7 @@ import {projectRoot,silverDragon} from '../src/paths.mjs';
 
 const allowedRoots = new Set([
   '.gitattributes', '.gitignore', 'README.md', 'LICENSE', 'config.example.json',
-  'package.json', 'package-lock.json', '安装环境.cmd', '启动 Astra QQ.cmd', '版本管理.cmd'
+  'package.json', 'package-lock.json', '安装环境.cmd', '启动 DragonBot.cmd', '更新 DragonBot.cmd'
 ]);
 const allowedFolders = new Set([
   'assets', 'desktop', 'docs', 'prompts', 'scripts', 'skills', 'src', 'tests', 'voice', 'web'

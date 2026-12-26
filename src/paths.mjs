@@ -4,8 +4,7 @@ import {fileURLToPath} from 'node:url';
 
 // Paths are independent of the working directory chosen by the Windows launcher.
 export const projectRoot = fileURLToPath(new URL('../', import.meta.url));
-// The installed panel and the isolated test runner pass an explicit local
-// directory. A normal source checkout keeps using its own ignored local/.
+// The panel uses this folder. Isolated tests may supply a temporary one.
 export const localRoot = isAbsolute(process.env.ASTRA_QQ_LOCAL ?? '')
   ? process.env.ASTRA_QQ_LOCAL : join(projectRoot, 'local');
 export const modelRoot = join(localRoot, 'models', 'bge-small-zh-v1.5');

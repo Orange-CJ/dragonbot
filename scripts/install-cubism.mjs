@@ -9,7 +9,7 @@ import {unzipSync} from 'fflate';
 import {cubismVersion,coreHash,frameworkHash} from '../src/calls/cubism-runtime.mjs';
 
 const [archive,compiler,root,...rest]=process.argv.slice(2);
-if(!root||rest.length)throw Error('请依次指定官方 CubismSdkForWeb-5-r.6.zip、esbuild 程序及本机的 local 或 shared 目录。');
+if(!root||rest.length)throw Error('请依次指定官方 CubismSdkForWeb-5-r.6.zip、esbuild 程序及本机的 local 目录。');
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const bytes=readFileSync(archive);
 if(sha(bytes)!=='7c7dbc17041369793f410a95026256ee2396fbf1590474d07e6e2142d7190ac5')

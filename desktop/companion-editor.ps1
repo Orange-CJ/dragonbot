@@ -16,6 +16,7 @@ function Confirm-CompanionDiscard {
     return [Windows.MessageBox]::Show($window,'这位伙伴还有未保存的设置。要放弃修改吗？','伙伴管理','YesNo','Question','No') -eq 'Yes'
 }
 function Confirm-OtherWork {
+    if($script:nativeRequest.action -eq 'create' -and [Windows.MessageBox]::Show($window,'正在创建项目声线。现在退出，已创建的声线可能来不及保存到本机。确定退出吗？','设计声线','YesNo','Question','No') -ne 'Yes'){return $false}
     if(!(Test-PeerBusy)){return $true}
     return [Windows.MessageBox]::Show($window,'其他伙伴还有通话或任务正在进行。退出会一起中断，确定退出吗？','伙伴管理','YesNo','Question','No') -eq 'Yes'
 }
@@ -325,7 +326,7 @@ function Confirm-ProviderSwitch($entry){
 function Save-CompanionEditor {
     $was=$script:profileDraft
     if(!$was -or $script:bookFault){return}
-    if((Test-CompanionBusy $script:slots[$was.id]) -or $script:pendingUpdate -or $script:pendingDesktop -or $script:phoneAction -or $script:memoryFlight){
+    if((Test-CompanionBusy $script:slots[$was.id]) -or $script:nativeRequest -or $script:pendingUpdate -or $script:pendingDesktop -or $script:phoneAction -or $script:memoryFlight){
         Set-CompanionMessage '请等当前任务完成，或先结束这位伙伴的通话和邀请，再保存。' $true
         return
     }

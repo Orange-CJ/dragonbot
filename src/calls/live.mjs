@@ -425,6 +425,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       // If RVC failed during Live setup, the answer still carries the
       // negotiated WebRTC track. Let the browser keep this native call.
       end(res,201,{sdp:c.socket.sdp,remaining:c.duration,...(language&&c.box?{pub:c.box.publicKey,realtime:converted||direct}:{}),
+        ...(c.socket.localGain?{localGain:c.socket.localGain}:{}),
         ...(reactions?{reactions:c.socket.reactions===true}:{}),
         ...(reactions&&c.socket.reactions&&c.socket.cueIds?{cueIds:c.socket.cueIds}:{}),
         ...(converted&&c.conversion?conversionInfo(context.nativeVoice):{}),

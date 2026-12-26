@@ -132,6 +132,6 @@ export function install({model,studioDir,compiler,local,decisions=false}){
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
   const [model,studioDir,compiler,local,choice,...rest]=process.argv.slice(2);
-  if(!local||rest.length||(choice!==undefined&&choice!=='--decisions'))throw Error('请依次指定角色目录、Studio 目录、esbuild 程序、Astra 的 local 或 shared 目录。可选 --decisions');
+  if(!local||rest.length||(choice!==undefined&&choice!=='--decisions'))throw Error('请依次指定角色目录、Studio 目录、esbuild 程序、Astra 的 local 目录。可选 --decisions');
   install({model:resolve(model),studioDir:resolve(studioDir),compiler:resolve(compiler),local:resolve(local),decisions:choice==='--decisions'});
 }

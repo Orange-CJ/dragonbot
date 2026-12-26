@@ -57,11 +57,11 @@ let cameraDefault=false,joinWithVideo=false;
 let phaseHint='',camProblem='',playingId='';
 let topicClock,micLevel,remoteLevel,topicBusy=false,liveCue=null;
 let converted=false,vcStream=null,vcVoice='',vcOriginal=true,vcAvailable=false,vcLoading=null,vcPub='';
-let nativeTrack,captionChoice=false,vcProblem=false;
+let nativeTrack,nativeLevel=0,levelGraph,captionChoice=false,vcProblem=false;
 function showSourceVoice(voice){
   // Display only. The native session owns the voice, even if it changes
   // between preview and pickup. Custom project IDs stay off the page.
-  vcVoice=typeof voice==='string'&&/^[A-Za-z]{1,20}$/.test(voice)?voice:'';
+  vcVoice=typeof voice==='string'&&/^[A-Za-zÀ-ÖØ-öø-ÿ]{1,20}$/.test(voice)?voice:'';
   $('vcOutput').title=vcVoice?'使用 '+vcVoice+' 作为原声，可随时开关变声':'可随时开关本机变声';
 }
 const talkingStatus=()=>selection!=='native'||!vcAvailable?'通话中':vcOriginal?(vcVoice?vcVoice+' 原声':'原声'):(vcVoice?vcVoice+' · 变声':'变声');
@@ -721,7 +721,7 @@ function release(){
   pendingRecording='off';
   const recording=recorder?.end();
   ++serial;pendingRead?.abort();pendingRead=null;
-  vcLoading=null;vcPub='';nativeTrack=null;
+  vcLoading=null;vcPub='';nativeTrack=null;nativeLevel=0;releaseLevel();
   if(vcStream){vcStream.close();vcStream=null;localAudio=null;}
   joinWithVideo=false;stopCamera('',true);cameraSlot=null;stopReply();relayKey=null;rx=0;lastHeard=acceptedEnd=-1;phaseHint='';
   clearTimeout(timeout);clearTimeout(beatTimer);cancelAnimationFrame(raf);
@@ -825,11 +825,32 @@ function play(){
   speaker.play().then(()=>{if(own===serial&&!converted)show('play',false);})
     .catch(()=>{if(own===serial&&!converted)show('play',true);});
 }
+function releaseLevel(){
+  if(!levelGraph)return;
+  levelGraph.input.disconnect();
+  levelGraph.gain.disconnect();
+  levelGraph.output.stream.getTracks().forEach(track=>track.stop());
+  levelGraph=null;
+}
+// Only for a session that explicitly rejected server output gain. Retain one
+// speaker and one recording stream. The dry incoming track belongs to WebRTC.
+function nativeOutputStream(track){
+  releaseLevel();
+  const stream=new MediaStream([track]);
+  if(!nativeLevel||!ctx?.createMediaStreamDestination)return stream;
+  try{
+    const input=ctx.createMediaStreamSource(stream),gain=ctx.createGain(),output=ctx.createMediaStreamDestination();
+    levelGraph={input,gain,output};
+    gain.gain.value=10**(nativeLevel/20);
+    input.connect(gain);gain.connect(output);
+    return output.stream;
+  }catch{releaseLevel();return stream;}
+}
 function remote(e){
   if(selection==='native'&&e.track.kind==='audio')nativeTrack=e.track;
   if(hybrid||e.track.kind!=='audio'){e.track.enabled=false;return;}
   e.track.enabled=true;
-  const stream=new MediaStream([e.track]);
+  const stream=nativeOutputStream(e.track);
   speaker.srcObject=stream;
   recorder?.remote(stream);
   if(mode()==='active')watchQuiet();
@@ -891,6 +912,7 @@ async function connectConverter(own,keys,result){
   vcLoading=null;
   if(nativeTrack)nativeTrack.enabled=false;
   speaker.pause();speaker.srcObject=null;
+  releaseLevel();
   source?.disconnect();source=null;
   converted=hybrid=liveLocal=true;
   localAudio=relay.bus;
@@ -1057,6 +1079,7 @@ async function dial(){
     const result=await post('session',request,30500);
     if(own!==serial)return;
     liveLocal=hybrid&&result.realtime===true;
+    nativeLevel=selection==='native'&&Number.isInteger(result.localGain)&&Math.abs(result.localGain)<=12?result.localGain:0;
     actor?.connect(result.reactions,result.cueIds);
     if(result.autoCamera!==true)joinWithVideo=false;
     if(result.autoRecord!==pendingRecording)pendingRecording='off';

@@ -7,14 +7,19 @@ import {projectRoot} from '../../src/paths.mjs';
 import {callRanges} from '../../src/calls/call-options.mjs';
 
 test('The Windows launcher stays portable across spaces and non-ASCII installation paths', () => {
-  const launcher = readFileSync(join(projectRoot, '启动 Astra QQ.cmd'), 'utf8');
+  const launcher = readFileSync(join(projectRoot, '启动 DragonBot.cmd'), 'utf8');
   assert.match(launcher, /set "ASTRA_QQ_DIR=%~dp0desktop"/i);
-  assert.match(launcher, /Join-Path \$env:ASTRA_QQ_DIR 'panel\.ps1'/);
-  assert.match(launcher, /-STA\b/i);
-  assert.doesNotMatch(launcher, /[^\x00-\x7F]/);
+  assert.match(launcher, /powershell\.exe" -NoLogo -NoProfile -STA -WindowStyle Hidden/);
+  assert.match(launcher, /--background/);
+  assert.match(launcher, /panel\.ps1/);
+  assert.doesNotMatch(launcher, /[^\x00-\x7F]|DragonBot\.exe|build-desktop|ExecutionPolicy|Astra QQ/i);
   const ps = readFileSync(join(projectRoot, 'desktop', 'panel.ps1'), 'utf8');
   const markup = readFileSync(join(projectRoot, 'desktop', 'panel.xaml'), 'utf8');
-  assert.doesNotMatch(ps + markup, /深度|ModeDeep|ModeLive/);
+  assert.doesNotMatch(ps + markup, /深度|ModeDeep|ModeLive|最小化到托盘|打开 Astra QQ/);
+  assert.match(ps, /\$uiMinimize\.Add_Click\(\{\$window\.WindowState='Minimized'\}\)/);
+  assert.match(ps, /\$uiClose\.Add_Click\(\{Hide-AstraPanel\}\)/);
+  assert.match(ps, /打开 DragonBot/);
+  assert.match(markup,/ShowInTaskbar="True"/);
   assert.match(ps, /WorkingDirectory=Join-Path \$repo 'src'/);
   assert.match(ps, /Arguments='bridge\.mjs'/);
   assert.match(ps, /Join-Path \$repo 'docs\\使用说明\.md'/);
@@ -30,7 +35,7 @@ test('Windows PowerShell parses the panel and WPF binds every referenced control
       "$source=(Resolve-Path -LiteralPath 'desktop/panel.ps1').Path",
       '[void][System.Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)',
       'if($errors.Count){throw $errors[0].Message}',
-      "foreach($part in 'memory-editor','companions','companion-editor','imports','call-center'){",
+      "foreach($part in 'memory-editor','companions','companion-editor','imports','call-center','native-voice','shortcuts'){",
       "$editor=(Resolve-Path -LiteralPath ('desktop/'+$part+'.ps1')).Path",
       '$editorTokens=$null',
       '[void][System.Management.Automation.Language.Parser]::ParseFile($editor,[ref]$editorTokens,[ref]$errors)',
@@ -71,7 +76,7 @@ test('Windows PowerShell parses the panel and WPF binds every referenced control
       "  if($field.Template.FindName('Unit',$field).Text -ne $unit){throw $key}",
       "  if($field.Template.FindName('Range',$field).Text -ne $hint){throw $key}",
       '}',
-      "foreach($name in 'VoiceSilver','VoiceFrost','VoiceSugar'){if($window.FindName($name).Visibility -ne 'Collapsed'){throw $name}}",
+      "if($window.FindName('NativePicker').Items.Count -or $window.FindName('NativeDesignPanel').Visibility -ne 'Collapsed'){throw 'Native editor must start empty'}",
       "if($fallback.Visibility -ne 'Visible'){throw 'No fallback without artwork'}",
       "$window.FindName('Art').Source=$icon",
       '[void]$window.Dispatcher.Invoke([Windows.Threading.DispatcherPriority]::Background,[Action]{})',

@@ -2,6 +2,7 @@ import {companion} from '../companion.mjs';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {promptFile} from '../paths.mjs';
+import {findPersonal,stock,tuningOf,tuningDefaults} from './native-voice.mjs';
 
 const fallback='你是熟人偏爱的银龙 Astra。用自然的普通话轻松接话，骄傲又护短，玩笑一句就收。对方认真求助时放慢语速，先听完再帮忙。';
 
@@ -32,7 +33,6 @@ function readCustomVoice(folder,file){
 export const readSilver=folder=>readCustomVoice(folder,'silver-voice.json');
 export const readFrost=folder=>readCustomVoice(folder,'frost-voice.json');
 export const readSugar=folder=>readCustomVoice(folder,'sugar-voice.json');
-const stock=Object.freeze({marin:'Marin',harema:'Harema',bailin:'Bailin'});
 const labels=Object.freeze({sugar:'星糖',frost:'霜羽',silver:'银月',...stock});
 export const isStockVoice=value=>typeof value==='string'&&Object.hasOwn(stock,value);
 export const voiceKeys=Object.freeze(Object.keys(labels));
@@ -43,12 +43,15 @@ export function canUseVoice(value,silver,frost,sugar){
 }
 export function effectiveVoice(data,silver,frost,sugar){
   const choice=data?.voiceChoice;
-  if(canUseVoice(choice,silver,frost,sugar))return choice;
+  if(canUseVoice(choice,silver,frost,sugar)||findPersonal(data,choice))return choice;
   if(voiceKeys.includes(choice))return 'marin';
   return silver?'silver':'marin';
 }
 export function callVoice(data,silver,frost,sugar){
   const choice=effectiveVoice(data,silver,frost,sugar);
+  const saved=findPersonal(data,choice),nativeTuning=tuningOf(data);
   return {silver:choice==='silver'?silver:null,frost:choice==='frost'?frost:null,sugar:choice==='sugar'?sugar:null,
+    ...(saved?{designed:{id:saved.id}}:{}),
+    ...(nativeTuning===tuningDefaults?{}:{nativeTuning}),
     ...(isStockVoice(choice)?{nativeVoice:choice}:{})};
 }

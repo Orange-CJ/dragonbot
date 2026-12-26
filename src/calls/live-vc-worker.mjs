@@ -46,7 +46,7 @@ function env(){
 }
 
 // Call-scoped, pipe only. There is no listening port in Python and no credentials.
-export function openConverter({signal,selection=fallback()}={}){
+export function openConverter({signal,selection=fallback(),preview=false}={}){
   if(signal?.aborted||!canConvert(selection))throw Error('converter missing');
   const {weights,index:indexFile,rate,pitch}=selection;
   const args=['-I','-B','-X','utf8','-u',runner,weights,String(pitch),String(rate)];
@@ -73,6 +73,9 @@ export function openConverter({signal,selection=fallback()}={}){
   }
   function enqueue(pcm,original=false){
     if(closed)return false;
+    // A bounded desktop audition is assembled before playback. Its own
+    // feeder limits the number of pending frames; no real-time pacing.
+    if(preview){onData?.(pcm,original);return !closed;}
     if(queue.length>=100){failure();return false}
     queue.push({pcm,original});
     if(!release)pump();

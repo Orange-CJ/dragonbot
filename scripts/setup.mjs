@@ -142,7 +142,7 @@ async function main(){
   console.log('\n检查安装结果');
   let healthy=true;
   try{doctor();}catch{healthy=false;}
-  console.log('\n'+(healthy?'基础环境已就绪。双击「启动 Astra QQ.cmd」打开面板。':'基础检查未通过，请先处理上面的缺少项。'));
+  console.log('\n'+(healthy?'基础环境已就绪。双击「启动 DragonBot.cmd」打开面板。':'基础检查未通过，请先处理上面的缺少项。'));
   for(const {name,ok,detail} of results)console.log('  '+(ok?'✓ ':'× ')+name+'  '+detail);
   if(results.some(r=>r.ok&&r.key==='ja'))
     console.log('到「通话中心」选「日语」，点「合成试听」听一句问候。已有声线选择会保留。');

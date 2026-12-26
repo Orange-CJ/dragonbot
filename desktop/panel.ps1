@@ -1,4 +1,6 @@
-﻿param([switch]$ShowCalls)
+﻿param([switch]$ShowCalls,[switch]$Background)
+if($env:ASTRA_QQ_BACKGROUND -eq 'yes'){$Background=$true}
+Remove-Item -LiteralPath Env:ASTRA_QQ_BACKGROUND -ErrorAction SilentlyContinue
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework
 Add-Type -AssemblyName System.Security
@@ -28,18 +30,6 @@ if(!$root){$root=$PSScriptRoot}
 $repo=Split-Path -Parent $root
 $localRoot=Join-Path $repo 'local'
 $launchRoot=$repo
-$releaseId='source'
-# A managed release has a dedicated directory and a stable sibling launcher.
-# Ignore inherited release variables when running directly from a checkout.
-$store=[IO.Path]::GetFullPath((Join-Path $repo '..\..'))
-if((Split-Path -Leaf $repo) -cmatch '^r[0-9]{14}-[a-f0-9]{12}$' -and
-   (Split-Path -Leaf $store) -eq 'AstraQQ.versions' -and
-   (Split-Path -Leaf (Split-Path -Parent $repo)) -eq 'releases' -and
-   [IO.File]::Exists((Join-Path $repo '.astra-release.json'))){
-    $releaseId=Split-Path -Leaf $repo
-    $launchRoot=Split-Path -Parent $store
-    $localRoot=Join-Path $store 'shared'
-}
 $localAssets=Join-Path $localRoot 'assets'
 $dir=Join-Path $env:LOCALAPPDATA 'AstraQQ'
 [void][IO.Directory]::CreateDirectory($dir)
@@ -47,13 +37,11 @@ $vault=Join-Path $dir 'qq.dpapi'
 $info=Join-Path $dir 'status.json'
 $utf8=[Text.UTF8Encoding]::new($false)
 $showRequest=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::AutoReset,'Local\AstraQQ_Open_v1')
-$releaseStop=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::AutoReset,"Local\AstraQQ_Stop_$PID")
 $mutex=New-Object Threading.Mutex($false,'Local\AstraQQ_Private_v1')
 try {$locked=$mutex.WaitOne(0)} catch [Threading.AbandonedMutexException] {$locked=$true}
 if(!$locked){
-    [void]$showRequest.Set()
+    if(!$Background){[void]$showRequest.Set()}
     $showRequest.Dispose()
-    $releaseStop.Dispose()
     $mutex.Dispose()
     return
 }
@@ -84,7 +72,7 @@ $script:state='loading'
 $script:stats=@{handled=0;bubbles=0;calls=0;tokens=0}
 $frame=New-Object Windows.Threading.DispatcherFrame
 $script:quitting=$false
-$script:allowAutoOpen=$true
+$script:allowAutoOpen=!$Background
 $iconPath=Join-Path $repo 'assets\astra.ico'
 $icon=if([IO.File]::Exists($iconPath)){
     $window.Icon=[Windows.Media.Imaging.BitmapFrame]::Create([Uri]::new($iconPath))
@@ -94,12 +82,12 @@ $icon=if([IO.File]::Exists($iconPath)){
 }
 $tray=New-Object Windows.Forms.NotifyIcon
 $tray.Icon=$icon
-$tray.Text='Astra QQ · 正在连接'
+$tray.Text='DragonBot · 正在连接'
 $menu=New-Object Windows.Forms.ContextMenu
 $trayStatus=$menu.MenuItems.Add('正在连接')
 $trayStatus.Enabled=$false
 [void]$menu.MenuItems.Add('-')
-$openItem=$menu.MenuItems.Add('打开 Astra QQ')
+$openItem=$menu.MenuItems.Add('打开 DragonBot')
 $openItem.DefaultItem=$true
 $liveItem=$menu.MenuItems.Add('通话中心')
 $biliItem=$menu.MenuItems.Add('B 站')
@@ -151,15 +139,17 @@ $window.Add_Closing({
     }
 })
 $window.Add_StateChanged({
-    if($window.WindowState -eq 'Minimized'){Hide-AstraPanel}
+    if($window.WindowState -eq 'Minimized'){
+        $script:allowAutoOpen=$false
+        Stop-CenterPreview
+    }
 })
 $window.Add_Closed({Exit-AstraPanel})
 function Write-State([string]$phase) {
     $script:state=$phase
     try {
         $childPid=if($script:worker -and !$script:worker.HasExited){$script:worker.Id}else{0}
-        $paused=$phase -eq 'paused' -and !($script:book | Where-Object {$_.enabled})
-        $record=@{phase=$phase;pid=$PID;bridgePid=$childPid;allPaused=$paused;release=$releaseId;busy=[bool]($script:pendingUpdate -or $script:phoneAction -or $script:memoryDirty -or $script:memoryFlight -or $script:profileDirty -or $script:importPanel -or $script:audition -or (Test-PeerBusy));updated=[DateTime]::UtcNow.ToString('o');counts=$script:stats;callPhase=$script:callPhase;callDesktop=$script:callDesktop;callDelivery=$script:callDelivery;biliPhase=$script:biliPhase;biliSigned=$script:biliSigned;panel=$window.IsVisible;tray=$tray.Visible}
+        $record=@{phase=$phase;pid=$PID;bridgePid=$childPid;busy=[bool]($script:pendingUpdate -or $script:phoneAction -or $script:memoryDirty -or $script:memoryFlight -or $script:profileDirty -or $script:importPanel -or $script:audition -or $script:nativeRequest -or (Test-PeerBusy));updated=[DateTime]::UtcNow.ToString('o');counts=$script:stats;callPhase=$script:callPhase;callDesktop=$script:callDesktop;callDelivery=$script:callDelivery;biliPhase=$script:biliPhase;biliSigned=$script:biliSigned;panel=$window.IsVisible;tray=$tray.Visible}
         [IO.File]::WriteAllText($info,($record | ConvertTo-Json -Compress),$utf8)
     } catch {}
 }
@@ -238,7 +228,7 @@ $script:numberInputs=$script:timeInputs+$script:rvcInputs
 $script:updatingPickers=$false
 $script:voiceClips=@{}
 $script:sampleKind=''
-$script:preferences=@($uiProactive,$uiMulti,$uiWebAuto,$uiWebManual,$uiWebOff,$uiEngineExa,$uiEngineOpen,$uiBrowse,$uiVoiceSilver,$uiVoiceFrost,$uiVoiceSugar,$uiVoiceMarin,$uiVoiceHarema,$uiVoiceBailin,$uiCameraOn,$uiCameraInvite,$uiCameraOff,$uiRecordOff,$uiRecordAudio,$uiRecordVideo,$uiBiliEnable,$uiBiliShare,$uiBiliReply,$uiBiliPost)
+$script:preferences=@($uiProactive,$uiMulti,$uiWebAuto,$uiWebManual,$uiWebOff,$uiEngineExa,$uiEngineOpen,$uiBrowse,$uiCameraOn,$uiCameraInvite,$uiCameraOff,$uiRecordOff,$uiRecordAudio,$uiRecordVideo,$uiBiliEnable,$uiBiliShare,$uiBiliReply,$uiBiliPost)
 # "connected" means the selected companion's local worker is usable. The
 # optional QQ transport has its own state and can be suspended independently.
 $script:needsConnection=@('invalidProfile','paused','duplicateBot','loading','qr','refresh','pair','chooseBot','noKey','badLogin','badScan','badVault','blocked','failed','noNode','noDeps','disconnected','memoryError','retry','connecting')
@@ -378,9 +368,6 @@ function Set-Available {
         $box.IsEnabled=$canEdit -and $script:timeRanges.ContainsKey($box.Tag) -and
             ($box.Tag -notlike 'topic*' -or [bool]$uiTopicsEnabled.IsChecked)
     }
-    $uiVoiceSugar.IsEnabled=$canEdit -and [bool]$script:stats.hasSugar
-    $uiVoiceFrost.IsEnabled=$canEdit -and [bool]$script:stats.hasFrost
-    $uiVoiceSilver.IsEnabled=$canEdit -and [bool]$script:stats.hasSilver
     $uiBrowse.IsEnabled=$canEdit -and $script:stats.proactive -and $script:stats.webMode -eq 'auto'
     $uiQQVoice.IsEnabled=$canEdit -and ($script:stats.qqVoiceReady -or $script:stats.qqVoice)
     $uiQQVoiceCaption.IsEnabled=$canEdit -and [bool]$script:stats.qqVoice
@@ -441,12 +428,6 @@ function Sync-Statistics {
     $uiEngineOpen.IsChecked=$s.searchEngine -eq 'OpenAI'
     if(($script:sample -or $script:audition) -and ($script:sampleChoice -ne $s[$script:sampleKind] -or
        ($script:sampleKind -eq 'qqVoiceId' -and $script:sampleLanguage -ne $s.qqVoiceLanguage))){Stop-VoiceSample}
-    $uiVoiceSugar.IsChecked=$s.voiceChoice -eq 'sugar'
-    $uiVoiceFrost.IsChecked=$s.voiceChoice -eq 'frost'
-    $uiVoiceSilver.IsChecked=$s.voiceChoice -eq 'silver'
-    $uiVoiceHarema.IsChecked=$s.voiceChoice -eq 'harema'
-    $uiVoiceBailin.IsChecked=$s.voiceChoice -eq 'bailin'
-    $uiVoiceMarin.IsChecked=$s.voiceChoice -notin @('silver','frost','sugar','harema','bailin')
     $uiCameraOn.IsChecked=$null -eq $s.cameraMode -or $s.cameraMode -ceq 'on'
     $uiCameraInvite.IsChecked=$s.cameraMode -ceq 'invite'
     $uiCameraOff.IsChecked=!$uiCameraOn.IsChecked -and !$uiCameraInvite.IsChecked
@@ -454,9 +435,6 @@ function Sync-Statistics {
     $uiRecordAudio.IsChecked=$s.autoRecord -ceq 'audio'
     $uiRecordVideo.IsChecked=$s.autoRecord -ceq 'video'
     Sync-CallOptions
-    $uiVoiceSugar.Visibility=if($s.hasSugar){'Visible'}else{'Collapsed'}
-    $uiVoiceFrost.Visibility=if($s.hasFrost){'Visible'}else{'Collapsed'}
-    $uiVoiceSilver.Visibility=if($s.hasSilver){'Visible'}else{'Collapsed'}
     $uiProactiveHint.Text=if(!$s.proactive){'已暂停，只在你发消息时回复'}elseif($s.waiting){'正在等你回话，收到回复前不会追发'}else{'每天 09:00–23:00，没收到回复就不追发'}
     $uiMultiHint.Text=if($s.multiReply){'闲聊时可以分成 1–3 条发，你接话她就停'}else{'尽量合成一条回复，内容太长时才分条'}
     $uiWebHint.Text=switch($s.webMode){
@@ -530,71 +508,7 @@ function Reject-Update([string]$why){
     }
     Show-Feedback $feedback $true
 }
-function Read-AutoStart {
-    $uiStartup.IsEnabled=$false
-    try{
-        $launch=Join-Path $launchRoot '启动 Astra QQ.cmd'
-        $folder=[Environment]::GetFolderPath('Startup')
-        $path=Join-Path $folder 'Astra QQ.lnk'
-        if(![IO.File]::Exists($launch) -or ![IO.Directory]::Exists($folder)){throw 'Missing launcher'}
-        $present=[IO.File]::Exists($path)
-        if($present){
-            $entry=(New-Object -ComObject WScript.Shell).CreateShortcut($path)
-            if($entry.TargetPath -ne $launch -or $entry.Arguments){
-                $uiStartup.IsChecked=$false
-                $uiStartupHint.Text='同名快捷方式指向其他程序，未改动'
-                return
-            }
-        }
-        foreach($hive in 'HKEY_CURRENT_USER','HKEY_LOCAL_MACHINE'){
-            $reg=$hive+'\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder'
-            # Explorer need not have written a startup decision for a new shortcut.
-            $approved=[Microsoft.Win32.Registry]::GetValue($reg,'Astra QQ.lnk',$null)
-            if($approved -and $approved[0] -in @(3,7)){
-                $uiStartup.IsChecked=$false
-                $uiStartupHint.Text='已被系统禁用，可在任务管理器的启动应用中启用'
-                return
-            }
-        }
-        $uiStartupHint.Text='登录当前 Windows 账户后在托盘运行'
-        $uiStartup.IsChecked=$present
-        $uiStartup.IsEnabled=$true
-    }catch{
-        $uiStartup.IsChecked=$false
-        $uiStartupHint.Text='未找到启动器或无法读取启动文件夹'
-    }
-}
-function Change-AutoStart {
-    $wanted=$uiStartup.IsChecked
-    Read-AutoStart
-    if(!$uiStartup.IsEnabled -or $wanted -eq $uiStartup.IsChecked){return}
-    $launch=Join-Path $launchRoot '启动 Astra QQ.cmd'
-    $path=Join-Path ([Environment]::GetFolderPath('Startup')) 'Astra QQ.lnk'
-    try{
-        $shell=New-Object -ComObject WScript.Shell
-        if($wanted){
-            if(Test-Path -LiteralPath $path){throw 'Already exists'}
-            $shortcut=$shell.CreateShortcut($path)
-            $shortcut.TargetPath=$launch
-            $shortcut.WorkingDirectory=$launchRoot
-            $shortcut.IconLocation=$iconPath+',0'
-            $shortcut.Description='登录 Windows 后在系统托盘运行 Astra QQ 私聊助手'
-            $shortcut.WindowStyle=7
-            $shortcut.Save()
-        }else{
-            # Leave any other startup item (including same-name conflicts) untouched.
-            $shortcut=$shell.CreateShortcut($path)
-            if($shortcut.TargetPath -ne $launch -or $shortcut.Arguments){throw 'Unexpected link'}
-            Remove-Item -LiteralPath $path -ErrorAction Stop
-        }
-        Read-AutoStart
-        if($uiStartup.IsChecked -ne $wanted){throw 'Not applied'}
-        Show-Feedback '启动设置已保存'
-    }catch{
-        Read-AutoStart
-        Show-Feedback '无法更新启动设置，请检查启动文件夹。' $true
-    }
-}
+. ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'shortcuts.ps1'))))
 function Open-AstraDocument([string]$file){
     if($file -notin @('人格设定.md','语音人格.md','使用说明.md')){return}
     try{
@@ -657,7 +571,8 @@ function Set-Display($title,$detail){
         'qr' {'用手机 QQ 扫一下，来找我。'}
         default {$title}
     }
-    $tray.Text=($uiWordmark.Text+' · '+$title)
+    $tip='DragonBot · '+$uiWordmark.Text+' · '+$title
+    $tray.Text=$tip.Substring(0,[Math]::Min(63,$tip.Length))
     $trayStatus.Text=$title
     if(!$script:connected){
         Reset-PendingPreferences
@@ -954,13 +869,13 @@ function Sync-CallOptions([bool]$rvcOnly=$false){
     $camera=if($uiCameraOn.IsChecked){'手机默认开前摄'}elseif($uiCameraInvite.IsChecked){'仅视频邀请开前摄'}else{'手机默认关镜头'}
     $record=if($uiRecordVideo.IsChecked){'自动录视频'}elseif($uiRecordAudio.IsChecked){'自动录音'}else{'不自动录制'}
     $uiLiveDefaults.Text="$camera   ·   $record"
-    $native=switch($s.voiceChoice){'sugar'{'星糖'}'silver'{'银月'}'frost'{'霜羽'}'harema'{'Harema'}'bailin'{'Bailin'}default{'Marin'}}
+    $native=Get-NativeName $s.voiceChoice
+    Sync-NativePicker
     $zh=if($uiTtsZh.SelectedItem){$uiTtsZh.SelectedItem.Content}else{'未配置'}
     $ja=if($uiTtsJa.SelectedItem){$uiTtsJa.SelectedItem.Content}else{'未配置'}
     Sync-QQVoicePicker
     Update-QQVoiceHint
     $uiLiveVoices.Text="中文  $zh   ·   日语  $ja   ·   原生  $native"
-    $uiVoiceHelp.Text=if(!$script:voiceClips.Count){'本机暂无参考音。原生声线只选音色，不限定回复语言。'}else{'原生声线只选音色，不限定回复语言。试听播放参考原音，通话时语气会略有不同。'}
     $uiTopicHint.Text=if($uiTopicsEnabled.IsChecked){'不开镜头也能接着聊，你没接话时她会慢下来。'}else{'默认关闭。通话中可随时打开。'}
     $uiLivePacing.Text=if(!$uiTopicsEnabled.IsChecked){'默认关闭，通话中可随时打开'}else{
         $gap=if($s.topicCooldown){"说完冷却 $(Format-CallSeconds $s.topicCooldown)"}else{'说完不额外等待'}
@@ -977,19 +892,10 @@ function Stop-VoiceSample {
     foreach($label in @($uiPreviewText,$uiListenZh,$uiListenJa,$uiCenterListenText)){$label.Text='试听'}
     $script:sampleKind=''
     $uiCenterListenText.Text=Get-SampleLabel
-}
-function Get-VoiceSamplePath {
-    $file=switch($script:stats.voiceChoice){
-        'sugar'  {'voice-sugar.wav'}
-        'harema' {'voice-harema.wav'}
-        'bailin' {'voice-bailin.wav'}
-        'frost'  {'voice-frost.wav'}
-        'silver' {'voice-silver.wav'}
-        default  {'voice-marin.wav'}
-    }
-    return Join-Path $localAssets $file
+    Update-NativeTrial
 }
 function Invoke-VoiceSample([string]$kind) {
+    if($kind -notin @('ttsJa','ttsZh')){return}
     if($script:sample -or $script:audition){
         $same=!$script:trialStream -and !$script:audition -and $kind -eq $script:sampleKind
         Stop-VoiceSample
@@ -999,18 +905,12 @@ function Invoke-VoiceSample([string]$kind) {
     $script:sampleKind=$kind
     $script:sampleChoice=$script:stats[$kind]
     try{
-        if($kind -eq 'voiceChoice'){
-            $path=Get-VoiceSamplePath
-            $glyph=$uiPreviewGlyph
-            $label=$uiPreviewText
-        }else{
-            $clip=$script:voiceClips[$script:sampleChoice]
-            $path=$clip.file
-            if(!$path -or [IO.Path]::GetFileName($path) -cne ($clip.id+'.wav') -or
-               (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $clip.sha256){throw 'Reference changed'}
-            $glyph=if($kind -eq 'ttsZh'){$uiGlyphZh}else{$uiGlyphJa}
-            $label=if($kind -eq 'ttsZh'){$uiListenZh}else{$uiListenJa}
-        }
+        $clip=$script:voiceClips[$script:sampleChoice]
+        $path=$clip.file
+        if(!$path -or [IO.Path]::GetFileName($path) -cne ($clip.id+'.wav') -or
+           (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $clip.sha256){throw 'Reference changed'}
+        $glyph=if($kind -eq 'ttsZh'){$uiGlyphZh}else{$uiGlyphJa}
+        $label=if($kind -eq 'ttsZh'){$uiListenZh}else{$uiListenJa}
         $recording=Get-Item -LiteralPath $path -ErrorAction Stop
         # The reference clips use both 24 kHz and 48 kHz PCM.
         $reader=[IO.BinaryReader]::new([IO.File]::OpenRead($path))
@@ -1178,19 +1078,16 @@ function Receive-PhoneSettings($item){
 }
 function Update-LiveButtons {
     Update-PhoneEditor
-    $sampleExists=[IO.File]::Exists((Get-VoiceSamplePath))
     $preview=$script:hasReport -and !$script:pendingUpdate -and $script:callPhase -notin @('connecting','active')
-    $uiVoiceSample.IsEnabled=$sampleExists -and $preview
     $uiSampleZh.IsEnabled=$preview -and $null -ne $uiTtsZh.SelectedItem
     $uiSampleJa.IsEnabled=$preview -and $null -ne $uiTtsJa.SelectedItem
-    $uiVoiceSample.ToolTip=if($sampleExists){'播放本机试听片段'}else{'尚未添加这条声线的本地试听片段'}
     if(($script:sample -or $script:audition) -and !$preview){Stop-VoiceSample}
     $busy=$script:callPhase -in @('opening','ready','connecting','active')
     $uiQQVoiceTrial.IsEnabled=$preview -and !$busy -and $script:connected -and $script:stats.qqVoiceReady -and $script:stats.qqVoiceId
     $uiQQVoiceTrial.ToolTip=if($busy){'通话结束后可试听'}elseif(!$script:stats.qqVoiceReady){'请先配置本机合成器并选择声线'}else{'用所选声线在本机合成一句问候，不会发到 QQ。首次加载可能较慢。'}
     $uiLiveOverviewTitle.Text=if($busy){'下次通话声音'}else{'通话声音'}
     if(!$busy -and $script:stats.callMinutes){$uiLiveLimit.Text="最长 $($script:stats.callMinutes) 分钟"}
-    $uiCallSettingsHint.Text=if($busy){'下次新建通话时生效，不影响本次通话'}else{'隧道需单独保存，其他设置自动保存'}
+    $uiCallSettingsHint.Text=if($busy){'新设置从下次通话生效'}else{'调音和隧道需单独保存'}
     foreach($button in @($uiDesktopVoice,$uiDesktopVideo,$uiLiveStart)){
         $button.Visibility=if($busy){'Collapsed'}else{'Visible'}
         $button.IsEnabled=$script:connected -and !$busy -and $script:hasReport -and !$script:pendingDesktop -and !$script:pendingUpdate
@@ -1203,6 +1100,7 @@ function Update-LiveButtons {
     $uiLiveStart.ToolTip=if($script:phoneAction -in @('test','cancel')){'正在检测固定隧道'}elseif($script:phoneMenu.mode -eq 'fixed'){'用固定域名生成一次性通话码'}else{'生成一次性通话码，用手机相机扫码接听'}
     $uiLiveEnd.Visibility=if($busy){'Visible'}else{'Collapsed'}
     $uiLiveEnd.Content=if($script:callPhase -in @('connecting','active')){'挂断电话'}elseif($script:callDesktop){'取消通话'}else{'取消邀请'}
+    Update-NativeControls
     Sync-CallCenter $busy
 }
 function Update-InviteClock {
@@ -1545,7 +1443,7 @@ function Receive-State($item) {
     if($phase -in @('online','local') -and $script:voiceOnce -and $script:activeId -eq 'astra'){
         $requestedVoice=$script:voiceOnce
         $script:voiceOnce=$null
-        if($requestedVoice -cin @('sugar','frost','silver','marin','harema','bailin')){Send-Preference 'voiceChoice' $requestedVoice}
+        if($requestedVoice -cin $script:nativeChoices.Tag -and $requestedVoice -cmatch '^[a-z]+$'){Send-Preference 'voiceChoice' $requestedVoice}
     }
 }
 function Clear-BridgeDisplay {
@@ -1563,6 +1461,7 @@ function Clear-BridgeDisplay {
    Set-PhoneNotice ''
    Receive-Bili @{phase='idle';signed=$false}
    Stop-VoiceSample
+    Clear-NativeEditor
    $script:updatingPickers=$true
    try{
        $script:voiceClips=@{}
@@ -1597,7 +1496,6 @@ function Initialize-BridgeDisplay {
   foreach($box in $script:numberInputs){$box.Text=''}
   Set-RvcChoices $null
   Update-RvcHint
-  foreach($button in @($uiVoiceSugar,$uiVoiceFrost,$uiVoiceSilver)){$button.Visibility='Collapsed'}
   $script:feedbackUntil=[datetime]::MinValue
   foreach($choice in $script:preferences){$choice.IsChecked=$false}
   $uiQQVoice.IsChecked=$false
@@ -1649,22 +1547,13 @@ $timer.Interval=[TimeSpan]::FromMilliseconds(180)
 $timer.Add_Tick({
     try{
        Update-InviteClock
+       Watch-NativeRequest
        if($script:sample -and [datetime]::UtcNow -ge $script:sampleUntil){Stop-VoiceSample}
        if($script:audition -and [datetime]::UtcNow -gt $script:audition.until){
            Stop-VoiceSample
-           Show-Feedback '试听超时，已停止本机合成。' $true
+           Show-Feedback '试听超时，已停止。' $true
        }
        if($showRequest.WaitOne(0)){Show-AstraPanel}
-       if($releaseStop.WaitOne(0)){
-           # Recheck inside the UI thread in case a call began since the CLI checked.
-           if($script:state -notin $script:working -and !$script:pendingUpdate -and !$script:phoneAction -and
-              !$script:memoryDirty -and !$script:memoryFlight -and !$script:profileDirty -and !$script:importPanel -and !$script:audition -and !(Test-PeerBusy) -and
-              $script:callPhase -notin @('opening','ready','connecting','active') -and
-              $script:biliPhase -notin @('qr','checking','scanned','opening')){
-               Exit-AstraPanel
-               return
-           }
-       }
        if($script:memoryFlight -and [datetime]::UtcNow -gt $script:memoryFlight.until){
            Receive-MemoryResult @{request=$script:memoryFlight.request;result='timeout'}
        }
@@ -1762,13 +1651,13 @@ foreach($box in $script:numberInputs){
 # A dropdown that's open keeps standard list and keyboard navigation.
 $window.Add_PreviewMouseWheel({
     param($sender,$e)
-    if($script:importPanel -or $script:tab -ne 'LiveOptions' -or $script:allCallPickers.IsDropDownOpen -contains $true){return}
+    if($script:importPanel -or $script:tab -ne 'LiveOptions' -or $script:allCallPickers.IsDropDownOpen -contains $true -or $uiNativePicker.IsDropDownOpen -or $uiNativeTone.IsDropDownOpen){return}
     $e.Handled=$true
     $uiViewport.ScrollToVerticalOffset($uiViewport.VerticalOffset-$e.Delta*0.6)
 })
 $window.Add_PreviewKeyDown({
     param($sender,$e)
-    if($script:importPanel -or $script:tab -ne 'LiveOptions' -or $script:allCallPickers.IsDropDownOpen -contains $true){return}
+    if($script:importPanel -or $script:tab -ne 'LiveOptions' -or $script:allCallPickers.IsDropDownOpen -contains $true -or $uiNativePicker.IsDropDownOpen -or $uiNativeTone.IsDropDownOpen){return}
     if($e.Key -eq [Windows.Input.Key]::PageDown){$e.Handled=$true;$uiViewport.PageDown()}
     elseif($e.Key -eq [Windows.Input.Key]::PageUp){$e.Handled=$true;$uiViewport.PageUp()}
 })
@@ -1786,26 +1675,19 @@ $uiDesktopVideo.Add_Click({Send-LiveAction 'desktop-video'})
 $uiLiveStart.Add_Click({Send-LiveAction 'new'})
 $uiLiveEnd.Add_Click({Send-LiveAction 'end'})
 $uiVoicePersona.Add_Click({Open-ActivePersona $true})
-$uiVoiceSugar.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'sugar'})
-$uiVoiceFrost.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'frost'})
-$uiVoiceSilver.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'silver'})
-$uiVoiceHarema.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'harema'})
-$uiVoiceBailin.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'bailin'})
-$uiVoiceMarin.Add_Click({Stop-VoiceSample;Send-Preference 'voiceChoice' 'marin'})
 $uiCameraOn.Add_Click({Send-Preference 'cameraMode' 'on'})
 $uiCameraInvite.Add_Click({Send-Preference 'cameraMode' 'invite'})
 $uiCameraOff.Add_Click({Send-Preference 'cameraMode' 'off'})
 $uiRecordOff.Add_Click({Send-Preference 'autoRecord' 'off'})
 $uiRecordAudio.Add_Click({Send-Preference 'autoRecord' 'audio'})
 $uiRecordVideo.Add_Click({Send-Preference 'autoRecord' 'video'})
-$uiVoiceSample.Add_Click({Invoke-VoiceSample 'voiceChoice'})
 $uiSampleZh.Add_Click({Invoke-VoiceSample 'ttsZh'})
 $uiSampleJa.Add_Click({Invoke-VoiceSample 'ttsJa'})
 $uiHelp.Add_Click({if($script:tab -eq 'Help'){Show-View $script:back}else{Show-View 'Help'}})
 $uiBack.Add_Click({Show-View $script:back})
 $uiGoLinks.Add_Click({Show-View 'Usage';$uiViewport.UpdateLayout();$uiSourceCard.BringIntoView();$uiViewport.ScrollToBottom()})
 $uiClose.Add_Click({Hide-AstraPanel})
-$uiMinimize.Add_Click({Hide-AstraPanel})
+$uiMinimize.Add_Click({$window.WindowState='Minimized'})
 $uiHide.Add_Click({Hide-AstraPanel})
 # Let editors cancel an edit and open pickers close before hiding the window.
 $window.Add_KeyDown({
@@ -1844,11 +1726,12 @@ $uiStartup.Add_Click({Change-AutoStart})
 $uiPersona.Add_Click({Open-ActivePersona $false})
 $uiManual.Add_Click({Open-AstraDocument '使用说明.md'})
 function Confirm-Interrupt {
+    if($script:nativeRequest){Show-Feedback '正在保存声线设置，请稍候。' $true;return $false}
     if($script:callPhase -in @('opening','ready','connecting','active')){
-        return [Windows.MessageBox]::Show($window,'继续会结束当前通话或使邀请失效。要继续吗？','Astra QQ','YesNo','Question','No') -eq 'Yes'
+        return [Windows.MessageBox]::Show($window,'继续会结束当前通话或使邀请失效。要继续吗？','DragonBot','YesNo','Question','No') -eq 'Yes'
     }
     if($script:state -notin $script:working){return $true}
-    return [Windows.MessageBox]::Show($window,'当前伙伴正在处理消息，继续会打断这次回复。要继续吗？','Astra QQ','YesNo','Question','No') -eq 'Yes'
+    return [Windows.MessageBox]::Show($window,'当前伙伴正在处理消息，继续会打断这次回复。要继续吗？','DragonBot','YesNo','Question','No') -eq 'Yes'
 }
 function Request-Rebind {
     if($script:pendingDesktop -or $script:phoneAction -or (Test-CompanionBusy $script:slots[$script:activeId])){
@@ -1889,6 +1772,7 @@ $uiRepair.Add_Click({Request-Rebind})
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'companion-editor.ps1'))))
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'imports.ps1'))))
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'call-center.ps1'))))
+. ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'native-voice.ps1'))))
 Read-CompanionBook
 Select-InitialCompanion
 Fit-WorkArea
@@ -1905,7 +1789,7 @@ try {
       $window.Show()
       $window.ShowActivated=$true
   }
-  elseif(!(Test-Path -LiteralPath $script:vault) -and !(Test-Path -LiteralPath $script:bookFile)){Show-AstraPanel}
+  elseif(!$Background){Show-AstraPanel}
   Invoke-Start $false
   foreach($peer in $script:book){
       if($peer.id -cne $script:activeId){Start-CompanionWorker $peer}
@@ -1926,7 +1810,6 @@ try {
   $menu.Dispose()
   $icon.Dispose()
   $showRequest.Dispose()
-  $releaseStop.Dispose()
   $mutex.ReleaseMutex()
   $mutex.Dispose()
 }

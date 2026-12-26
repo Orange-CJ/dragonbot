@@ -6,7 +6,6 @@ import {spawnSync} from 'node:child_process';
 import {join} from 'node:path';
 import * as modules from 'node:module';
 import {randomBytes} from 'node:crypto';
-import {safeEnv} from '../../scripts/releases/build.mjs';
 import {projectRoot} from '../../src/paths.mjs';
 import {companionScope,openVault} from '../../src/memory/vault.mjs';
 
@@ -17,6 +16,11 @@ function storage(t){
   const scope=(app,owner)=>companionScope(root,key,'astra',app,owner);
   const open=({app,owner})=>openVault(root,key,app,owner);
   return {root,key,scope,open};
+}
+
+function safeEnv() {
+  const keep = /^(?:PATH|SystemRoot|ComSpec|windir|SystemDrive|PATHEXT|TEMP|TMP|LOCALAPPDATA|APPDATA|USERPROFILE|HOMEDRIVE|HOMEPATH|ProgramFiles(?:\(x86\))?|ProgramData|PROCESSOR_ARCHITECTURE|NUMBER_OF_PROCESSORS|OS|LANG|CUDA_PATH|CUDA_VISIBLE_DEVICES)$/i;
+  return Object.fromEntries(Object.entries(process.env).filter(([key]) => keep.test(key)));
 }
 
 test('only the first verified QQ pair can inherit offline calls and preferences',t=>{

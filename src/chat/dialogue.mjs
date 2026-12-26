@@ -1,5 +1,6 @@
 import {biliIntent,biliNotice,biliOptions,canAutoBili,lanes,routeLocal,recentBili,rememberVideo,friendlyBiliError,badInput} from '../bilibili/bili-catalog.mjs';
 import {effectiveVoice,canUseVoice,voiceName,voiceKey,voiceKeys,callVoice} from '../calls/voice-settings.mjs';
+import {nativeMenu,parseTuning,personalVoices,findPersonal} from '../calls/native-voice.mjs';
 import {acceptsCallOption,callOptions,replaceRemovedVoices} from '../calls/call-options.mjs';
 import {rvcOptions,rvcSelection,setRvcOption} from '../calls/rvc-settings.mjs';
 import {voiceCommand,hasCallLink,fallback,inviteText,recordingMode,callMode,cameraMode,cameraOn} from '../calls/live.mjs';
@@ -25,7 +26,7 @@ function pictureSummary(response){
   const scene=response?.scene;
   return typeof scene==='string'&&!sensitive(scene)?scene.slice(0,180):'';
 }
-export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepCalls=false,voiceReplies,rvc,canConvert,ttsVoices=[],voiceChanges,silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,reviewCall,contextPolicy,search,exa,readExa,composeSearch,publishSources=()=>{},report,openStorage,readImages,recall=createRecall(),now=Date.now,pause=typingPause}){
+export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepCalls=false,voiceReplies,rvc,canConvert,ttsVoices=[],voiceChanges,silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,reviewCall,contextPolicy,search,exa,readExa,composeSearch,publishSources=()=>{},report,openStorage,readImages,recall=createRecall(),now=Date.now,pause=typingPause,onNativeMenu}){
   const profiles=[silverVoice,frostVoice,sugarVoice];
   let session=[],lastLinks=[],calls=0,tokens=0,handled=0,pending=0,queue=Promise.resolve(),lastWarning=0;
   let lastHits=0,data,storage,fault=false,online=false,busy=false,serial=0,outbound;
@@ -95,6 +96,42 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     cameraMode:cameraMode(data?.cameraMode)
   });
   const rvcState=()=>({...rvcOptions(data,rvc),rvcReady:!!canConvert?.(rvcSelection(data,rvc))});
+  // Private panel channel. Never put custom voice IDs, style instructions
+  // or audition text in status.json, a QQ message or the browser invitation.
+  function publishNative(){
+    if(canCall()&&onNativeMenu)onNativeMenu(nativeMenu(data,['sugar','frost','silver']
+      .filter(key=>canUseVoice(key,...profiles)).map(key=>({key,name:voiceName(key),group:'本机预设'}))));
+  }
+  function nativeSetup(){
+    if(!canCall()||!storage)return null;
+    return {choice:effectiveVoice(data,...profiles),context:callVoice(data,...profiles),
+      personal:personalVoices(data),rvc:rvcOptions(data,rvc),selection:rvcSelection(data,rvc)};
+  }
+  function editNative(action,value){
+    if(!canCall()||!storage)return 'offline';
+    const next={...data};
+    if(action==='save'){
+      if(pending||busy)return 'busy';
+      const tuning=parseTuning(value);
+      if(!tuning)return 'invalid';
+      next.nativeTuning=tuning;
+    }else if(action==='add'){
+      const list=personalVoices(data);
+      if(list.length>=100||!personalVoices({nativeLibrary:[value]}).length||
+         list.some(item=>item.key===value.key||item.id===value.id||item.name===value.name))return 'duplicate';
+      next.nativeLibrary=[...list,value];
+      next.voiceChoice=value.key;
+    }else if(action==='remove'){
+      if(pending||busy)return 'busy';
+      if(!findPersonal(data,value))return 'invalid';
+      next.nativeLibrary=personalVoices(data).filter(item=>item.key!==value);
+      if(next.voiceChoice===value)next.voiceChoice='marin';
+    }else return 'invalid';
+    if(!save(next))return 'storage';
+    publishNative();
+    if(!busy&&!pending)state('online');
+    return 'ok';
+  }
   function refreshRvc(catalog){
     // Rebuild only the set of local choices. Each existing invitation
     // already owns a separate snapshot, and a scan never changes the vault.
@@ -463,7 +500,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     }else if(name==='searchEngine'&&['Exa','OpenAI'].includes(value)){
       if(companion.protocol!=='openai'&&value==='OpenAI')return 'invalid';
       webPlan(next,'/搜索引擎 '+value,false);
-    }else if(name==='voiceChoice'&&canUseVoice(value,...profiles)){
+    }else if(name==='voiceChoice'&&(canUseVoice(value,...profiles)||findPersonal(data,value))){
       next.voiceChoice=value;
     }else if(name==='autoRecord'&&recordingMode(value)===value){
       next.autoRecord=value;
@@ -517,6 +554,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     const first=!running;
     running=true;load();syncSpeaker();
     if(first&&canCall()){
+      publishNative();
       resumeReviews();
       bili?.start(owner,()=>data,meterBili);
     }
@@ -681,7 +719,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       if(ok)bili.changed(before,data);
       const answer=action==='最近'||action==='足迹'?recentBili(data):action==='清空'?'已经清空 B 站的本地片单。':
         action==='登录'?'在电脑面板打开「B 站」，用专用小号扫码。别发送密码、验证码或 Cookie。':bili.summary();
-      await say(ok?answer:'设置没能保存，检查一下电脑上的 Astra。');
+      await say(ok?answer:'设置没能保存，检查一下电脑上的 DragonBot。');
       return state('online');
     }
     const blocked=biliNotice(intent,data);
@@ -753,7 +791,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     }
     load();
     if(fault){
-      await reply(msg,'本机加密记忆暂不可用。请检查电脑上的 Astra QQ 窗口后重新连接。');
+      await reply(msg,'本机加密记忆暂不可用。请检查电脑上的 DragonBot 窗口后重新连接。');
       return state('memoryError');
     }
     delay(data,now());
@@ -772,7 +810,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
         change==='开'||change==='关'?updateVoice(name,change==='开'):'ok';
       const label=voiceLanguage()==='zh'?'中文':'日语';
       const status=label+'语音回复'+(qqVoiceOn()?'已开':'已关')+'，附带中文'+(withCaption()?'已开':'已关')+'。';
-      const answer=result==='storage'?'没能保存，检查一下电脑上的 Astra。':
+      const answer=result==='storage'?'没能保存，检查一下电脑上的 DragonBot。':
         result==='invalid'?'电脑上还没有可用的'+label+'声线，先用文字聊吧。':
         status+(qqVoiceOn()&&!voiceReady()?label+'声线暂不可用，先用文字聊。':'')+
         (!change||change==='状态'?'\n/语音回复 开 或 关\n/语音回复 中文 或 日语\n/附带中文 开 或 关':'');
@@ -782,9 +820,10 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     if(!images.length&&/^\/声线/i.test(text)){
       const arg=text.slice(3).trim().toLowerCase();
       const choice=voiceKey(arg);
-      const next=voiceName(effectiveVoice(data,...profiles));
-      const options=voiceKeys.filter(k=>canUseVoice(k,...profiles)).map(k=>'/声线 '+voiceName(k));
-      const hint='发 '+options.join(' 或 ')+' 就能换音色。原生通话里也能开关变声。';
+      const selected=effectiveVoice(data,...profiles);
+      const next=findPersonal(data,selected)?'自定义声线':voiceName(selected);
+      const options=voiceKeys.filter(k=>['silver','sugar','frost','marin','bailin','harema'].includes(k)&&canUseVoice(k,...profiles)).map(k=>'/声线 '+voiceName(k));
+      const hint='发 '+options.join(' 或 ')+' 就能换音色。其他内置声线可按英文名切换，完整列表和调音在电脑「通话设置」里。原生通话里也能开关变声。';
       let answer;
       if(!arg||arg==='状态'){
         answer='「原生」下一通用'+next+'。'+hint;
@@ -1096,5 +1135,5 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       await outbound;
     }finally{outbound=null;busy=false;}
   }
-  return {ready,localReady,handle,tick,disconnect,configure,editMemory,localCall,localBili,publicTick,inviteOwnerOnce,refreshRvc,refreshVoices};
+  return {ready,localReady,handle,tick,disconnect,configure,editMemory,nativeSetup,editNative,localCall,localBili,publicTick,inviteOwnerOnce,refreshRvc,refreshVoices};
 }

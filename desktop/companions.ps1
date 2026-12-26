@@ -314,6 +314,13 @@ function Receive-CompanionEvent($slot,$item){
             }catch{if($selected){Show-Feedback '无法保存当前伙伴的 QQ 绑定。' $true}}
             return
         }
+        'nativeMenu' {
+            $slot.nativeMenu=$item
+            if($selected){Set-NativeMenu $item}
+            return
+        }
+        'nativeResult' {if($selected){Receive-NativeResult $item};return}
+        'nativeProgress' {if($selected){Receive-NativeProgress $item};return}
         'auditionResult' {if($selected){Receive-Audition $item};return}
         'importResult' {if($selected){Receive-FileImport $item};return}
         'voiceMenu' {
@@ -418,7 +425,7 @@ function Set-ActiveCompanion([string]$id){
     }else{"在「伙伴管理」中修改 $($entry.name) 的独立设定。"}
     $uiPersona.IsEnabled=$true
     $uiMemoryReplyLabelText.Text=$entry.name
-    $window.Title=$entry.name+' · DragonBot'
+    $window.Title='DragonBot · '+$entry.name
 }
 function Select-InitialCompanion {
     $enabled=@($script:book|Where-Object {$_.enabled})
@@ -427,7 +434,7 @@ function Select-InitialCompanion {
     Set-ActiveCompanion $chosen.id
 }
 function Show-CompanionPanel([string]$id,[bool]$restart=$false){
-    if($script:pendingUpdate -or $script:phoneAction -or $script:pendingDesktop -or $script:memoryFlight -or $script:importPanel){
+    if($script:nativeRequest -or $script:pendingUpdate -or $script:phoneAction -or $script:pendingDesktop -or $script:memoryFlight -or $script:importPanel){
         Show-Feedback '正在处理上一项操作，请稍后切换。' $true
         return
     }
@@ -446,6 +453,7 @@ function Show-CompanionPanel([string]$id,[bool]$restart=$false){
         Initialize-BridgeDisplay
         $script:worker=$slot.worker
         if($slot.menu){Receive-State $slot.menu}
+        if($slot.nativeMenu){Set-NativeMenu $slot.nativeMenu}
         if($slot.phone){Receive-State $slot.phone}
         if($slot.report){
             $snapshot=$slot.report.psobject.Copy()
