@@ -50,10 +50,20 @@ function Install-SetupNode {
         }finally{if([IO.File]::Exists($part)){[IO.File]::Delete($part)}}
     }
     if((Get-SetupDigest $archive) -ne $zipHash){throw "缓存校验失败，请移走 local\downloads\$package.zip 后重试。"}
-    Add-Type -AssemblyName System.IO.Compression.FileSystem
     $stage=Join-Path $tools ('.unpack-'+[guid]::NewGuid().ToString())
     try{
-        [IO.Compression.ZipFile]::ExtractToDirectory($archive,$stage)
+        # Windows PowerShell 5.1's ZIP reader can hit MAX_PATH inside npm.
+        # Use the system extractor only after the pinned archive hash matches.
+        $tar=Join-Path $env:SystemRoot 'System32\tar.exe'
+        if([IO.File]::Exists($tar)){
+            [void][IO.Directory]::CreateDirectory($stage)
+            & $tar -xf $archive -C $stage
+            if($LASTEXITCODE -ne 0){throw '便携 Node.js 解压失败。请检查磁盘空间，或将 DragonBot 解压到更短的目录后重试。'}
+        }else{
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+            try{[IO.Compression.ZipFile]::ExtractToDirectory($archive,$stage)}
+            catch [IO.PathTooLongException]{throw '安装路径太长。请将 DragonBot 完整解压到较短的目录（例如 D:\DragonBot）后重试。'}
+        }
         $src=Join-Path $stage $package
         if((Get-SetupDigest (Join-Path $src 'node.exe')) -ne $nodeHash -or
            ![IO.File]::Exists((Join-Path $src 'node_modules\npm\bin\npm-cli.js'))){throw '便携 Node.js 解压不完整。'}
