@@ -6,13 +6,14 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createDialogue} from '../../src/chat/dialogue.mjs';
 import {openVault} from '../../src/memory/vault.mjs';
-import {acceptsCallOption,callRanges,callOptions,defaults,sessionBudget,topicPolicy} from '../../src/calls/call-options.mjs';
+import {acceptsCallOption,automaticTranslator,captionMenu,callRanges,callOptions,defaults,sessionBudget,topicPolicy} from '../../src/calls/call-options.mjs';
 import {referenceCatalog,referenceFor,readVoicePaths} from '../../src/calls/voice-paths.mjs';
 import {tunnelLifetime} from '../../src/calls/live-tunnel.mjs';
 import {createCalls} from '../../src/calls/live.mjs';
+import {createVoiceReplies} from '../../src/chat/voice-reply.mjs';
 
 const voices=[{id:'iro'},{id:'alto'},{id:'luna'}];
-const prefs={callMinutes:37,inviteMinutes:13,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,topicIdeas:true,callSound:'ja',ttsZh:'alto',ttsJa:'luna'};
+const prefs={callMinutes:37,inviteMinutes:13,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,topicIdeas:true,callSound:'ja',captionModel:'gpt-6.1-terra',ttsZh:'alto',ttsJa:'luna'};
 function sandbox(t){
   const folder=mkdtempSync(join(tmpdir(),'astra-calls-'));
   t.after(()=>rmSync(folder,{recursive:true,force:true}));
@@ -224,6 +225,126 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
     assert.equal(updated.hybrid,false);
     assert.equal(updated.chinese,true);
     assert.doesNotMatch(JSON.stringify(updated),/another|ttsZh|ttsJa/);
+  });
+}
+
+test('translator selection is validated exactly and automatic mode preserves the existing provider',()=>{
+  const official={protocol:'openai',model:'gpt-6.3-astra'};
+  assert.equal(defaults.captionModel,'auto');
+  assert.equal(automaticTranslator(official),'gpt-6-luna');
+  assert.equal(automaticTranslator({...official,model:'gpt-6-luna'}),'gpt-6-luna');
+  for(const protocol of ['chat','responses']){
+    assert.equal(automaticTranslator({...official,protocol}),null);
+    assert.match(captionMenu({...official,protocol})[0].hint,/聊天模型/);
+  }
+  const choices=captionMenu(official);
+  assert.deepEqual(choices.map(x=>x.id),['auto','gpt-6-luna','gpt-6.1-terra','gpt-6.3-astra']);
+  for(const {id,name,hint} of choices){
+    assert(name&&hint);assert(acceptsCallOption('captionModel',id));
+    assert.equal(callOptions({captionModel:id}).captionModel,id);
+  }
+  for(const id of [null,{},[],123,'','__proto__','constructor','gpt-6-luna ','https://example.org','gpt-live-1.2']){
+    assert(!acceptsCallOption('captionModel',id));
+    assert.equal(callOptions({captionModel:id}).captionModel,'auto');
+  }
+});
+
+for(const desktop of [false,true])test((desktop?'PC':'Phone')+' Irodori uses the translator from invitation creation, never the browser',async t=>{
+  let saved='gpt-6.1-terra',received,time=1000;
+  const jobs=[];
+  const calls=createCalls({desktopPort:0,now:()=>time,callTuning:()=>({...defaults,captionModel:saved}),prewarm:true,
+    available:()=>true,converterAvailable:()=>false,avatar:()=>null,artwork:()=>null,
+    speech:()=>({ready:Promise.resolve({accelerated:true}),async speak(){return {sound:'YWJj',duration:400,fmt:'mp3'};},close(){}}),
+    expose:async({port})=>({origin:'http://127.0.0.1:'+port,stop(){}}),verify:async()=>{},readContext:()=>({}),
+    translate:async(text,opts)=>{jobs.push({text,...opts});return {out:'你先睡着了。'};},
+    provider:async options=>{received=options;return {sdp:'answer',close(){}};}
+  });
+  t.after(()=>calls.stop());
+  const pair=await webcrypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},false,['deriveKey']);
+  const pub=Buffer.from(await webcrypto.subtle.exportKey('raw',pair.publicKey)).toString('base64');
+  for(const expected of ['gpt-6.1-terra','auto']){
+    const {origin,hash}=new URL(await calls.invite({desktop,preferred:'ja'}));
+    const post=async(route,data={})=>{
+      const resp=await fetch(origin+'/api/'+route,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+        body:JSON.stringify({token:hash.slice(1),captionModel:'gpt-6.3-astra',...data})});
+      const result=await resp.json();assert(resp.ok,route+' '+resp.status);
+      assert.doesNotMatch(JSON.stringify(result),/captionModel|gpt-6/);
+    };
+    saved='auto';
+    await post('check');await post('session',{sdp,pub,control,mode:'ja',remember:false});
+    const c=received.hybrid;
+    c.start();
+    c.listen({event_id:'q',start_ms:0,end_ms:200,delta:'我先睡着了吗？'});
+    c.output({event_id:'a',start_ms:250,end_ms:450,delta:'先に寝たね。'});
+    await new Promise(ok=>setImmediate(ok));
+    assert.equal(jobs.at(-1).captionModel,expected);
+    assert.equal(jobs.at(-1).captionContext.current.user,'我先睡着了吗？');
+    assert.deepEqual(c.resume(),[]);
+    calls.stop();
+    time+=6000;
+  }
+  assert.equal(jobs.length,2);
+});
+
+for(const [desktop,language] of [[true,'ja'],[false,'zh']]){
+  test((desktop?'Desktop':'Phone')+' keeps QQ speech through native mode and reuses it for '+language+' on the first poll',async t=>{
+    const clips=[],uploads=[],events=[];
+    let time=1000,hybrid;
+    const speaker=createVoiceReplies({available:()=>true,upload:async(_,clip)=>{uploads.push(clip);return async()=>true;},
+      speech:options=>{
+        events.push(['open',options.language,options.voiceId]);
+        return {ready:Promise.resolve({fmt:'wav',sound:'greeting',accelerated:true}),
+          async speak(text){clips.push(text);return {fmt:'mp3',duration:900,sound:text};},
+          close(){events.push(['close']);this.closed=true;}};
+      }});
+    const calls=createCalls({desktopPort:0,now:()=>time,inviteLifetime:60000,prewarm:true,residentSpeech:speaker,
+      artwork:()=>null,avatar:()=>null,callTuning:()=>({callSound:'native',ttsJa:'iro',ttsZh:'iro'}),
+      available:()=>true,converterAvailable:()=>false,speech:()=>{events.push(['extra']);throw Error('second model');},
+      expose:async({port})=>({origin:'http://127.0.0.1:'+port,stop(){}}),verify:async()=>{},readContext:()=>({}),
+      translate:async()=>({out:'我在听呢。'}),provider:async conf=>{hybrid=conf.hybrid;return {sdp:'answer',close(){}};}});
+    t.after(()=>{calls.stop();speaker.close();});
+    speaker.select('iro',language);
+    const only=[['open',language,'iro']];
+    const invite=async preferred=>{
+      const {origin,hash}=new URL(await calls.invite({desktop,preferred}));
+      assert.equal(speaker.phase,'paused');assert.deepEqual(events,only);
+      return async(route,body={})=>{
+        const resp=await fetch(origin+'/api/'+route,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+          body:JSON.stringify({token:hash.slice(1),...body})});
+        const data=await resp.json();assert(resp.ok,route+' '+resp.status);return data;
+      };
+    };
+    let post=await invite();
+    assert.equal((await post('warm',{language:'native',revision:1})).ready,true);
+    calls.stop();await new Promise(ok=>setImmediate(ok));
+    assert.equal(speaker.phase,'ready');assert.deepEqual(events,only);
+    time+=6000;
+    post=await invite();
+    for(const [revision,mode] of [[1,language],[2,'native'],[3,language]]){
+      const result=await post('warm',{language:mode,revision});
+      assert.equal(result.ready,true);assert.deepEqual(events,only);
+      if(mode!=='native')assert.equal(result.accelerated,true);
+    }
+    const pair=await webcrypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},false,['deriveKey']);
+    const pub=Buffer.from(await webcrypto.subtle.exportKey('raw',pair.publicKey)).toString('base64');
+    await post('session',{sdp,control,pub,mode:language,remember:false});
+    await post('ping',{control});
+    const line=language==='ja'?'ちゃんと聞いてるよ。':'我在听你说话呢。';
+    hybrid.output({event_id:'speech',start_ms:100,end_ms:700,delta:line});
+    await new Promise(ok=>setImmediate(ok));
+    assert.deepEqual(clips,[line]);assert.deepEqual(uploads,[]);
+    calls.stop();await new Promise(ok=>setImmediate(ok));
+    assert.equal(speaker.phase,'ready');
+    const qq=await speaker.prepare({},'iro',{text:'next',tone:'quiet'},new AbortController().signal,language);
+    assert.equal(typeof qq.send,'function');assert.deepEqual(uploads.map(c=>c.sound),['next']);
+    time+=6000;
+    await invite(language);
+    time+=61000;
+    // A replacement invitation makes the previous ticket expire synchronously.
+    await invite(language);
+    calls.stop();await new Promise(ok=>setImmediate(ok));
+    assert.equal(speaker.phase,'ready');assert.deepEqual(events,only);
+    speaker.close();assert.deepEqual(events,[...only,['close']]);
   });
 }
 

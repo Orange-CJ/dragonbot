@@ -1,4 +1,4 @@
-"""Offline Mandarin rendering for one Astra phone call. No microphone or files on the output path."""
+"""Offline Mandarin rendering for a single reference. No microphone or files on the output path."""
 import base64, contextlib, io, json, os, re, subprocess, sys, time
 from pathlib import Path
 

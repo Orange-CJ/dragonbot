@@ -10,6 +10,7 @@ import {reflectedAudio,liveSubtitles} from '../../src/calls/live-vc.mjs';
 import {connectLive,liveSession} from '../../src/calls/live-model.mjs';
 import {callVoice} from '../../src/calls/voice-settings.mjs';
 import {createCalls} from '../../src/calls/live.mjs';
+import {createVoiceReplies} from '../../src/chat/voice-reply.mjs';
 
 const output=(start_ms,end_ms,value=11)=>({type:'session.output_audio.delta',start_ms,end_ms,
   delta:Buffer.alloc(Math.round((end_ms-start_ms)*48),value).toString('base64')});
@@ -93,6 +94,73 @@ test('original frames are unmodified 24 kHz Live output, not microphone audio or
   assert.equal(seen.length,6);
   assert.deepEqual(Buffer.concat(seen),Buffer.concat([Buffer.alloc(200*48,7),Buffer.alloc(10*48,5),Buffer.alloc(30*48)]));
 });
+test('VC captions include all earlier originals from this call and count only translations',async t=>{
+  const ctrl=new AbortController(),jobs=[],seen=[];
+  t.after(()=>ctrl.abort());
+  const setup=()=>liveSubtitles({send:m=>seen.push(m),signal:ctrl.signal,
+    translate:async(text,opts)=>{jobs.push({text,...opts});return {out:'旧译文'};}});
+  const cc=setup();
+  for(let i=0;i<3;i++){
+    const ms=1000*i;
+    cc.input(sentence('问'+i,ms,ms+200));
+    cc.output(sentence('中文回答'+i+'。',ms+250,ms+500));
+  }
+  assert.equal(jobs.length,0);
+  const part={...sentence('谁去',3100,3200),event_id:'replayed'};
+  cc.input(part);cc.input(part);cc.input(sentence('拿包裹？',3200,3300));
+  cc.output(sentence('君の妹だよ。',3400,3600));
+  cc.output(sentence('もう着いたって。',3600,3900));
+  // Start the next turn before the preceding translations resolve.
+  cc.input(sentence('接下来呢？',4000,4100));
+  cc.output(sentence('帰るよ。',4200,4400));
+  await tick();
+  const recent=[{user:'问0',assistant:'中文回答0。'},{user:'问1',assistant:'中文回答1。'},{user:'问2',assistant:'中文回答2。'}];
+  assert.deepEqual(jobs.map(v=>v.captionPrefix),[3,3,3]);
+  assert.deepEqual(jobs[0].captionContext,{recent,current:{user:'谁去拿包裹？',assistant:''}});
+  assert.deepEqual(jobs[1].captionContext,{recent,current:{user:'谁去拿包裹？',assistant:'君の妹だよ。'}});
+  assert.deepEqual(jobs[2].captionContext,{recent:[...recent,{user:'谁去拿包裹？',assistant:'君の妹だよ。もう着いたって。'}],
+    current:{user:'接下来呢？',assistant:''}});
+  assert.doesNotMatch(JSON.stringify(seen),/captionContext|谁去|接下来/);
+  cc.close();
+  const next=setup();next.output(sentence('帰るよ。'));await tick();
+  assert.equal(jobs.length,4);assert.equal(jobs.at(-1).captionContext,undefined);
+  next.close();
+});
+
+test('VC drops sensitive or oversized turns, retains split phrases and cancels pending dispatch on abort',async()=>{
+  const ctrl=new AbortController(),jobs=[];
+  const cc=liveSubtitles({signal:ctrl.signal,send(){},
+    translate:async(text,opts)=>jobs.push(opts.captionContext)});
+  for(const [i,q] of ['https://example.com','很'.repeat(1351),'你听见了吗？','别保存','然后呢？'].entries()){
+    const ms=i*1200;
+    cc.input(sentence(q.slice(0,2),ms,ms+150));cc.input(sentence(q.slice(2),ms+160,ms+250));
+    cc.output(sentence('うん。',ms+300,ms+510));await tick();
+  }
+  assert.deepEqual(jobs.slice(0,3),[undefined,undefined,{recent:[],current:{user:'你听见了吗？',assistant:''}}]);
+  assert.equal(jobs[3].current.user,'别保存');
+  assert.deepEqual(jobs[4].recent.map(t=>t.user),['你听见了吗？','别保存']);
+  cc.output(sentence('またね。',6200,6500));ctrl.abort();await tick();
+  assert.equal(jobs.length,5);
+  cc.close();
+});
+
+test('VC pairs overlapping speech correctly and a later phrase cannot erase a pending translation',async()=>{
+  const ctrl=new AbortController(),jobs=[];
+  const cc=liveSubtitles({signal:ctrl.signal,send(){},
+    translate:async(text,opts)=>jobs.push(opts.captionContext)});
+  cc.input(sentence('你去哪？',0,210));cc.output(sentence('駅だよ。',220,800));
+  cc.input(sentence('你妹妹',840,1000));cc.input(sentence('还在吗？',1000,1320));
+  cc.output(sentence('先に帰ったよ。',1190,1650));await tick();
+  assert.deepEqual(jobs.at(-1),{recent:[{user:'你去哪？',assistant:'駅だよ。'}],
+    current:{user:'你妹妹还在吗？',assistant:''}});
+  cc.input(sentence('下次呢？',1690,1990));cc.output(sentence('明日だよ。',2000,2400));
+  cc.input(sentence('不要保存',2500,2800));await tick();
+  assert.equal(jobs.length,3);assert.equal(jobs.at(-1).current.user,'下次呢？');
+  cc.output(sentence('またね。',2820,3100));await tick();
+  assert.equal(jobs.at(-1).current.user,'不要保存');
+  assert.equal(jobs.at(-1).recent.length,3);cc.close();
+});
+
 test('late subtitle translations never replace a more recent reply and a duplicate is translated once',async()=>{
   const sent=[],jobs=[],ctrl=new AbortController();
   const cc=liveSubtitles({send:m=>sent.push(m),signal:ctrl.signal,
@@ -205,10 +273,10 @@ test('partial Japanese phrases are translated together and a fresh turn retires 
   captions.close();
 });
 const sdp='v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=fingerprint:sha-256 F1:02\r\na=ice-ufrag:uFrG\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n';
-async function fixture(t,enabled=true,conversionSettings,callTuning,voiceAt=()=>voice){
+async function fixture(t,enabled=true,conversionSettings,callTuning,voiceAt=()=>voice,residentSpeech){
   const history=[],ctrl=randomBytes(24).toString('hex'),state={history,frames:[],sessions:0};
   const calls=createCalls({key:'test',desktopPort:0,readContext:voiceAt,previewVoice:()=>voiceAt().nativeVoice,
-    prewarm:true,conversionSettings,callTuning,
+    prewarm:true,conversionSettings,callTuning,residentSpeech,
     available:()=>true,converterAvailable:()=>enabled,callDefaults:()=>({callMode:'deep'}),
     speech:({language})=>{history.push('open '+language);return {ready:Promise.resolve(),close(){history.push('close '+language)}}},
     converter:({selection})=>{
@@ -217,7 +285,9 @@ async function fixture(t,enabled=true,conversionSettings,callTuning,voiceAt=()=>
       return {ready:state.warming??Promise.resolve({accelerated:true}),listen(fn,lost){state.publish=fn;state.fail=lost},
         feed(bytes,reset,final,original){state.frames.push({bytes,reset,final,original});return true},close(){history.push('close vc')}};
     },provider:async conf=>{state.sessions++;state.conf=conf;return {sdp:'answer',close(){}}},
-    makeConversation:({language})=>({language,start(){}}),translate:async()=>({out:'小白猫'})});
+    makeConversation:({language})=>({language,start(){}}),translate:async(text,options)=>{
+      (state.translated??=[]).push({text,...options});return {out:'小白猫'};
+    }});
   t.after(()=>calls.stop());
   const {origin,hash}=new URL(await calls.invite({desktop:true}));
   const post=async(name,body={})=>{
@@ -279,9 +349,34 @@ test('native calls require explicit opt-in for RVC and do not use the former fou
     calls.stop();
   }
 });
+test('native keeps the resident QQ model until a valid late RVC request and restores it afterwards',async t=>{
+  const order=[];
+  const pool=createVoiceReplies({available:()=>true,speech:()=>{
+    order.push('open QQ');
+    return {ready:Promise.resolve({}),close(){this.closed=true;order.push('close QQ');}};
+  }});
+  t.after(()=>pool.close());
+  pool.select('iro','ja');
+  const {enable,connect,calls,state}=await fixture(t,true,undefined,()=>({callSound:'native'}),undefined,pool);
+  assert.equal((await connect({conversion:false,pub:undefined})).status,201);
+  assert.equal((await enable({pub:'invalid'})).status,400);
+  assert.deepEqual(order,['open QQ']);
+  assert.deepEqual(state.history,[]);
+  assert.equal((await enable()).status,200);
+  assert.deepEqual(order,['open QQ','close QQ']);
+  assert.deepEqual(state.history,['open vc']);
+  assert.equal(pool.phase,'paused');
+  calls.stop();await tick();
+  assert.deepEqual(state.history,['open vc','close vc']);
+  assert.deepEqual(order,['open QQ','close QQ','open QQ']);
+  assert.equal(pool.phase,'ready');
+});
+
 test('an authenticated native caller can enable RVC later without redial or re-reading context',async t=>{
   let chosen='bailin',resolve;
-  const {enable,connect,state,post,ctrl,calls}=await fixture(t,true,undefined,undefined,()=>callVoice({voiceChoice:chosen}));
+  let captionModel='gpt-6.3-astra';
+  const {enable,connect,state,post,ctrl,calls}=await fixture(t,true,undefined,()=>({captionModel}),()=>callVoice({voiceChoice:chosen}));
+  captionModel='gpt-6-luna';
   assert.equal((await enable()).status,403);
   assert.equal((await connect({conversion:false,pub:undefined})).status,201);
   const live=state.conf;
@@ -293,16 +388,27 @@ test('an authenticated native caller can enable RVC later without redial or re-r
   state.warming=new Promise(ok=>resolve=ok);
   assert.deepEqual((await enable()).body,{ready:false});
   assert(!live.getConversion());
+  live.nativeSubtitles.input(sentence('你和我一起去哪里？',0,200));
+  live.nativeSubtitles.output(sentence('水族館だよ。',250,450));
+  await tick();assert.equal(state.translated,undefined);
   resolve({});await tick();
   const info=(await enable()).body;
   assert(info.ready&&info.conversion);assert.equal(info.conversionVoice,'Bailin');
   assert.deepEqual((await enable()).body,info);
   assert.equal((await enable({pub:'x'.repeat(88)})).status,409);
   live.getConversion().audio(output(0,200));
+  live.getConversion().input(sentence('还有谁？',500,700));
+  live.getConversion().output(sentence('妹も来るよ。',730,920));
+  await tick();assert.equal(state.translated.length,1);
+  assert.equal(state.translated[0].captionModel,'gpt-6.3-astra');
+  assert.deepEqual(state.translated[0].captionContext.recent,[{user:'你和我一起去哪里？',assistant:'水族館だよ。'}]);
   assert.equal(state.frames.length,5);
   assert.equal(state.sessions,1);assert.equal(state.history.filter(e=>e==='open vc').length,1);
   assert.equal((await enable({cancel:true})).status,200);
   assert(!live.getConversion());assert.equal(calls.phase,'active');
+  live.nativeSubtitles.input(sentence('什么时候？',960,1140));
+  live.nativeSubtitles.output(sentence('明日だよ。',1200,1340));
+  await tick();assert.equal(state.translated.length,1);
 });
 test('switching off releases an unused worker and late warm-up cannot take over the call',async t=>{
   const {warm,connect,state,calls,enable}=await fixture(t);

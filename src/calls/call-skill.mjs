@@ -1,6 +1,6 @@
 import {companion} from '../companion.mjs';
 import {readFileSync} from 'node:fs';
-import {looksSecret} from '../memory/memory.mjs';
+import {looksSecret,sensitive} from '../memory/guards.mjs';
 
 // This skill is packaged with Astra. Only the application supplies the text
 // and the current authenticated sender. Model output never supplies a target.
@@ -28,6 +28,34 @@ export function decision(text,result){
      result.searchQuery?.trim?.())return null;
   const intent=result.callIntent;
   return {video:intent.endsWith('video'),confirm:intent.startsWith('ask_')};
+}
+
+// The chat provider can only decorate an invitation with a short, plain
+// line. Recipient, URL, lifetime, device instructions and mode stay local.
+export function invitationLine(value){
+  if(typeof value!=='string'||value.length>160||!value.isWellFormed())return '';
+  const line=value.trim(),s=line.normalize('NFKC');
+  if(!line||Array.from(line).length>60||!/[\p{L}\p{N}]/u.test(s)||sensitive(s)||
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}<>\[\]{}\\/`@#*|]|(?:[a-z0-9-]+\.)+[a-z]{2,}\b|(?:www\.|\w+:|\.\d+\.\d+)/iu.test(s)||
+    /链接|网址|二维码|口令|验证码|密钥|转发|还剩|倒计时|分钟|小时|秒后|有效期|过期|前摄|后摄|接听按钮|开视频接听|语音接听|已(?:经)?(?:接通|连上|打开|开启|看见|看到|听到|听见)|(?:接通|看见你|看到你|听到你|听见你)了/u.test(s))return '';
+  return line;
+}
+
+export function invitationCopy(copy){
+  const greeting=invitationLine(copy?.greeting),waiting=invitationLine(copy?.waiting);
+  return {greeting,waiting:waiting===greeting?'':waiting};
+}
+
+// A "yes" on the next owner message authorizes a real invitation. Keep the
+// confirmation explicit about both the call kind and the time.
+export function invitationQuestion(value,video){
+  const line=invitationLine(value),s=normalize(line);
+  const camera=/视频|镜头|video|ビデオ|カメラ/.test(s);
+  const audio=/电话|语音|通话|\bcall\b|通話|電話/.test(s);
+  if(s.endsWith('?')&&/现在|这会儿|\bnow\b|今|いま/.test(s)&&!deferOrDecline.test(simple(s))&&
+    !/取消|挂断|算了|不打|不开|不接|改天|不要接|\b(?:not|cancel|later)\b/.test(s)&&
+    (video?camera:audio&&!camera))return line;
+  return video?'现在开视频吗？':'现在打个语音电话吗？';
 }
 
 // Fast path for unambiguous, self-contained requests. Flexible wording goes

@@ -55,6 +55,7 @@ function update(data,req,row,policy){
     if(remove)turns.splice(index,1);
     else{
       const turn={user:body(req.user),assistant:body(req.assistant)};
+      if(turns[index]?.source==='call')turn.source='call';
       if(!restorable(turn))return invalid;
       turns[index]=turn;
     }

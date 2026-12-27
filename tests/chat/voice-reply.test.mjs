@@ -226,7 +226,7 @@ test('A hung upload times out before sending and keeps the preloaded voice',asyn
   assert.deepEqual(f.sent,[['a',pair.out,1]]);
   assert(!f.workers[0].closed);
 });
-test('Voice preloads without sending, yields for calls and reloads only if still enabled after hang-up',async t=>{
+test('Native calls keep the resident worker but a change to QQ settings still retires it',async t=>{
   const f=fixture(t);
   const pool=f.voiceReplies;
   assert.equal(f.workers.length,0);
@@ -238,9 +238,10 @@ test('Voice preloads without sending, yields for calls and reloads only if still
   assert.equal(f.sent.length,0);
   assert.equal(f.uploads.length,0);
   pool.call(true);
-  assert(f.workers[0].closed);
+  assert(!f.workers[0].closed);
   assert.equal(pool.phase,'paused');
   f.bot.configure('ttsJa','nagi');
+  assert(f.workers[0].closed);
   assert.equal(f.workers.length,1);
   pool.call(false);
   await wait(0);
@@ -254,6 +255,116 @@ test('Voice preloads without sending, yields for calls and reloads only if still
   assert.equal(pool.phase,'off');
   assert(f.workers.every(w=>w.closed));
 });
+test('a call borrows the same in-flight warm-up, without waking QQ until it returns',async t=>{
+  const waiting=Promise.withResolvers(),phases=[];
+  let starts=0,stops=0;
+  const pool=createVoiceReplies({available:()=>true,onPhase:p=>phases.push(p),speech:()=>{
+    starts++;
+    return {ready:waiting.promise,close(){stops++;},async speak(){return 'spoken';}};
+  }});
+  t.after(()=>pool.close());
+  const ctl=new AbortController();
+  pool.select('iro');
+  pool.call(true);
+  const lease=pool.borrow({language:'ja',voiceId:'iro',accelerated:true,signal:ctl.signal});
+  waiting.resolve({sound:'hello',fmt:'wav',duration:400,accelerated:true});
+  assert.equal((await lease.ready).sound,'hello');
+  assert.equal(pool.phase,'paused');
+  assert.equal((await pool.audition('ja','iro')).result,'busy');
+  assert.deepEqual(await pool.prepare({},'iro',{text:'話そう'},ctl.signal),{});
+  ctl.abort();lease.close();pool.call(false);await wait(0);
+  assert.equal(lease.closed,true);
+  assert.equal(starts,1);assert.equal(stops,0);
+  assert.deepEqual(phases,['loading','paused','ready']);
+  assert.equal((await pool.audition('ja','iro')).sound,'hello');
+  pool.close();assert.equal(stops,1);
+});
+
+test('late QQ audio and late call audio cannot cross the ownership change',async t=>{
+  const jobs=[],uploads=[];
+  const f=fixture(t,{worker:{speech:()=>({
+    ready:Promise.resolve({fmt:'wav',sound:'greeting'}),
+    speak(text,tone,signal){
+      const result=Promise.withResolvers();
+      jobs.push({text,tone,signal,...result});return result.promise;
+    },close(){this.closed=true;}
+  }),upload:async(_,clip)=>{uploads.push(clip);return async()=>true;}}});
+  const pool=f.voiceReplies,ctl=new AbortController();
+  pool.select('iro');
+  const initial=pool.prepare({},'iro',{text:'QQ',tone:'quiet'},ctl.signal);
+  await wait(0);assert.equal(jobs.length,1);
+  pool.call(true);
+  assert.deepEqual(await initial,{issue:''});
+  assert(jobs[0].signal.aborted);
+  jobs[0].resolve('not a call clip');
+  const opts={language:'ja',voiceId:'iro',accelerated:true,signal:ctl.signal};
+  const lease=pool.borrow(opts);
+  const old=lease.speak('call','tease',new AbortController().signal);
+  assert.equal(jobs[1].tone,'tease');
+  lease.close();assert(jobs[1].signal.aborted);
+  const next=pool.borrow(opts);
+  lease.close();
+  assert(!next.closed);
+  jobs[1].resolve('not a QQ clip');
+  await assert.rejects(old,{name:'AbortError'});
+  await assert.rejects(lease.speak('late','soft'),{name:'AbortError'});
+  ctl.abort();pool.call(false);
+  const after=pool.prepare({},'iro',{text:'again',tone:'warm'},new AbortController().signal);
+  await wait(0);
+  assert.equal(jobs.length,3);assert.equal(jobs[2].text,'again');
+  jobs[2].resolve('new reply');
+  assert.equal(typeof (await after).send,'function');
+  assert.deepEqual(uploads,['new reply']);
+});
+
+test('turning off QQ or switching speakers retires a borrowed reference only after the call',async t=>{
+  for(const replacement of [null,'nagi']){
+    const f=fixture(t),pool=f.voiceReplies;
+    pool.select('iro');
+    pool.call(true);
+    const lease=pool.borrow({language:'ja',voiceId:'iro',accelerated:true,signal:new AbortController().signal});
+    pool.select(replacement);
+    assert(!f.workers[0].closed);assert.equal(f.workers.length,1);
+    assert.equal(await lease.speak('まだ話せるよ。','warm'),'clip');
+    lease.close();pool.call(false);await wait(0);
+    assert(f.workers[0].closed);
+    assert.equal(f.workers.length,replacement?2:1);
+    assert.equal(pool.phase,replacement?'ready':'off');
+    if(replacement)assert.equal(f.workers.at(-1).options.voiceId,replacement);
+  }
+});
+
+test('another speaker, engine, RVC or non-accelerated call frees QQ before allocating GPU memory',async t=>{
+  for(const change of [{voiceId:'nagi'},{language:'zh'},{language:'vc',voiceId:undefined},{accelerated:false}]){
+    const f=fixture(t),pool=f.voiceReplies;
+    pool.select('iro');pool.call(true);
+    const opts={language:'ja',voiceId:'iro',accelerated:true,signal:new AbortController().signal};
+    assert.equal(pool.borrow({...opts,...change}),undefined);
+    assert(f.workers[0].closed);assert.equal(pool.phase,'paused');
+    const shared=pool.borrow(opts);
+    await shared.ready;
+    shared.close();pool.call(false);await wait(0);
+    assert.equal(f.workers.length,2);assert(!f.workers[1].closed);
+    assert.equal(pool.phase,'ready');
+  }
+});
+
+test('a broken shared warm-up is retired and QQ can recover after the call',async t=>{
+  const first=Promise.withResolvers();
+  let starts=0;
+  const pool=createVoiceReplies({available:()=>true,speech:()=>({
+    ready:++starts===1?first.promise:Promise.resolve({fmt:'wav'}),close(){this.closed=true;}
+  })});
+  t.after(()=>pool.close());
+  pool.select('iro');pool.call(true);
+  const lease=pool.borrow({language:'ja',voiceId:'iro',accelerated:true,signal:new AbortController().signal});
+  first.reject(Error('worker exited'));
+  await assert.rejects(lease.ready,/worker exited/);
+  assert(lease.closed);assert.equal(pool.phase,'paused');
+  pool.call(false);await wait(0);
+  assert.equal(starts,2);assert.equal(pool.phase,'ready');
+});
+
 test('One model response contains both languages, preserving vision, memory, search and call decisions',async t=>{
   const bodies=[];
   t.mock.method(globalThis,'fetch',async(url,{body})=>{

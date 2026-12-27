@@ -4,8 +4,8 @@ import {nativeMenu,parseTuning,personalVoices,findPersonal} from '../calls/nativ
 import {acceptsCallOption,callOptions,replaceRemovedVoices} from '../calls/call-options.mjs';
 import {rvcOptions,rvcSelection,setRvcOption} from '../calls/rvc-settings.mjs';
 import {voiceCommand,hasCallLink,fallback,inviteText,recordingMode,callMode,cameraMode,cameraOn} from '../calls/live.mjs';
-import {recentCallPairs,callPair,safeCallText,callMemoryQuery,memoryExcerpts} from '../calls/live-context.mjs';
-import {callCandidate,mentionsCall,decision,acceptsCall,cancelsInvite} from '../calls/call-skill.mjs';
+import {recentCallPairs,callPair,spokenPair,safeCallText,callMemoryQuery,memoryExcerpts} from '../calls/live-context.mjs';
+import {callCandidate,mentionsCall,decision,acceptsCall,cancelsInvite,invitationCopy,invitationQuestion} from '../calls/call-skill.mjs';
 import {randomInt} from 'node:crypto';
 import {browseTopics,browseQuery,reserveLookup,shareKey} from '../search/discover.mjs';
 import {companion} from '../companion.mjs';
@@ -26,7 +26,7 @@ function pictureSummary(response){
   const scene=response?.scene;
   return typeof scene==='string'&&!sensitive(scene)?scene.slice(0,180):'';
 }
-export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepCalls=false,voiceReplies,rvc,canConvert,ttsVoices=[],voiceChanges,silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,reviewCall,contextPolicy,search,exa,readExa,composeSearch,publishSources=()=>{},report,openStorage,readImages,recall=createRecall(),now=Date.now,pause=typingPause,onNativeMenu}){
+export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepCalls=false,voiceReplies,rvc,canConvert,ttsVoices=[],voiceChanges,silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,reviewCall,contextPolicy,search,exa,readExa,composeSearch,composeInvite,publishSources=()=>{},report,openStorage,readImages,recall=createRecall(),now=Date.now,pause=typingPause,onNativeMenu}){
   const profiles=[silverVoice,frostVoice,sugarVoice];
   let session=[],lastLinks=[],calls=0,tokens=0,handled=0,pending=0,queue=Promise.resolve(),lastWarning=0;
   let lastHits=0,data,storage,fault=false,online=false,busy=false,serial=0,outbound;
@@ -37,7 +37,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
   const editor=createMemoryEditor(contextPolicy);
   // Calls and the editor belong to the local profile. QQ is a separate
   // transport: a gateway reconnect must not invalidate an active call.
-  let privacyVersion=0,callQuestion=null;
+  let privacyVersion=0,callQuestion=null,inviteDelivery;
+  const shortcutCopies=new WeakMap();
   let reviews=Promise.resolve(),reviewScope=new AbortController();
   let running=false,qqState,profileGeneration=0;
   const canCall=()=>running&&!!data&&!fault;
@@ -180,13 +181,14 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       // make the QQ queue wait for a network request that commits back to it.
       return queue.then(()=>reviews);
     },
-    async translate(text,{signal,needJapanese=false,vcSubtitle=false}){
+    async translate(text,{signal,needJapanese=false,vcSubtitle=false,captionContext,captionPrefix,captionModel=data?.captionModel}){
       const stamp=privacyVersion;
       const valid=()=>canCall()&&!signal.aborted&&stamp===privacyVersion;
       if(!valid()||!text||text.length>110||sensitive(text)||hasCallLink(text))return null;
       calls++;
-      const result=await ask([],text,{liveCaption:true,signal,needJapanese,...(vcSubtitle?{vcSubtitle:true}:{})});
+      const result=await ask([],text,{liveCaption:true,signal,needJapanese,captionContext,captionPrefix,captionModel,...(vcSubtitle?{vcSubtitle:true}:{})});
       tokens+=result.tokens||0;
+      memory.observe(result.usage);
       if(!valid())return null;
       if(!pending)state('online');
       return {out:result.out,ja:result.ja};
@@ -201,11 +203,10 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
         // The server supplies the same filtered snapshot used at pickup. A
         // quiet moment never initiates retrieval, tools, web lookups or writes.
         const safe=s=>typeof s==='string'&&!sensitive(s)&&!/data:(?:audio|image)\/|trycloudflare\.com/i.test(s);
-        const clean=t=>restorable(t)&&safe(t.user)&&safe(t.assistant);
-        const recent=history.slice(-6).filter(clean);
+        const recent=history.slice(-6).filter(spokenPair);
         const seed=scene?null:topicContext;
         if(seed&&(seed.stamp!==version||seed.connection!==profileGeneration))return null;
-        const background=seed?.turns?.filter(clean).slice(-4)
+        const background=seed?.turns?.filter(callPair).slice(-4)
           .map(t=>[t.user.slice(0,280),t.assistant.slice(0,280)])||[];
         const memories=seed?.notes?.filter(n=>safe(n?.text))
           .slice(0,4).map(n=>n.text.slice(0,100))||[];
@@ -222,7 +223,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
         return result.searchQuery?null:result;
       }
       if(!ok()||!safeCallText(question)||question.length>1300||question.trim().startsWith('/'))return '';
-      const heard=history.filter(callPair);
+      const heard=history.filter(spokenPair);
       const past=hybrid?'':callMemoryQuery(question,heard);
       const prior=hybrid?session.slice(-10).filter(callPair):recentCallPairs(session,600);
       const turns=[...prior,...heard];
@@ -317,7 +318,12 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     if(restore.length<data.pendingCalls.length)next.callReviewFailed=true;
     if(save(next))for(const job of restore)scheduleReview(job.ticket,job.turns);
   }
+  function cancelDelivery(){
+    inviteDelivery?.abort();
+    inviteDelivery=null;
+  }
   function stopCall(discard=false){
+    cancelDelivery();
     callQuestion=null;
     if(discard){
       privacyVersion++;
@@ -335,9 +341,24 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       return true;
     }catch{return false;}
   }
-  async function sendInvite(msg,connection,{accelerated=true,video=false,preferred}={}){
-    const allowed=()=>canChat()&&generation===connection;
-    if(!allowed()||!voice)return;
+  async function writeInvite(video,signal){
+    // A flurry of /通话 requests may resend the existing link. Respect the
+    // model budget even though preparing a link itself is a local action.
+    const at=now();
+    while(recent.length&&at-recent[0]>60000)recent.shift();
+    if(recent.length>=12)return;
+    recent.push(at);
+    calls++;
+    const result=await composeInvite({video,signal});
+    tokens+=result?.tokens||0;
+    memory.observe(result?.usage);
+    return invitationCopy(result?.callCopy);
+  }
+  async function sendInvite(msg,connection,{accelerated=true,video=false,preferred,copy}={}){
+    if(!canChat()||generation!==connection||!voice)return;
+    cancelDelivery();
+    const delivery=inviteDelivery=new AbortController();
+    const allowed=()=>canChat()&&generation===connection&&!delivery.signal.aborted;
     let seq=0,notice;
     const passive=async text=>{
       if(!allowed())return;
@@ -345,15 +366,37 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       if(seq===1)handled++;
       bubbles++;
     };
-    let url;
+    let url,writing,lifetime;
+    const draft=new AbortController();
+    let signal;
     // Do not hold up other private messages (including /挂断) while DNS propagates.
     const timer=msg?setTimeout(()=>{
-      if(allowed()&&voice.phase==='opening')
-        notice=passive('等我一下，天文台在接线。').catch(()=>{});
+      if(allowed()&&!lifetime?.aborted&&voice.phase==='opening')
+        notice=passive(copy?.waiting||'通话还在准备中，稍等一下。').catch(()=>{});
     },4800):null;
     try{
-      url=await voice.invite({accelerated,video,...(preferred?{preferred}:{})});
+      const opening=voice.invite({accelerated,video,...(preferred?{preferred}:{})});
+      lifetime=voice.inviteSignal;
+      signal=AbortSignal.any([delivery.signal,draft.signal,...(lifetime?[lifetime]:[])]);
+      // Reusing an already open invitation may fail (different mode).
+      // Resolve that local decision before spending tokens to write a line.
+      if(voice.phase==='ready')url=await opening;
+      // The normal chat decision already contains the copy. Only shortcuts
+      // need a separate request. Keep it off the incoming QQ message queue.
+      if(!copy&&composeInvite&&!signal.aborted&&['opening','ready'].includes(voice.phase)){
+        const saved=shortcutCopies.get(lifetime);
+        copy=saved?.get(video);
+        if(!copy&&(voice.phase==='opening'||(voice.inviteRemaining??Infinity)>3000)){
+          writing=writeInvite(video,signal).then(result=>{
+            if(signal.aborted)return;
+            copy=result;
+            if(lifetime&&copy?.greeting)shortcutCopies.set(lifetime,(saved??new Map()).set(video,copy));
+          }).catch(()=>{});
+        }
+      }
+      url??=await opening;
     }catch(e){
+      draft.abort();
       if(e.message==='cancelled'||!allowed())return;
       await notice;
       if(msg)await passive(e.message==='differentMode'?'还有一条别的通话邀请，发 /挂断 取消它再换吧。':
@@ -362,12 +405,22 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       else report('liveDelivery',{delivery:'unavailable'});
       return;
     }finally{clearTimeout(timer);}
+    const current=()=>allowed()&&!lifetime?.aborted&&voice.phase==='ready'&&!voice.desktop&&url?.startsWith('https://');
+    // A slow or unavailable model must not hold an invitation hostage. Do
+    // not wait at all for a nearly expired link, or after cancellation.
+    if(writing&&current()&&(voice.inviteRemaining??Infinity)>3000){
+      const timeout=setTimeout(()=>draft.abort(),2400);
+      const aborted=new Promise(resolve=>signal.addEventListener('abort',resolve,{once:true}));
+      await Promise.race([writing,aborted]);
+      clearTimeout(timeout);
+    }
+    draft.abort();
     await notice;
-    if(!allowed()||voice.phase!=='ready'||voice.desktop||!url?.startsWith('https://'))return;
+    if(!current())return;
     try{
       const remaining=voice.inviteRemaining;
       if(remaining===0)return;
-      const invitation=inviteText(url,accelerated,cameraOn(callPreferences().cameraMode,video),remaining);
+      const invitation=inviteText(url,{greeting:copy?.greeting,autoCamera:cameraOn(callPreferences().cameraMode,video),remaining});
       if(msg)await passive(invitation);
       else await send({scope:'c2c',targetId:owner},invitation);
       report('liveDelivery',{delivery:'sent'});
@@ -376,7 +429,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       report('liveDelivery',{delivery:rejected?'rejected':'unconfirmed'});
       // A test push is never retried. Only answer a QQ user request when
       // the platform specifically refused its link.
-      if(msg&&rejected&&allowed()&&voice.phase==='ready')await passive(fallback);
+      if(msg&&rejected&&current())await passive(fallback);
     }
     if(msg&&allowed()&&!pending)state('online');
   }
@@ -386,7 +439,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     tested=true;
     return sendInvite(null,generation,{accelerated,video});
   }
-  async function handleCall(msg,action,version,connection,confirm=false){
+  async function handleCall(msg,action,version,connection,{confirm=false,question,copy}={}){
     if(!voice||!canChat()||connection!==generation)return;
     if(version!==serial&&action!=='end'&&!String(msg.content??'').trim().startsWith('/'))return;
     if(!save())return;
@@ -395,13 +448,12 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     }else if(action==='status'||(voice.busy&&(voice.desktop||voice.phase!=='ready'||confirm))){
       await reply(msg,statusText(),{version,connection});
     }else if(confirm){
-      const video=action==='video';
-      const sent=await reply(msg,video?'想现在就开视频给我看吗？':'想听我说话呀？要现在接通吗？',{version,connection});
+      const sent=await reply(msg,invitationQuestion(question,action==='video'),{version,connection});
       if(sent&&version===serial&&generation===connection)
-        callQuestion={action,until:now()+120000};
+        callQuestion={action,copy,until:now()+120000};
     }else{
       const preferred=action.startsWith('live-zh-')?'live-zh':action.startsWith('zh-')?'hybrid-zh':undefined;
-      void sendInvite(msg,connection,{accelerated:action!=='original',video:action==='video'||action.endsWith('-video'),preferred})
+      void sendInvite(msg,connection,{accelerated:action!=='original',video:action==='video'||action.endsWith('-video'),preferred,copy})
         .catch(()=>{if(connection===generation)state('sendError');});
     }
     if(connection===generation)state('online');
@@ -568,6 +620,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     activate();
   }
   function dropTransport(){
+    cancelDelivery();
     lastLinks=[];online=false;
     generation++;
     serial++;
@@ -846,7 +899,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     const plain=!!voice&&!images.length&&!msg.attachments?.length&&!quoted;
     if(plain){
       let action=voiceCommand(text);
-      if(!action&&priorQuestion&&now()<priorQuestion.until&&acceptsCall(text))action=priorQuestion.action;
+      if(!action&&priorQuestion&&now()<priorQuestion.until&&acceptsCall(text))
+        return handleCall(msg,priorQuestion.action,version,connection,{copy:priorQuestion.copy});
       if(!action&&cancelsInvite(text)&&['opening','ready'].includes(voice.phase))action='end';
       if(action)return handleCall(msg,action,version,connection);
     }
@@ -923,7 +977,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
         response=await converse(web.caption??text,ctx,()=>connection===generation&&!fault);
         if(connection!==generation)return;
         const call=ctx.callSkill&&decision(text,response);
-        if(call)return handleCall(msg,call.video?'video':'invite',version,connection,call.confirm);
+        if(call)return handleCall(msg,call.video?'video':'invite',version,connection,
+          {confirm:call.confirm,question:response.question,copy:invitationCopy(response.callCopy)});
       }
       // A model suggestion is never enough on its own. Only the local plan
       // made from the current owner's text can enable search.

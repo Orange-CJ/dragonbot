@@ -5,8 +5,7 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {persona} from '../chat/persona.mjs';
 import {voicePersona} from './voice-settings.mjs';
 import {adjustGain,nativeOutput,voiceDirection} from './native-voice.mjs';
-import {liveInput,liveInputBudget,estimatedInput,callPair as clean,safeCallText as safe} from './live-context.mjs';
-import {privacyCheck,privateRequest} from './live-interruption.mjs';
+import {liveInput,liveInputBudget,estimatedInput,spokenPair,safeCallText as safe} from './live-context.mjs';
 import {customKey} from '../../web/call/avatar-options.js';
 
 export const voiceModel='gpt-live-1.2';
@@ -73,10 +72,10 @@ export function liveSession(context={},localMode=false,{avatarMode,customAvatar,
 }
 
 // Transcripts are overlapping timed fragments, not finished turns. Never
-// record audio. Only retain complete pairs if the caller explicitly opts in.
+// record audio. Only retain complete pairs when the call memory switch is on.
 export function transcriptLedger({remember=true}={}){
   const fragments=[],ids=new Set();
-  let chars=0,privateCall=false,veto=privacyCheck();
+  let chars=0;
   function append(e){
     if(!['session.input_transcript.delta','session.output_transcript.delta'].includes(e?.type)||
        typeof e.delta!=='string'||!e.delta||!Number.isFinite(e.start_ms)||!Number.isFinite(e.end_ms)||
@@ -84,10 +83,9 @@ export function transcriptLedger({remember=true}={}){
     if(e.event_id)ids.add(e.event_id);
     fragments.push({user:e.type==='session.input_transcript.delta',at:e.start_ms,end:e.end_ms,text:e.delta,id:e.event_id});
     chars+=e.delta.length;
-    if(remember&&e.type==='session.input_transcript.delta'&&veto(e.delta))privateCall=true;
     // Keep all deltas for an opted-in native call. Otherwise the ledger is
     // just a rolling window for live delegation, never a second transcript.
-    if(remember&&!privateCall)return;
+    if(remember)return;
     let remove=0;
     while(chars>32000||fragments.length-remove>6000){
       const first=fragments[remove++];
@@ -121,7 +119,7 @@ export function transcriptLedger({remember=true}={}){
     for(let i=0;i<list.length-1;i++){
       if(!list[i].user||list[i+1].user)continue;
       const pair={user:list[i].text,assistant:list[i+1].text};
-      if(clean(pair))out.push(pair);
+      if(spokenPair(pair))out.push(pair);
     }
     return out;
   }
@@ -131,11 +129,8 @@ export function transcriptLedger({remember=true}={}){
     if(end<0||!safe(list[end].text)||list[end].text.length>1300)return null;
     return {question:list[end].text,history:pairs(list.slice(0,end)).slice(-4)};
   },resume(){
-    if(!remember||privateCall)return [];
-    const list=groups();
-    if(list.some(g=>g.user&&privateRequest(g.text)))return [];
-    return pairs(list);
-  },clear(){fragments.length=0;ids.clear();chars=0;privateCall=false;veto=privacyCheck();}};
+    return remember?pairs(groups()):[];
+  },clear(){fragments.length=0;ids.clear();chars=0;}};
 }
 
 // In the Irodori path Live handles the microphone and the WebRTC camera.
@@ -208,7 +203,7 @@ async function rejectedField(response){
     /too (?:many|long|large)|max(?:imum)?[_ ](?:length|tokens|items)|exceed|token[_ ]limit|context_length|too_many_input/i.test(reason)?'history':false;
 }
 
-export async function connectLive({key,sdp,context,signal,delegate,onClosed,remember=false,hybrid=null,getConversion,fetcher=fetch,Socket=WebSocket,topicQuietMs=6000,topicIdeas=false,avatarMode,customAvatar=false,reactions=false,specials=[],cueRules}){
+export async function connectLive({key,sdp,context,signal,delegate,onClosed,remember=false,hybrid=null,getConversion,nativeSubtitles,fetcher=fetch,Socket=WebSocket,topicQuietMs=6000,topicIdeas=false,avatarMode,customAvatar=false,reactions=false,specials=[],cueRules}){
   if(!key||signal.aborted)throw new Error('unavailable');
   const direct=hybrid?.kind==='live-ja'||hybrid?.kind==='live-zh';
   const headers={Authorization:'Bearer '+key};
@@ -247,10 +242,6 @@ export async function connectLive({key,sdp,context,signal,delegate,onClosed,reme
   if(typeof session?.id!=='string'||!session.id||!transport?.sdp)throw new Error('live invalid');
   const endpoint='wss://api.openai.com/v1/live/sessions/'+encodeURIComponent(session.id)+'/attach';
   const ledger=transcriptLedger({remember:remember&&!hybrid}),jobs=new Set();
-  // Even after local playback stops, the closing handshake can carry a
-  // final input fragment. Honour a veto before discarding those packets.
-  const veto=privacyCheck();
-  let declined=false;
   let ws,done=false,closing=false,closeTimeout,closingSent=false,attempts=0,jobRunning=false;
   let lastSpoken=-Infinity,delegatedThrough=-Infinity;
   let resolveReady,rejectReady;
@@ -262,7 +253,7 @@ export async function connectLive({key,sdp,context,signal,delegate,onClosed,reme
     signal.removeEventListener('abort',close);
     clearTimeout(closeTimeout);
     rejectReady(new Error('live closed'));
-    const turns=graceful&&remember&&!declined?(hybrid?hybrid.resume():ledger.resume()):[];
+    const turns=graceful&&remember?(hybrid?hybrid.resume():ledger.resume()):[];
     ledger.clear();
     if(ws?.readyState===1)ws.close();else ws?.terminate();
     onClosed({graceful,turns});
@@ -323,8 +314,9 @@ export async function connectLive({key,sdp,context,signal,delegate,onClosed,reme
       // caller's microphone. The relay sends one selected source at a time.
       if(e.type==='session.closed')return finish(true);
       const conversion=getConversion?.();
-      if(conversion&&alive()){
-        if(e.type==='session.output_audio.delta'){
+      const receiver=conversion??nativeSubtitles;
+      if(receiver&&alive()){
+        if(conversion&&e.type==='session.output_audio.delta'){
           if(localGain&&typeof e.delta==='string'&&e.delta.length<=128000){
             const pcm=Buffer.from(e.delta,'base64');
             if(pcm.length%2)return;
@@ -332,11 +324,10 @@ export async function connectLive({key,sdp,context,signal,delegate,onClosed,reme
           }
           return conversion.audio(e);
         }
-        if(e.type==='session.output_transcript.delta')conversion.output(e);
-        if(e.type==='session.input_transcript.delta')conversion.input(e);
+        if(e.type==='session.output_transcript.delta')receiver.output(e);
+        if(e.type==='session.input_transcript.delta')receiver.input(e);
       }
       if(hybrid){
-        if(remember&&e.type==='session.input_transcript.delta'&&typeof e.delta==='string'&&veto(e.delta))declined=true;
         if(!alive())return;
         if(e.type==='session.input_transcript.delta'){
           const heard=hybrid.listen(e);

@@ -1,3 +1,22 @@
+import {defaultModel} from '../companion.mjs';
+
+// Only explicit choices use a dedicated OpenAI transport. Existing profiles
+// keep their previous route, including compatible chat endpoints.
+const translators=Object.freeze({
+  'gpt-6-luna':{name:'GPT-6 Luna',hint:'出字幕快，费用较低。'},
+  'gpt-6.1-terra':{name:'GPT-6.1 Terra',hint:'人称容易翻反时可以试试，速度稍慢。'},
+  'gpt-6.3-astra':{name:'GPT-6.3 Astra',hint:'适合复杂语境，耗时和费用较高。'}
+});
+export const officialTranslator=id=>typeof id==='string'&&Object.hasOwn(translators,id);
+export function automaticTranslator(profile){
+  return profile.protocol==='openai'&&[defaultModel,'gpt-6-luna'].includes(profile.model)?'gpt-6-luna':null;
+}
+export function captionMenu(profile){
+  const id=automaticTranslator(profile);
+  const hint=id?'当前使用 GPT-6 Luna，出字幕快，费用较低。':'跟随聊天模型，仅参考最近两轮和本轮对话。';
+  return [{id:'auto',name:'自动',hint},...Object.entries(translators).map(([id,info])=>({id,...info}))];
+}
+
 // Personal voice files, paths and hashes stay on the PC.
 export const callRanges=Object.freeze({
   callMinutes:Object.freeze({min:1,max:60}),
@@ -8,7 +27,7 @@ export const callRanges=Object.freeze({
 });
 export const defaults=Object.freeze({
   callMinutes:15,inviteMinutes:5,topicsEnabled:true,topicIdeas:false,topicQuiet:6,topicInterval:30,topicCooldown:30,
-  callSound:'ja',ttsZh:'iro',ttsJa:'iro'
+  callSound:'ja',captionModel:'auto',ttsZh:'iro',ttsJa:'iro'
 });
 export const defaultInviteMs=defaults.inviteMinutes*60000;
 export const maxInviteMs=callRanges.inviteMinutes.max*60000;
@@ -29,6 +48,7 @@ export function acceptsCallOption(name,value,voices=[]){
     const {min,max}=callRanges[name];
     return Number.isSafeInteger(value)&&value>=min&&value<=max;
   }
+  if(name==='captionModel')return value==='auto'||officialTranslator(value);
   if(name==='callSound')return ['ja','zh','native','vc'].includes(value);
   if(name==='topicsEnabled'||name==='topicIdeas')return typeof value==='boolean';
   if(name==='ttsZh'||name==='ttsJa')

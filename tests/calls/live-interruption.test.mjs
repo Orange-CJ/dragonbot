@@ -28,7 +28,7 @@ test('overlap ignores noise, fillers, laughter, and echoed Japanese without crea
 });
 
 test('a clear stop bypasses minimum duration, including across fragments',()=>{
-  for(const word of ['等一下','暂停','别说了','停！','请你先停下','等等','先听我说','打住','不对','先等会儿','Stop!','ちょっと待って','不用说了','别保存']){
+  for(const word of ['等一下','暂停','别说了','停！','请你先停下','等等','先听我说','打住','不对','先等会儿','Stop!','ちょっと待って','不用说了']){
     const g=speechGate();assert.ok(g.push(fragment(1,word),playing),word);
   }
   const g=speechGate();
@@ -116,14 +116,15 @@ for(const direct of [true,false]){
     const x=await read('speak');begin(x);done(x);
     assert.equal(c.resume().length,1);assert.equal(c.resume()[0].user,'我来告诉你另外一件事');
   });
-  test(label+' a privacy veto still discards call memory while the assistant speaks',async t=>{
+  test(label+' a short split phrase cannot force a cut or erase remembered turns',async t=>{
     const {c,start,read,begin,done}=setup(t,direct),m=await start();done(m);
     assert.equal(c.resume().length,1);
     c.listen(fragment(5,'还有其他事情吗？'));if(direct)c.output(fragment(6,'ないね。'));
     const n=await read('speak');begin(n);
     c.listen(fragment(8,'别'));c.listen(fragment(9,'保'));c.listen(fragment(10,'存'));
-    assert.deepEqual(c.resume(),[]);
-    assert.equal(c.control({action:'played',id:n.id}),false);
+    assert.equal(c.resume().length,1);
+    assert.equal(c.control({action:'played',id:n.id}),true);
+    assert.equal(c.resume().length,2);
   });
 }
 

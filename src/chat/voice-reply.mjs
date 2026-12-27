@@ -20,12 +20,12 @@ export function voiceLine(reply,language='ja'){
   return {text:ja.trim(),tone:['quiet','tease','bright','soft'].includes(tone)?tone:'warm'};
 }
 
-// Only the selected QQ speaker stays resident. A call has first claim
-// on the GPU, even while an invitation is still being prepared.
+// A companion has one resident QQ speaker. Calls pause QQ synthesis, but
+// the matching local voice can keep its weights and captured CUDA graphs.
 const desktopSpeech=options=>openSpeech({...options,waveGreeting:true});
 export function createVoiceReplies({upload,speech=desktopSpeech,available=canSpeak,
   onPhase=()=>{},prepareMs=45000}){
-  let worker,selected,selectedLanguage='ja',job,trial,paused=false,phase='off';
+  let worker,loaded=false,lease,selected,selectedLanguage='ja',job,trial,paused=false,phase='off';
   const ready=new Map();
   function supports(id,language='ja'){
     if(!id||!['ja','zh'].includes(language))return false;
@@ -40,19 +40,31 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=canSpe
   }
   function release(){
     job?.abort();
-    worker?.close();
-    worker=null;
+    // A settings change can retire the speaker for QQ, but the live call
+    // keeps its own snapshot until it releases the borrowed worker.
+    if(!lease)worker?.close();
+    worker=null;loaded=false;
+  }
+  function resident(){
+    if(worker&&!worker.closed)return worker;
+    loaded=false;
+    const active=worker=speech({language:selectedLanguage,voiceId:selected,accelerated:true});
+    active.ready.then(()=>{
+      if(active!==worker)return;
+      loaded=true;
+      if(!paused)publish('ready');
+    },()=>{
+      if(active!==worker)return;
+      active.close();worker=null;
+      if(!paused)publish('failed');
+    });
+    return active;
   }
   function warm(){
-    if(!selected||paused||trial||worker&&!worker.closed)return;
-    publish('loading');
+    if(!selected||paused||trial)return;
     try{
-      const active=worker=speech({language:selectedLanguage,voiceId:selected,accelerated:true});
-      active.ready.then(()=>{
-        if(active===worker)publish('ready');
-      },()=>{
-        if(active===worker){active.close();worker=null;publish('failed');}
-      });
+      resident();
+      publish(loaded?'ready':'loading');
     }catch{worker=null;publish('failed');}
   }
   function select(id,language='ja'){
@@ -64,15 +76,46 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=canSpe
     else warm();
   }
   function call(active){
+    if(paused===active)return;
     paused=active;
     if(active){
       cancelAudition(false);
-      release();
+      job?.abort();
       if(selected)publish('paused');
     }else{
-      // The call emits its terminal state just before releasing its worker.
+      lease?.close();
       queueMicrotask(warm);
     }
+  }
+  // Native Live needs no local worker. For a local choice, either borrow the
+  // resident speaker or free the GPU before starting a different engine/RVC.
+  function borrow({language,voiceId,accelerated,signal}){
+    if(!paused||!selected)return;
+    if(lease)throw Error('speech in use');
+    if(language!==selectedLanguage||voiceId!==selected||!accelerated){
+      release();
+      return;
+    }
+    signal.throwIfAborted();
+    const active=resident(),scope=new AbortController();
+    function close(){
+      if(scope.signal.aborted)return;
+      signal.removeEventListener('abort',close);
+      lease=null;
+      scope.abort();
+      if(worker!==active)active.close();
+    }
+    signal.addEventListener('abort',close,{once:true});
+    return lease={
+      ready:active.ready,close,get closed(){return scope.signal.aborted||active.closed;},
+      async speak(text,tone,cancel){
+        const stop=cancel?AbortSignal.any([scope.signal,cancel]):scope.signal;
+        stop.throwIfAborted();
+        const clip=await active.speak(text,tone,stop);
+        stop.throwIfAborted();
+        return clip;
+      }
+    };
   }
   // This path reads only the fixed local warm-up greeting. There is no
   // free-form input, QQ destination, upload, recording or model API call.
@@ -133,5 +176,6 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=canSpe
       job=null;
     }
   }
-  return {supports,select,prepare,call,audition,cancelAudition,refresh(){ready.clear();},get phase(){return phase;},close(){cancelAudition(false);select(null);}};
+  return {supports,select,prepare,call,borrow,audition,cancelAudition,refresh(){ready.clear();},get phase(){return phase;},
+    close(){cancelAudition(false);lease?.close();select(null);}};
 }

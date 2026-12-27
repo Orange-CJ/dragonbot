@@ -2,12 +2,13 @@ import {randomUUID} from 'node:crypto';
 import {sessionBudget} from './call-options.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
 import {voiceFeed,mandarinLine} from './live-hybrid.mjs';
-import {speechGate,privacyCheck} from './live-interruption.mjs';
+import {speechGate} from './live-interruption.mjs';
+import {createCaptionContext} from './caption-context.mjs';
 import {sensitive,restorable} from '../memory/memory.mjs';
 
 const textOK=(s,max)=>typeof s==='string'&&s.trim().length&&s.length<=max&&
   !/[\x00-\x1f<>\[\]\\]|https?:|trycloudflare\.com|data:(?:image|audio)/i.test(s)&&!sensitive(s);
-const paired=p=>textOK(p.user,1350)&&textOK(p.assistant,9200)&&restorable(p);
+const paired=p=>textOK(p.user,1350)&&textOK(p.assistant,9200)&&restorable(p,'call');
 const kana=/[ぁ-んァ-ヿ]/u;
 const spoken=/[\p{L}\p{N}]/u;
 const finalMark=/[。！？!?]|[.](?=\s|$)/u;
@@ -35,11 +36,13 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
   const maxSegments=sessionBudget(250,duration);
   if(!['ja','zh'].includes(language))throw new Error('unsupported language');
   const chinese=language==='zh';
+  const captions=chinese?null:createCaptionContext();
+  let captionTurn;
   const feed=voiceFeed(waitMs),seen=new Set(),history=[],queue=[],gate=speechGate(language);
   // Track fragment boundaries alongside the pending text. Local TTS can be
   // multiple utterances behind Live, including two phrases in one delta.
   const spans=[];
-  let ended=false,started=false,privateCall=false,veto=privacyCheck(),latestInput=-1,lastOutput=-1;
+  let ended=false,started=false,latestInput=-1,lastOutput=-1;
   let request='',pending='',timer,playTimeout,rendering=null,shown=null,continuation=null;
   let epoch=new AbortController(),minute=Date.now(),count=0,total=0;
   function accept(e,side){
@@ -53,12 +56,13 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
   }
   function stopPending(){
     clearTimeout(timer);clearTimeout(playTimeout);
+    captionTurn=undefined;
     epoch.abort();pending='';spans.length=queue.length=0;shown=null;continuation=null;
   }
   function stop(){
     if(ended)return;
-    ended=true;stopPending();gate.clear();request='';veto=null;seen.clear();
-    feed.close();voice.close();
+    ended=true;stopPending();gate.clear();request='';seen.clear();
+    captions?.close();feed.close();voice.close();
     signal.removeEventListener('abort',stop);
   }
   signal.addEventListener('abort',stop,{once:true});
@@ -70,7 +74,6 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
   }
   function listen(e){
     if(!accept(e,'in')||e.end_ms<latestInput||!e.delta.trim())return;
-    if(veto(e.delta)){privateCall=true;history.length=0;continuation=null;}
     const busy=!!(pending||queue.length||rendering&&!rendering.signal.aborted);
     const next=gate.push(e,{busy,voiceText:queue[0]?.line||queue[0]?.raw||pending});
     if(next)return acceptSpeech(next);
@@ -96,7 +99,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     if(!accept(e,'out')||e.end_ms<latestInput||e.end_ms<lastOutput-400)return;
     if(e.start_ms-lastOutput>(splitWord()?1500:950)){
       if(pending)flush();
-      continuation=null;
+      continuation=null;captionTurn=undefined;
     }
     // A new Live sentence can arrive while the previous local clip is
     // still playing. Keep both in order when the caller asked a short question.
@@ -157,8 +160,9 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     }
     // The second sentence often carries the answer. Group only contiguous
     // speech after an explicit question, and only commit acknowledged clips.
-    if(user)continuation=remember&&!privateCall?{pair:null}:null;
-    queue.push({id:randomUUID(),user,raw,cues:cues.slice(-24),turn:continuation,end:latestInput,signal:epoch.signal});
+    if(user)continuation=remember?{pair:null}:null;
+    if(captions&&(user||!captionTurn))captionTurn=captions.begin(user);
+    queue.push({id:randomUUID(),user,raw,cues:cues.slice(-24),turn:continuation,captionTurn,end:latestInput,signal:epoch.signal});
     pump();
   }
   function caption(job){
@@ -179,7 +183,11 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     const needJapanese=!kana.test(raw);
     const translated=(async()=>{
       if(signal.aborted)return;
-      const r=await translate?.(raw,{signal,needJapanese});
+      // One clip can be rendering ahead of playback. Include the preceding
+      // clause in this reply only, without committing an unheard clip.
+      const head=queue[0];
+      const prefix=head&&head!==job&&job.captionTurn&&head.captionTurn===job.captionTurn?head.line||head.raw:'';
+      const r=await translate?.(raw,{signal,needJapanese,...captions.forTranslation(job.captionTurn,prefix)});
       if(signal.aborted)return;
       if(textOK(r?.out,240)){job.zh=r.out.trim();caption(job);}
       if(needJapanese&&textOK(r?.ja,110))job.line=r.ja.trim();
@@ -226,7 +234,8 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     clearTimeout(playTimeout);queue.shift();
     if(d.action==='played'&&first.began){
       gate.rememberVoice(first.line);
-      if(remember&&!privateCall&&first.turn){
+      captions?.append(first.captionTurn,first.line);
+      if(remember&&first.turn){
         const answer=first.zh||first.line,prior=first.turn.pair;
         if(first.user){
           const pair={user:first.user,assistant:answer};
@@ -250,7 +259,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     pump();return true;
   }
   function resume(){
-    if(!remember||privateCall)return [];
+    if(!remember)return [];
     return history.filter(paired).map(p=>({...p}));
   }
   return {kind:chinese?'live-zh':'live-ja',start,listen,output,control,poll:feed.poll,stop,resume,

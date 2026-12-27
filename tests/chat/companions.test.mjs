@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {parseCompanion,profileDir,contextPolicy,defaultModel,officialEndpoint,endpointOf,installCompanion} from '../../src/companion.mjs';
 import {configureProvider,createProvider,listModels} from '../../src/chat/provider.mjs';
 import {limits,threshold} from '../../src/memory/context.mjs';
-import {answer,liveCaption} from '../../src/chat/model.mjs';
+import {answer,liveCaption,composeInvite} from '../../src/chat/model.mjs';
 import {introduction,persona} from '../../src/chat/persona.mjs';
 import {liveSession} from '../../src/calls/live-model.mjs';
 import {voiceCommand} from '../../src/calls/call-skill.mjs';
@@ -117,6 +117,18 @@ test('structured response negotiation falls back once, stays scoped to one clien
   assert.equal(tries,1);
 });
 
+test('plain compatible model copy is a greeting only, never authorization to call',async()=>{
+  for(const protocol of ['chat','responses']){
+    const send=createProvider(parseCompanion({...second,protocol}),'',async()=>{
+      const plain='<think>不发送</think>嗯，来聊聊吧。';
+      return protocol==='chat'?choice(plain):Response.json({output_text:plain});
+    });
+    const invite=await send(null,{...sample,text:{format:{...format,name:'call_invite'}}});
+    assert.deepEqual(JSON.parse(resultText(invite)),{callCopy:{greeting:'嗯，来聊聊吧。',waiting:''}});
+    assert.deepEqual(JSON.parse(resultText(await send(null,sample))),{out:'嗯，来聊聊吧。'});
+  }
+});
+
 test('listModels contacts only the configured catalog with its own credential and no history',async()=>{
   const ids=await listModels(second,'',async(url,opts)=>{
     assert.equal(url,'http://127.0.0.1:11434/v1/models');
@@ -166,16 +178,47 @@ test('one bridge applies its own identity to chat, call skill, voices and the tw
   let count=0;
   t.mock.method(globalThis,'fetch',async(url,opts)=>{
     const body=JSON.parse(opts.body);
+    if(url==='https://api.openai.com/v1/responses'){
+      assert.equal(opts.headers.Authorization,'Bearer private-a');
+      assert.equal(body.model,'gpt-6.1-terra');assert.equal(body.store,false);
+      assert.doesNotMatch(opts.body,/custom-only|小岛上的猫|原图/);
+      assert.equal(body.text.format.name,'live_caption');
+      assert.equal(body.prompt_cache_options.mode,'explicit');
+      return Response.json({status:'completed',output:[{type:'message',content:[{text:JSON.stringify({out:'明天见。'})}]}]});
+    }
     assert.equal(opts.headers.Authorization,'Bearer custom-only');
     assert.equal(body.model,second.model);
+    if(body.response_format.json_schema.name==='call_invite'){
+      assert.equal(body.messages.length,2);
+      assert.match(body.messages[0].content,/小满.*\n.*小岛上的猫/);
+      assert.match(body.messages[1].content,/视频电话/);
+      assert.doesNotMatch(opts.body,/银龙|龙娘|Astra|天文台|靠窗|private-a|trycloudflare|callIntent/);
+      return choice(JSON.stringify({callCopy:{greeting:'给你看我捡的贝壳。',waiting:'我先从沙滩上爬起来。'}}));
+    }
+    if(body.response_format.json_schema.schema.properties.callIntent){
+      assert.match(body.messages[0].content,/接通 小满/);
+      assert.doesNotMatch(opts.body,/银龙|龙娘|Astra|天文台|靠窗|private-a/);
+      return choice(JSON.stringify({out:'',callIntent:'video',callCopy:{greeting:'让我看看你家的猫。',waiting:''}}));
+    }
     if(count++===0){
       assert.match(opts.body,/小满/);
       assert.doesNotMatch(opts.body,/银龙|龙娘|private-a/);
       return choice('嗨');
     }
+    assert.doesNotMatch(opts.body,/仅限本机旧话|prompt_cache|原图/);
+    assert.deepEqual(JSON.parse(body.messages.at(-1).content).recent,
+      [{user:'谁来了？',assistant:'妹。'},{user:'她来了吗？',assistant:'まだだよ。'}]);
     return choice(JSON.stringify({out:'好呀'}));
   });
   assert.equal((await answer('private-a',[],'你好',{callSupport:true,voiceSupport:true})).out,'嗨');
-  assert.equal((await liveCaption('private-a','いいよ',{vcSubtitle:true})).out,'好呀');
+  const direct=await composeInvite('private-a',{video:true});
+  assert.equal(direct.callCopy.greeting,'给你看我捡的贝壳。');assert.equal(direct.tokens,26);
+  const natural=await answer('private-a',[],'我家猫又在拆家，想开个镜头让你瞧瞧',{callSupport:true,callSkill:true});
+  assert.equal(natural.callCopy.greeting,'让我看看你家的猫。');
+  assert.equal((await liveCaption('private-a','また明日。',{captionModel:'gpt-6.1-terra'})).out,'明天见。');
+  assert.equal((await liveCaption('private-a','いいよ',{vcSubtitle:true,captionPrefix:3,captionContext:{
+    recent:[{user:'仅限本机旧话',assistant:'前文'}, {user:'谁来了？',assistant:'妹。'},{user:'她来了吗？',assistant:'まだだよ。'}],
+    current:{user:'我去接她吧？',assistant:'',frame:'原图'}
+  }})).out,'好呀');
   assert.equal(count,2);
 });

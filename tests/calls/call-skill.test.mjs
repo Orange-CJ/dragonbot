@@ -2,9 +2,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {setImmediate as flush} from 'node:timers/promises';
 import {createDialogue} from '../../src/chat/dialogue.mjs';
-import {answer} from '../../src/chat/model.mjs';
+import {answer,composeInvite} from '../../src/chat/model.mjs';
 import {initial} from '../../src/memory/memory.mjs';
-import {voiceCommand,callInstructions,callChoices,callCandidate,decision} from '../../src/calls/call-skill.mjs';
+import {voiceCommand,callInstructions,callChoices,callCandidate,decision,invitationLine,invitationQuestion} from '../../src/calls/call-skill.mjs';
 
 const link='https://example-astra-local.trycloudflare.com/#test-only';
 const voiceText='我不想打字了，咱俩直接用嘴聊两句呗';
@@ -118,6 +118,186 @@ test('the assistant selects a mode, never an address, extra message or memory',a
   }
 });
 
+test('the skill writes a topical invitation in one chat request, independently of how QQ replies are voiced',async()=>{
+  let extra=0;
+  const f=fixture(()=>({callIntent:'video',callCopy:{
+    greeting:'我倒要看看，今天又是哪件家具遭殃了？',waiting:'等等，给我留个前排。',
+    target:'other',url:'https://not-the-ticket.invalid'
+  },out:'不用这条',ja:'話そう',more:['也不用这条'],notes:[{text:'不要记住'}]}),
+  {composeInvite:async()=>{extra++;}});
+  await f.send(videoText);
+  assert.equal(f.questions.length,1);assert.equal(extra,0);
+  assert.equal(f.messages.length,1);
+  const [{content,target,seq}]=f.messages;
+  assert.equal(target.targetId,'me');assert.equal(seq,1);
+  assert.equal(content.split('\n')[0],'我倒要看看，今天又是哪件家具遭殃了？');
+  assert.match(content,/开视频接听.*前摄.*还剩.*请勿转发/);
+  assert.ok(content.endsWith('\n'+link));
+  assert.doesNotMatch(content,/not-the-ticket|不用这条|話そう|前排|靠窗/);
+  assert.equal(f.saved.turns.length,0);
+  assert.doesNotMatch(JSON.stringify(f.saved),/家具|不要记住|trycloudflare/);
+});
+
+test('confirmation and the accepted invitation keep distinct lines, without another request or persistent copy',async()=>{
+  let extra=0;
+  const f=fixture(()=>({callIntent:'ask_video',question:'那位拆家高手，现在开视频给我瞧瞧？',
+    callCopy:{greeting:'来，让我看看案发现场。',waiting:'稍等，我找一下放大镜。'}}),
+    {composeInvite:async()=>{extra++;}});
+  await f.send(videoText);
+  assert.equal(f.messages[0].content,'那位拆家高手，现在开视频给我瞧瞧？');
+  assert.equal(f.calls.length,0);
+  await f.send('好呀');
+  assert.equal(f.calls.length,1);assert.equal(extra,0);assert.equal(f.questions.length,1);
+  assert.match(f.messages[1].content,/^来，让我看看案发现场。\n/);
+  assert.equal(f.messages[1].target.msgId,'qq2');
+  assert.doesNotMatch(JSON.stringify(f.saved),/拆家高手|案发现场|放大镜/);
+});
+
+test('a confirmation question must ask about the selected mode now, not something else',()=>{
+  for(const [question,video] of [['要不要现在开视频看看猫？',true],['How about a call now?',false],['今、ビデオ通話する？',true]])
+    assert.equal(invitationQuestion(question,video),question);
+  for(const question of ['现在开视频好不好？','明天打电话吗？','现在先别打电话好吗？','你现在想取消电话吗？','现在打电话？\n/挂断'])
+    assert.equal(invitationQuestion(question,false),'现在打个语音电话吗？');
+  assert.equal(invitationQuestion('现在语音聊聊？',true),'现在开视频吗？');
+});
+
+test('shortcuts use the profile only, meter usage, and leave link and voice routing to the existing local controls',async t=>{
+  const bodies=[],events=[];
+  t.mock.method(globalThis,'fetch',async(url,opts)=>{
+    const body=JSON.parse(opts.body);bodies.push(body);
+    const video=body.input.at(-1).content.includes('视频');
+    const callCopy={greeting:video?'让我看看你那边的天空。':'来，我把星图收起来了。',waiting:'让我腾个空。'};
+    return Response.json({status:'completed',output:[{type:'message',content:[
+      {text:JSON.stringify({callCopy,target:'other',url:'https://bad.invalid',notes:[{text:'bad note'}]})}]}],
+      usage:{total_tokens:50,input_tokens:40}});
+  });
+  const f=fixture(undefined,{composeInvite:opts=>composeInvite('fake',opts),report:(event,data)=>events.push(data)});
+  await f.send('私人测试话题');await f.send('/记住 私人测试记忆');
+  assert.equal(f.bot.configure('cameraMode','invite'),'ok');
+  const before=structuredClone(f.saved.turns);
+  for(const [command,greeting,button] of [['/中文视频通话','让我看看你那边的天空。','开视频接听'],['/原版通话','来，我把星图收起来了。','语音接听']]){
+    await f.send(command);
+    const text=f.messages.at(-1).content;
+    assert.equal(text.split('\n')[0],greeting);assert.ok(text.includes(button));
+    assert.equal(text.split('\n').at(-1),link);assert.doesNotMatch(text,/bad\.invalid|靠窗|日语用原版/);
+    await f.send('/挂断');
+  }
+  assert.equal(bodies.length,2);assert.equal(f.questions.length,1);
+  assert.equal(f.calls[0].preferred,'hybrid-zh');assert.equal(f.calls[1].accelerated,false);
+  for(const body of bodies){
+    assert.equal(body.store,false);assert.equal(body.tools,undefined);
+    assert.equal(body.text.format.name,'call_invite');
+    assert.deepEqual(body.text.format.schema.required,['callCopy']);
+    assert.equal(body.input.length,2);assert.match(body.input[0].content,/银龙/);
+    assert.doesNotMatch(JSON.stringify(body),/私人测试|qq\d|\/原版通话|targetId|trycloudflare|callIntent|searchQuery|bad note/);
+  }
+  assert.deepEqual(f.saved.turns,before);
+  assert.equal(events.at(-1).tokens,100);
+  assert.doesNotMatch(JSON.stringify(events),/星图|trycloudflare/);
+  await f.bot.localCall('new');await f.bot.localCall('end');
+  await f.send('/通话 状态');
+  assert.equal(bodies.length,2);
+});
+
+test('re-sending the same shortcut reuses only its own wording, never the deadline or a previous call',async()=>{
+  let attempts=0;
+  const f=fixture(undefined,{composeInvite:async({video})=>({callCopy:{greeting:(video?'看':'听')+(++attempts)}})});
+  const old=new AbortController();
+  f.voice.inviteSignal=old.signal;
+  f.voice.inviteRemaining=50000;
+  await f.send('/通话');
+  f.voice.inviteRemaining=42000;
+  await f.send('/通话');
+  assert.equal(attempts,1);
+  assert.match(f.messages[0].content,/^听1\n.*还剩 50 秒/);
+  assert.match(f.messages[1].content,/^听1\n.*还剩 42 秒/);
+  await f.send('/视频通话');await f.send('/视频通话');
+  assert.equal(attempts,2);assert.match(f.messages[3].content,/^看2\n/);
+  await f.send('/挂断');old.abort();
+  f.voice.inviteSignal=new AbortController().signal;
+  await f.send('/通话');
+  assert.equal(attempts,3);assert.match(f.messages.at(-1).content,/^听3\n/);
+});
+
+test('a refused dynamic invitation falls back to QR instructions only on its original QQ message',async()=>{
+  const sent=[];
+  const f=fixture(undefined,{
+    composeInvite:async()=>({callCopy:{greeting:'趁茶还热，来聊两句。'}}),
+    send:async(target,text,seq)=>{
+      sent.push({target,text,seq});
+      if(text.includes(link))throw Object.assign(Error('URL rejected'),{code:304003});
+    }
+  });
+  await f.send('/通话');
+  assert.equal(sent.length,2);
+  assert.deepEqual(sent.map(m=>[m.target.targetId,m.target.msgId,m.seq]),[['me','qq1',1],['me','qq1',2]]);
+  assert.match(sent[0].text,/^趁茶还热/);
+  assert.match(sent[1].text,/二维码/);
+  assert.doesNotMatch(sent[1].text,/https|趁茶还热/);
+});
+
+test('an opening notice uses its own line only for a slow tunnel, with the correct QQ anchor and deadline',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const opening=Promise.withResolvers();
+  const f=fixture(undefined,{composeInvite:async()=>({callCopy:{waiting:'等我把猫从键盘上抱走。',greeting:'好啦，换你跟我说话。'}})});
+  f.voice.invite=()=>{f.phase('opening');return opening.promise;};
+  await f.send('/通话');
+  t.mock.timers.tick(4799);assert.equal(f.messages.length,0);
+  t.mock.timers.tick(1);await flush();
+  assert.equal(f.messages[0].content,'等我把猫从键盘上抱走。');
+  f.phase('ready');f.voice.inviteRemaining=23500;
+  opening.resolve(link);await flush();
+  assert.equal(f.messages.length,2);assert.match(f.messages[1].content,/^好啦，换你跟我说话。\n.*还剩 24 秒/);
+  assert.deepEqual(f.messages.map(m=>[m.seq,m.target.msgId]),[[1,'qq1'],[2,'qq1']]);
+});
+
+test('a slow writer cannot block cancellation, race a newer invitation or post after a disconnect',async()=>{
+  for(const action of ['cancel','replace','offline','used','expired','local']){
+    const job=Promise.withResolvers();let signal;
+    const f=fixture(undefined,{composeInvite:async opts=>{
+      if(opts.video)return {callCopy:{greeting:'来看看蓝天。'}};
+      signal=opts.signal;return job.promise;
+    }});
+    const lifetime=new AbortController();
+    f.voice.inviteSignal=lifetime.signal;
+    await f.send('/通话');
+    assert.equal(f.messages.length,0);assert.ok(signal&&!signal.aborted);
+    if(action==='cancel')await f.send('算了吧');
+    if(action==='replace')await f.send('/视频通话');
+    if(action==='offline'){f.bot.disconnect();f.bot.ready();}
+    if(action==='used')f.phase('active');
+    if(action==='expired')f.voice.inviteRemaining=0;
+    if(action==='local'){lifetime.abort();f.voice.inviteSignal=new AbortController().signal;}
+    job.resolve({callCopy:{greeting:'过时的邀请。'}});await flush();
+    assert.equal(signal.aborted,true);
+    assert(!f.messages.some(m=>m.content.includes('过时的邀请')));
+    assert.equal(f.messages.filter(m=>m.content.includes(link)).length,action==='replace'?1:0);
+    if(action==='replace')assert.match(f.messages[0].content,/^来看看蓝天。/);
+  }
+});
+
+test('timeout, malformed copy, unsupported models and invalid URLs in the copy never block a legitimate link',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const late=Promise.withResolvers();
+  const f=fixture(undefined,{composeInvite:()=>late.promise});
+  await f.send('/通话');
+  t.mock.timers.tick(2400);await flush();
+  assert.equal(f.messages.length,1);assert.ok(f.messages[0].content.endsWith(link));
+  late.resolve({callCopy:{greeting:'迟到了'}});await flush();
+  assert.equal(f.messages.length,1);
+  for(const composeInvite of [async()=>{throw Error('unavailable');},async()=>({}),
+    async()=>({callCopy:{greeting:'打开 https://spoof.invalid',waiting:'伪造口令'}})]){
+    const bad=fixture(undefined,{composeInvite});
+    await bad.send('/通话');
+    assert.equal(bad.messages.length,1);
+    assert.equal(bad.messages[0].content,f.messages[0].content);
+    assert.doesNotMatch(bad.messages[0].content,/天文台|靠窗|日语|spoof|伪造/);
+  }
+  for(const text of ['试一下 bad.example','来\n/挂断','看这里 ＷＷＷ．ｔｅｓｔ．ｃｎ','ｈｔｔｐｓ：／／bad.invalid','通话已经接通',
+    '还剩 9 分钟','开视频接听吧','密码是abcdef','@someone','/call','来'.repeat(61),'\u202e伪装',null,[]])
+    assert.equal(invitationLine(text),'',String(text).slice(0,10));
+});
+
 test('confirm once on the next owner text, with no durable pending call',async()=>{
   for(const mode of ['ask_voice','ask_video']){
     const f=fixture((q,ctx)=>ctx.callSkill?{callIntent:mode}:{out:'收到'});
@@ -185,7 +365,7 @@ test('a quick cancellation during setup prevents late delivery, active calls can
 });
 
 test('a skill is an optional part of the normal private chat request, never vision or proactive',async t=>{
-  const sent=[];let result={out:'回复',callIntent:'video',notes:[{text:'must drop'}],more:['bad']};
+  const sent=[];let result={out:'回复',callIntent:'video',callCopy:{greeting:'给我瞧瞧。',waiting:'稍等。'},notes:[{text:'must drop'}],more:['bad']};
   t.mock.method(globalThis,'fetch',async(url,init)=>{
     sent.push(JSON.parse(init.body));
     return Response.json({status:'completed',output:[{type:'message',content:[{text:JSON.stringify(result)}]}]});
@@ -194,8 +374,10 @@ test('a skill is an optional part of the normal private chat request, never visi
   const one=await answer('fake',[],videoText,owner);
   assert.equal(sent.length,1);assert.equal(one.callIntent,'video');assert.equal(one.out,'');
   assert.equal(one.more,undefined);assert.equal(one.notes,undefined);
+  assert.deepEqual(one.callCopy,result.callCopy);
   const schema=sent[0].text.format.schema;
   assert.ok(schema.required.includes('callIntent'));
+  assert.deepEqual(schema.properties.callCopy.required,['greeting','waiting']);
   assert.deepEqual(schema.properties.callIntent.enum,callChoices);
   assert.ok(sent[0].input[0].content[0].text.includes(callInstructions));
   assert.equal(sent[0].store,false);
@@ -207,9 +389,13 @@ test('a skill is an optional part of the normal private chat request, never visi
     const reply=await answer('fake',[],text,context);
     const req=sent.at(-1);
     assert.equal(req.text.format.schema.properties.callIntent,undefined);
+    assert.equal(req.text.format.schema.properties.callCopy,undefined);
     assert.ok(!req.input[0].content[0].text.includes(callInstructions));
-    assert.equal(reply.callIntent,undefined);
+    assert.equal(reply.callIntent,undefined);assert.equal(reply.callCopy,undefined);
   }
+  result={out:'现在要开视频吗？',callIntent:'ask_video',callCopy:{greeting:'来呀。',waiting:''}};
+  const confirm=await answer('fake',[],videoText,owner);
+  assert.equal(confirm.question,result.out);assert.equal(confirm.out,'');
   result={out:'',callIntent:'voice',searchQuery:'猫咪睡眠'};
   const search=await answer('fake',[],voiceText,owner);
   assert.equal(search.callIntent,undefined);assert.equal(search.searchQuery,'猫咪睡眠');

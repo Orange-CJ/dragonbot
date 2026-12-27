@@ -35,7 +35,7 @@ const audio=m=>m&&['wav','mp3'].includes(m.fmt)&&Number.isFinite(m.duration)&&m.
   typeof m.sound==='string'&&m.sound.length>=100&&m.sound.length<3300000;
 const shape=m=>({sound:m.sound,fmt:m.fmt,duration:m.duration,accelerated:m.accelerated===true});
 
-// A single process owns this call's weights. No HTTP server, dynamic paths or
+// Each process owns one engine and one reference. No HTTP server, dynamic paths or
 // persistent audio files. One running inference and at most one pending job.
 export function openSpeech({signal,accelerated=true,language='ja',voiceId='iro',waveGreeting=false}={}){
   const reference=referenceFor(voiceId);

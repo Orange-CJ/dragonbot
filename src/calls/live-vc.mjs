@@ -3,6 +3,7 @@
 import {WebSocketServer} from 'ws';
 import {sessionBudget} from './call-options.mjs';
 import {sensitive} from '../memory/memory.mjs';
+import {captionSideLimit,createCaptionContext} from './caption-context.mjs';
 
 const bytesPerMs=48,frameBytes=bytesPerMs*40;
 export function reflectedAudio(feed,{tailMs=94,original=false}={}){
@@ -90,13 +91,15 @@ function needsTranslation(text){
 // sound, replace a newer turn, or retransmit a replayed speech fragment.
 export function liveSubtitles({send,translate,signal,settle=1450,duration}){
   const maxCaptions=sessionBudget(300,duration);
+  const captions=createCaptionContext();
+  let turn,caller='',callerStart=Infinity;
   let group=0,pending='',last=-1,lastUser=-1,timer,minute=Date.now(),count=0,total=0;
   let rows=[],running=0,ended=false,segment=0;
   const ids=new Set();
   // Send a stable phrase ID so the call page can update translations in
   // place, even after a long reply has left the short translation window.
   function paint(row){
-    if(ended||signal.aborted)return;
+    if(ended||signal.aborted||!send)return;
     const text=row.zh||row.source;
     if(text)send({type:'subtitle',group,segment:row.id,text,revision:!!row.zh});
   }
@@ -107,18 +110,38 @@ export function liveSubtitles({send,translate,signal,settle=1450,duration}){
     const row=rows.at(-1);
     if(!row||row.done)return;
     row.done=true;
+    // Snapshot before dispatch. The next speaker may already have taken a
+    // turn by the time a pending translator runs. Keep Chinese originals too.
     if(Date.now()-minute>60000){minute=Date.now();count=0}
-    if(!translate||running>=3||raw.length>110||sensitive(raw)||!needsTranslation(raw))return;
-    if(++count>36||++total>maxCaptions)return;
-    running++;
-    Promise.resolve().then(()=>translate(raw,{signal,needJapanese:false,vcSubtitle:true})).then(r=>{
+    const receiver=send;
+    const eligible=receiver&&translate&&running<3&&raw.length<=110&&!sensitive(raw)&&needsTranslation(raw)&&
+      count<36&&total<maxCaptions;
+    const context=eligible?captions.forTranslation(turn):null;
+    captions.append(turn,raw);
+    if(!eligible)return;
+    count++;total++;running++;
+    Promise.resolve().then(()=>ended||signal.aborted||send!==receiver?null:translate(raw,{
+      signal,needJapanese:false,vcSubtitle:true,...context
+    })).then(r=>{
       if(ended||signal.aborted||!rows.includes(row)||typeof r?.out!=='string'||!r.out.trim()||r.out.length>240||sensitive(r.out))return;
       row.zh=r.out.trim();paint(row);
     }).catch(()=>{}).finally(()=>running--);
   }
   function input(e){
-    if(Number.isFinite(e?.end_ms)&&typeof e.delta==='string'&&/[\p{L}\p{N}]/u.test(e.delta))
-      lastUser=Math.max(lastUser,e.end_ms);
+    if(ended||signal.aborted||!Number.isFinite(e?.end_ms)||e.end_ms<lastUser||
+       typeof e.delta!=='string'||!e.delta)return;
+    const key=e.event_id?'in:'+e.event_id:null;
+    if(key&&ids.has(key))return;
+    if(key){ids.add(key);if(ids.size>1024)ids.delete(ids.values().next().value);}
+    const speech=/[\p{L}\p{N}]/u.test(e.delta);
+    if(speech&&(!caller||lastUser<=last||e.start_ms-lastUser>3200)){
+      caller='';callerStart=Number.isFinite(e.start_ms)?e.start_ms:e.end_ms;
+    }
+    if(speech||caller){
+      // Keep an over-limit sentinel. Never ship a truncated secret.
+      if(caller.length<=captionSideLimit)caller+=e.delta.slice(0,captionSideLimit+1-caller.length);
+    }
+    if(speech)lastUser=e.end_ms;
   }
   function output(e){
     if(ended||signal.aborted||!Number.isFinite(e?.end_ms)||!Number.isFinite(e.start_ms)||e.end_ms<last-300||
@@ -126,8 +149,13 @@ export function liveSubtitles({send,translate,signal,settle=1450,duration}){
     const key=e.event_id||[e.start_ms,e.end_ms,e.delta].join(':');
     if(ids.has(key))return;
     ids.add(key);if(ids.size>1024)ids.delete(ids.values().next().value);
-    if(last<0||e.start_ms-last>1700||(lastUser>last&&(e.start_ms>=lastUser||e.start_ms-last>=700))){
+    // Live can begin replying just before the caller's final syllable ends.
+    // Only advance on an overlapping fragment that reaches that boundary.
+    const followsCaller=lastUser>last&&(e.start_ms>=lastUser||e.start_ms-last>=700||
+      (e.start_ms>=callerStart&&e.end_ms>=lastUser));
+    if(last<0||e.start_ms-last>1700||followsCaller){
       clearTimeout(timer);pending='';rows=[];group++;
+      turn=captions.begin(lastUser>last?caller:'');caller='';callerStart=Infinity;
     }
     last=Math.max(last,e.end_ms);
     if(!pending){
@@ -143,12 +171,27 @@ export function liveSubtitles({send,translate,signal,settle=1450,duration}){
     if(boundary||long)flush();
     else timer=setTimeout(flush,/\d\.\s*$/.test(pending)?Math.min(settle,450):settle);
   }
-  return {input,output,close(){ended=true;clearTimeout(timer);rows=[];ids.clear();pending=''}};
+  // Keep original turns across RVC warm-up, disconnects and re-attachment.
+  // Without a receiver, neither translate nor send any previous captions.
+  function setSender(next){
+    if(ended||send===next)return;
+    send=undefined;
+    if(pending)flush();
+    if(rows.length){rows=[];group++;}
+    send=next;
+  }
+  function close(){
+    ended=true;clearTimeout(timer);rows=[];ids.clear();pending=caller='';turn=undefined;
+    send=undefined;
+    captions.close();signal.removeEventListener('abort',close);
+  }
+  if(signal.aborted)close();else signal.addEventListener('abort',close,{once:true});
+  return {input,output,setSender,close};
 }
 
 // One authenticated receiver per call. The relay uses the existing ephemeral
 // ECDH/AES-GCM box. Neither the capability nor PCM is placed in a URL.
-export function conversionSession({server,origin,authorize,voice,box,translate,signal,onFailure,duration,original=false}){
+export function conversionSession({server,origin,authorize,voice,box,captions,signal,onFailure,original=false}){
   const relay=new WebSocketServer({noServer:true,clientTracking:true,perMessageDeflate:false,maxPayload:160});
   const host=new URL(origin).host;
   let client,seq=0,ended=false,pending=0,serial=Promise.resolve(),firstMedia=false,watch;
@@ -172,7 +215,7 @@ export function conversionSession({server,origin,authorize,voice,box,translate,s
     }).catch(fail).finally(()=>pending--);
   }
   const audio=reflectedAudio((pcm,reset,final,dry)=>voice.feed(pcm,reset,final,dry),{original});
-  const cc=liveSubtitles({send,translate,signal,duration});
+  captions.setSender(send);
   function upgrade(req,socket,head){
     if(ended||signal.aborted||req.url!=='/vc'||req.headers.origin!==origin||req.headers.host!==host||
        (origin.startsWith('https:')&&req.headers['x-forwarded-proto']!=='https')||
@@ -202,7 +245,7 @@ export function conversionSession({server,origin,authorize,voice,box,translate,s
   }
   function close(){
     if(ended)return;
-    ended=true;clearTimeout(watch);cc.close();audio.close();
+    ended=true;clearTimeout(watch);captions.setSender(undefined);audio.close();
     signal.removeEventListener('abort',close);
     server.off('upgrade',upgrade);
     for(const peer of relay.clients)if(peer.readyState!==2)peer.terminate();
@@ -211,9 +254,9 @@ export function conversionSession({server,origin,authorize,voice,box,translate,s
   signal.addEventListener('abort',close,{once:true});
   server.on('upgrade',upgrade);
   voice.listen((pcm,dry)=>{firstMedia=true;clearTimeout(watch);send({type:'pcm',pcm,...(dry?{original:true}:{})})},fail);
-  return {audio:audio.audio,input:cc.input,
+  return {audio:audio.audio,input:captions.input,
     output(e){
-      cc.output(e);
+      captions.output(e);
       if(!firstMedia&&!watch){watch=setTimeout(fail,6000);watch.unref()}
     },close};
 }

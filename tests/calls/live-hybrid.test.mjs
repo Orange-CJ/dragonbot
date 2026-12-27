@@ -122,7 +122,7 @@ test('a later fragment aborts generation and cancellation discards late synthesi
   b.start();b.listen(fragment(4,'有东西吗'));await after('rendering');
   ac.abort();done(audio);await flush();assert.equal(await b.poll(-1),null);
 });
-test('opt-out keeps short call continuity in RAM only, spoken privacy veto covers earlier pairs',async t=>{
+test('the initial memory switch controls all hybrid turns independently of speech',async t=>{
   for(const remember of [false,true]){
     const {c,next,input}=setup(t,{remember});
     c.start();c.listen(fragment(1,'第一问'));confirm(c,(await next('speak')).id);
@@ -130,7 +130,7 @@ test('opt-out keeps short call continuity in RAM only, spoken privacy veto cover
     c.listen(fragment(2,'第二问'));confirm(c,(await next('speak')).id);
     assert.equal(input[1].history.length,1);
     c.listen(fragment(3,'不要'));c.listen(fragment(4,'保存这通电话。'));
-    assert.deepEqual(c.resume(),[]);c.stop();
+    assert.equal(c.resume().length,remember?2:0);c.stop();
   }
 });
 test('skips, slash commands and private links cannot start a lookup or become a remembered reply',async t=>{
@@ -206,7 +206,7 @@ test('missing or failed frame falls back to audio, without reusing a prior image
   assert.equal(await read,null);
 });
 
-test('a final caller veto during shutdown cancels the local playback memory',async()=>{
+test('a final transcript during shutdown cannot change the call memory setting',async()=>{
   let socket,closed;
   class Socket extends EventEmitter{
     constructor(){super();socket=this;this.readyState=1;queueMicrotask(()=>this.emit('open'));}
@@ -219,7 +219,7 @@ test('a final caller veto during shutdown cancels the local playback memory',asy
     fetcher:async()=>({ok:true,json:async()=>({session:{id:'s'},transport:{sdp:'answer'}})})});
   socket.frame(fragment(1,'这通电话别'));ac.abort();call.close();
   socket.frame(fragment(2,'记了'));socket.frame({type:'session.closed'});
-  assert.deepEqual(closed,{graceful:true,turns:[]});
+  assert.deepEqual(closed,{graceful:true,turns:[{user:'之前的发言',assistant:'之前的回答'}]});
 });
 test('Live receives only the listener settings, its output and delegated tasks are muted',async()=>{
   let socket,settings,got=0,closed,delegated=0;

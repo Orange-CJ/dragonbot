@@ -24,7 +24,7 @@ export function exportMemory(data,req,policy,instance,generation){
   }
   for(const t of data.turns){
     if(!text(t?.user)||!text(t?.assistant)||!restorable(t)){skipped++;continue;}
-    turns.push({user:t.user,assistant:t.assistant});
+    turns.push({user:t.user,assistant:t.assistant,...(t.source==='call'?{source:'call'}:{})});
   }
   if(data.digest){
     const {text:value,turns:length}=data.digest;

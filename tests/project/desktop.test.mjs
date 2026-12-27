@@ -4,7 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {projectRoot} from '../../src/paths.mjs';
-import {callRanges} from '../../src/calls/call-options.mjs';
+import {callRanges,captionMenu} from '../../src/calls/call-options.mjs';
 
 test('The Windows launcher stays portable across spaces and non-ASCII installation paths', () => {
   const launcher = readFileSync(join(projectRoot, '启动 DragonBot.cmd'), 'utf8');
@@ -284,4 +284,72 @@ Write-Output 'models-ok'
     const out=spawnSync('powershell.exe',['-NoProfile','-NoLogo','-NonInteractive','-STA','-Command',check],
       {cwd:projectRoot,windowsHide:true,timeout:25000,encoding:'utf8'});
     assert.equal(out.status,0,out.stderr);assert.match(out.stdout,/models-ok/);
+  });
+
+test('WPF saves the caption model separately from TTS and refreshes its hint per companion',
+  {skip:process.platform!=='win32'},()=>{
+    const check=String.raw`
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName PresentationFramework
+$markup=[IO.File]::ReadAllText((Resolve-Path 'desktop/panel.xaml').Path)
+$window=[Windows.Markup.XamlReader]::Parse($markup)
+foreach($node in ([xml]$markup).SelectNodes('//*[@Name]')){
+    $n=$node.GetAttribute('Name')
+    Set-Variable -Name "ui$n" -Value $window.FindName($n)
+}
+$tokens=$problems=$null
+$ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'desktop/panel.ps1').Path,[ref]$tokens,[ref]$problems)
+if($problems){throw $problems[0].Message}
+$helpers='Add-CallChoice','Set-CallChoices','Set-RvcChoices','Sync-CallOptions','Get-EditorValue','Send-Preference','Reset-PendingPreferences'
+foreach($part in $ast.EndBlock.Statements){
+    if(($part -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $part.Name -in $helpers) -or
+       ($part -is [System.Management.Automation.Language.AssignmentStatementAst] -and $part.Left.Extent.Text -in '$script:ttsPickers','$script:callPickers','$script:rvcPickers','$script:allCallPickers') -or
+       ($part -is [System.Management.Automation.Language.ForEachStatementAst] -and $part.Condition.Extent.Text -eq '$script:allCallPickers' -and $part.Extent.Text.Contains('Add_SelectionChanged'))){
+        . ([scriptblock]::Create($part.Extent.Text))
+    }
+}
+function Set-Available {}
+function Show-Feedback {}
+function Update-RvcHint {}
+function Sync-QQVoicePicker {}
+function Update-QQVoiceHint {}
+function Get-NativeName {}
+function Sync-NativePicker {}
+function Stop-VoiceSample {throw 'translator must not interrupt a voice preview'}
+function Flush-Ui {
+    [void]$window.Dispatcher.Invoke([Windows.Threading.DispatcherPriority]::Background,[Action]{})
+}
+$script:worker=@{StandardInput=[IO.StringWriter]::new()}
+$script:connected=$script:hasReport=$true
+$script:stats=@{captionModel='auto';topicsEnabled=$false;ttsJa='iro'}
+$script:queuedPreferences=@{}
+$menu=@{captionModels=('${JSON.stringify(captionMenu({protocol:'openai',model:'gpt-6-luna'}))}'|ConvertFrom-Json);voices=@(@{id='iro';name='Iro';language='ja';sha256=('a'*64)})}
+Set-CallChoices $menu
+Flush-Ui
+if($uiCaptionModel.Items.Count -ne 4 -or $uiCaptionModel.SelectedItem.Tag -cne 'auto' -or $uiCaptionModelHint.Text -notmatch 'Luna'){throw 'missing default or hint'}
+if($uiTtsJa.Items.Count -ne 1 -or $uiTtsZh.Items.Count -or $script:worker.StandardInput.ToString()){throw 'mixed voice choices or spontaneous change'}
+$uiCaptionModel.SelectedIndex=2
+Flush-Ui
+$command=ConvertFrom-Json $script:worker.StandardInput.ToString()
+if($command.type -cne 'preference' -or $command.name -cne 'captionModel' -or $command.value -cne 'gpt-6.1-terra'){throw 'wrong preference'}
+if(!$uiCaptionModelHint.Text -or $uiCaptionModelHint.Text -ne $uiCaptionModel.SelectedItem.ToolTip){throw 'stale selection hint'}
+[void]$script:worker.StandardInput.GetStringBuilder().Clear()
+Set-CallChoices $menu
+if($uiCaptionModel.SelectedItem.Tag -ne $command.value){throw 'pending selection reset'}
+Reset-PendingPreferences
+$script:stats.captionModel=$command.value
+Sync-CallOptions
+if($uiCaptionModel.SelectedIndex -ne 2 -or $uiTtsJa.SelectedItem.Tag -ne 'iro'){throw 'wrong restored translator or voice'}
+$script:stats.captionModel='auto'
+$menu.captionModels='${JSON.stringify(captionMenu({protocol:'compatible',model:'local'}))}'|ConvertFrom-Json
+Set-CallChoices $menu
+Flush-Ui
+if($uiCaptionModel.SelectedIndex -ne 0 -or $uiCaptionModelHint.Text -ne $menu.captionModels[0].hint -or $uiCaptionModelHint.Text -match 'Luna'){throw 'stale companion'}
+if($script:worker.StandardInput.ToString()){throw 'menu refresh must not send a preference'}
+$window.Close()
+Write-Output 'captions-ok'
+`;
+    const out=spawnSync('powershell.exe',['-NoProfile','-NoLogo','-NonInteractive','-STA','-EncodedCommand',Buffer.from(check,'utf16le').toString('base64')],
+      {cwd:projectRoot,windowsHide:true,timeout:25000,encoding:'utf8'});
+    assert.equal(out.status,0,out.stderr);assert.match(out.stdout,/captions-ok/);
   });

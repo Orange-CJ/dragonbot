@@ -56,9 +56,10 @@ function hobbyNote(input){
 }
 export const noteKey=s=>compact(s).normalize('NFKC').replace(/[。.!]+$/u,'')
   .replace(/^(?:用户|我)(?=(?:最近|平时|一直|很|最|特别|喜欢|不喜欢|这阵子|这段时间))/u,'');
-export function learn(data,input,result,ms,selected=[]){
+export function learn(data,input,result,ms,selected=[],channel='qq'){
   const source=compact(input);
-  if(declineStorage.test(source)||noNote.test(source)||retracted.test(source)||sensitive(input))return 0;
+  if(channel!=='call'&&(declineStorage.test(source)||noNote.test(source)))return 0;
+  if(retracted.test(source)||sensitive(input))return 0;
   const remove=new Set();
   const added=[];
   const candidates=Array.isArray(result.notes)?result.notes.slice(0,2):[];
@@ -137,10 +138,14 @@ export function command(data,text,ms,clear){
 // Keep complete, eligible exchanges until a successful token-based summary.
 // The same finalised turns are checked repeatedly during atomic vault writes.
 const approved=new WeakMap();
-export function restorable(turn){
+// The call page already captured the memory choice. Remember the source in
+// the encrypted history so QQ text opt-outs do not re-filter calls on restart.
+export function restorable(turn,channel=turn?.source){
   if(!turn||typeof turn.user!=='string'||typeof turn.assistant!=='string'||
       !turn.user||!turn.assistant||turn.user.length>6400||turn.assistant.length>9200)return false;
-  if(declineStorage.test(turn.user))return false;
+  if(channel==='call'){
+    if(sensitive(turn.user)||sensitive(turn.assistant))return false;
+  }else if(declineStorage.test(turn.user))return false;
   return [turn.user,turn.assistant].every(s=>!looksSecret(s)&&
     !/data:image\/|https?:\/\/(?:multimedia\.nt\.qq\.com(?:\.cn)?|[a-z0-9.-]+\.qpic\.cn)\//i.test(s));
 }
@@ -149,11 +154,11 @@ export function savedTurns(turns=[]){
   const saved=[];
   for(const turn of turns){
     const prior=approved.get(turn);
-    if(prior&&prior.user===turn.user&&prior.assistant===turn.assistant){
+    if(prior&&prior.user===turn.user&&prior.assistant===turn.assistant&&prior.source===turn.source){
       saved.push(prior);continue;
     }
     if(restorable(turn)){
-      const item=Object.freeze({user:turn.user,assistant:turn.assistant});
+      const item=Object.freeze({user:turn.user,assistant:turn.assistant,...(turn.source==='call'?{source:'call'}:{})});
       approved.set(turn,item);
       saved.push(item);
     }

@@ -75,7 +75,7 @@ test('Mandarin starts with a full clause, pre-renders the next and remembers onl
   assert.equal(second.zh,'我替你盯着。');assert.equal(c.resume()[0].assistant,m.zh);
   ack(c,second);assert.deepEqual(c.resume(),[{user:'帮我盯着',assistant:m.zh+second.zh}]);
   assert.equal(translations.length,0);
-  c.listen(fragment(6,'刚才的别记'));assert.deepEqual(c.resume(),[]);
+  c.listen(fragment(6,'刚才的别记'));assert.deepEqual(c.resume(),[{user:'帮我盯着',assistant:m.zh+second.zh}]);
 });
 
 test('local Chinese normalizes punctuation for the chosen voice and preserves numbers',()=>{

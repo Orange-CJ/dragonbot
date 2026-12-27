@@ -348,6 +348,29 @@ test('memory export is local, read-only, defaults to counts and round-trips the 
   assert.deepEqual(target.saved().digest,{...doc.digest,passes:1});
   assert.deepEqual(target.saved().callSummary,seed.callSummary);
 });
+test('call origin survives editing, exporting and importing without exempting QQ or sensitive data',t=>{
+  const seed=initial(time);
+  seed.turns=[{user:'我忘记关摄像头了。',assistant:'我刚看见了。',source:'call'},
+    {user:'路上冷吗？',assistant:'有点。'}];
+  const s=setup(seed);
+  const pair={user:'别忘记带相机。',assistant:'我还要带三脚架。'};
+  const edit=s.change(s.list('turns'),'save','1',pair);
+  assert.equal(edit.result,'ok');
+  assert.equal(s.change(edit,'save','2',{...pair,source:'call'}).result,'invalid');
+  assert.equal(s.change(edit,'save','1',{...pair,user:'我的手机号是 138 0000 0000'}).result,'invalid');
+  const snap=s.bot.editMemory(previewRequest);
+  const exported=s.bot.editMemory(saveRequest(snap.revision,['turns']));
+  const doc=JSON.parse(Buffer.from(exported.payload,'base64'));
+  const rows=[{...pair,source:'call'},seed.turns[1]];
+  assert.deepEqual(doc.turns,rows);
+  doc.turns.push({user:'保密，这次别记。',assistant:'好的。'},
+    {user:'我的手机号是 138 0000 0000',assistant:'收到。',source:'call'});
+  const request=fixture(t,doc),target=setup(initial(time));
+  const staged=target.bot.editMemory(request);
+  assert.equal(staged.result,'preview');
+  assert.equal(target.bot.editMemory({...request,action:'apply',revision:staged.revision}).result,'ok');
+  assert.deepEqual(target.saved().turns,rows);
+});
 test('export rejects unconfirmed, stale, cross-profile and unsupported selections; no payload on failure',()=>{
   const a=setup(),b=setup();
   const snap=a.bot.editMemory(previewRequest);

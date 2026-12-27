@@ -1,4 +1,4 @@
-"""One-call offline voice worker. Stdout is a private protocol pipe, never a log."""
+"""Offline voice worker for a single reference. Stdout is a private protocol pipe, never a log."""
 from pathlib import Path
 from dataclasses import replace
 import sys, os, json, io, time, contextlib, base64, subprocess, re, math

@@ -59,7 +59,12 @@ function normalizeReply(text,format){
   }catch{}
   // Plain conversation is useful on small models without structured outputs.
   // Never turn prose into a command, a memory write, or a public comment.
-  if(['chat_reply','picture_reply'].includes(format.name)&&!/^[\[{<]/.test(text))return JSON.stringify({out:text});
+  if(!/^[\[{<]/.test(text)){
+    if(['chat_reply','picture_reply'].includes(format.name))return JSON.stringify({out:text});
+    // A direct call has already been authorized. A plain response can
+    // supply its greeting only, subject to the same QQ copy checks.
+    if(format.name==='call_invite')return JSON.stringify({callCopy:{greeting:text,waiting:''}});
+  }
   return text;
 }
 function fromChat(result,format){
@@ -93,7 +98,8 @@ export function createProvider(profile,customKey='',fetcher=(...args)=>fetch(...
     const format=payload.text?.format;
     const send=async minimal=>{
       let body;
-      if(standard)body={model,...(count?{}:{store:false}),reasoning:{effort:'low'},...payload};
+      if(standard||official&&model==='gpt-6-luna'&&payload.model===model&&format?.name==='live_caption')
+        body={model,...(count?{}:{store:false}),reasoning:{effort:'low'},...payload};
       else{
         const {prompt_cache_options,reasoning,model:ignored,...rest}=payload;
         const input=portableInput(payload.input);

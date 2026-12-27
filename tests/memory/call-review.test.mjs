@@ -20,6 +20,8 @@ const pair=(user,assistant='知道啦。')=>({user,assistant});
 const turns=[pair('我做的望远镜叫栗子号。'),pair('改一下，最喜欢喝桂花乌龙了。'),
   pair('咱俩把那张月亮叫作月球煎饼吧。','再糊就翻面。'),
   ...Array.from({length:12},(_,i)=>pair('调焦第'+i+'次')),pair('明天再问问我拍到月亮没有。')];
+const fromCall=t=>({...t,source:'call'});
+const persisted=turns.map(fromCall);
 const profile=()=>({...initial(at),webMode:'manual',notes:[
   {text:'最喜欢喝冰美式',pinned:false},{text:'固定称呼小林',pinned:true}]});
 const note=(turn,text,quote,replace=0,kind='fact')=>({turn,text,quote,replace,kind});
@@ -71,7 +73,7 @@ test('all consented exchanges survive restart, latest recap is distinct from the
   const x=setup({storage});
   await x.finish();
   assert.equal(x.requests.length,1);
-  assert.deepEqual(x.requests[0].turns,turns);
+  assert.deepEqual(x.requests[0].turns,persisted);
   assert.doesNotMatch(JSON.stringify(x.requests[0]),/以前的 QQ 消息|以前聊过相机/);
   assert.equal(x.messages.length,0);
   assert.doesNotMatch(JSON.stringify(x.reports),/栗子号|桂花乌龙|月球煎饼|调焦/);
@@ -79,7 +81,7 @@ test('all consented exchanges survive restart, latest recap is distinct from the
   assert.equal(readFileSync(join(dir,readdirSync(dir)[0])).includes(Buffer.from('栗子号')),false);
   const saved=x.read();
   assert.deepEqual(saved.digest,digest);
-  assert.deepEqual(saved.turns.slice(1),turns);
+  assert.deepEqual(saved.turns.slice(1),persisted);
   assert.deepEqual(saved.pendingCalls,[]);
   assert.deepEqual(saved.callSummary,{text:outcome().summary,turns:16,at});
   assert.deepEqual(saved.notes.map(n=>n.text),['固定称呼小林',...outcome().notes.map(n=>n.text)]);
@@ -115,31 +117,48 @@ test('raw context is available while analysis is stalled, even across token comp
     summarize:async(_prior,part)=>{parts.push(...part);return {summary:'压缩了通话开头。'};}});
   const done=x.finish();
   const request=await started.promise;
-  assert.deepEqual(request.turns,turns);
-  assert.deepEqual(x.read().turns,turns);
+  assert.deepEqual(request.turns,persisted);
+  assert.deepEqual(x.read().turns,persisted);
   assert.equal(x.read().pendingCalls.length,1);
   assert.doesNotMatch(JSON.stringify(x.read().pendingCalls),/栗子号/);
   await x.send('/摘要');
   assert.match(x.messages.at(-1),/正在整理/);
   await x.send('马上接着聊');
   assert.equal(x.queries.length,1);
-  assert.deepEqual([...parts,...x.read().turns.slice(0,-1)],turns);
+  assert.deepEqual([...parts,...x.read().turns.slice(0,-1)],persisted);
   work.resolve(outcome());await done;
   assert.equal(x.read().digest.turns,parts.length);
   assert.equal(x.read().turns.at(-1).user,'马上接着聊');
   assert.equal(x.read().callSummary.turns,16);
 });
 
-test('veto, private material and media are filtered before persistence or review',async()=>{
+test('spoken phrases cannot erase other turns or block a memory and follow-up across restart',async()=>{
+  const first='我忘记和你说了，我的猫叫月饼。',last='别忘记明天问我猫粮到了没有。';
+  const list=[first,'不要保存','这通电话别记','不要把它写入记忆','記録しないで','do not save this','这个名字要保密',last].map(s=>pair(s));
+  const storage=memoryStore();
+  const x=setup({storage,reviewCall:async p=>{
+    assert.deepEqual(p.turns,list.map(fromCall));
+    return {summary:'聊了月饼和猫粮。',notes:[note(1,'猫叫月饼','我的猫叫月饼')],
+      followUps:[{turn:list.length,quote:'明天问我猫粮到了没有',topic:'猫粮到货了吗',hours:24}]};
+  }});
+  await x.finish(list);x.bot.disconnect();
+  const y=setup({storage});
+  assert.deepEqual(y.read().turns,list.map(fromCall));
+  assert.equal(y.read().notes.at(-1).text,'猫叫月饼');
+  assert.equal(y.read().followUps[0].topic,'猫粮到货了吗');
+  assert.deepEqual((await y.hooks.readContext()).turns,list.map(fromCall));
+  await y.send('这个别记，我要去散步');
+  assert.deepEqual(y.read().turns,list.map(fromCall));
+  assert.equal(y.queries[0].history[0].content,first);
+  y.bot.disconnect();
+});
+
+test('sensitive material and media are filtered per turn before persistence or review',async()=>{
   const x=setup();
-  for(const veto of ['不要保存','这通电话别记','不要把它写入记忆','記録しないで','do not save this']){
-    await x.finish([...turns,pair(veto)]);
-  }
-  assert.deepEqual(x.read().turns,[]);assert.equal(x.requests.length,0);
   await x.finish([...turns,pair('验证码是 123456'),pair('不重要','https://example.org'),
     pair('data:image/jpeg;base64,raw'),pair('只有前半句',''),pair('含有音频','data:audio/wav;base64,raw'),
     {...pair('收到啦'),frame:'image',audio:'pcm'}]);
-  assert.deepEqual(x.read().turns,[...turns,pair('收到啦')]);
+  assert.deepEqual(x.read().turns,[...persisted,fromCall(pair('收到啦'))]);
   assert.deepEqual(x.requests[0].turns,x.read().turns);
   assert.equal(callTurns([null,{},pair('   ')]).length,0);
 });
@@ -186,7 +205,7 @@ test('the original exchange survives errors and reconnect never retries a comple
   for(const result of [null,{}, {...outcome(),summary:'https://example.net/private'}, {...outcome(),notes:null}]){
     const x=setup({reviewCall:async()=>{if(!result)throw new Error('offline');return result;}});
     await x.finish();
-    assert.deepEqual(x.read().turns,turns);
+    assert.deepEqual(x.read().turns,persisted);
     assert.deepEqual(x.read().notes,profile().notes);
     assert.equal(x.read().callSummary,null);assert.deepEqual(x.read().followUps,[]);
     await x.send('/摘要');
@@ -205,7 +224,7 @@ test('resume uses verified ranges only and an interrupted request gets one recov
   assert.ok(signal.aborted);
   const earlier=x.read();
   const y=setup({storage:x.storage});await flush();
-  assert.deepEqual(y.requests[0].turns,turns);
+  assert.deepEqual(y.requests[0].turns,persisted);
   assert.equal(y.read().pendingCalls.length,0);
   assert.equal(y.read().callSummary.turns,16);
   assert.equal(y.read().turns.at(-1).user,'刚聊完');
@@ -214,7 +233,7 @@ test('resume uses verified ranges only and an interrupted request gets one recov
   const ticket=earlier.pendingCalls[0];
   assert.deepEqual(recoverCall(ticket,[pair('来自 QQ'),...turns]),[]);
   assert.deepEqual(recoverCall(ticket,turns,{turns:1}),[]);
-  assert.deepEqual(recoverCall(callTicket(3,turns,at,true),turns,{turns:3}),turns);
+  assert.deepEqual(recoverCall(callTicket(3,turns,at,true),turns,{turns:3}),persisted);
   for(const damaged of [{...ticket,retried:true},{...ticket,signature:'mismatch'},null]){
     const z=setup({storage:memoryStore({...earlier,pendingCalls:[damaged]})});
     await flush();

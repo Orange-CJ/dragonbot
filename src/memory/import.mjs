@@ -51,6 +51,7 @@ export function mergeMemory(data,source,policy){
   for(const item of incoming){
     check(object(item));
     const turn={user:text(item.user,6400),assistant:text(item.assistant,9200)};
+    if(item.source==='call')turn.source='call';
     if(!restorable(turn)||sensitive(turn.user)||sensitive(turn.assistant)){counts.skipped++;continue;}
     const key=equalKey(turn);
     if(exchanges.has(key)){counts.duplicates++;continue;}

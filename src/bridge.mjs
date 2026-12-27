@@ -16,10 +16,10 @@ import {openReferenceLibrary} from './calls/voice-import.mjs';
 import {rvcCatalog,rvcMenu} from './calls/rvc-settings.mjs';
 import {canConvert} from './calls/live-vc-worker.mjs';
 import {hasModel} from './calls/live-speech.mjs';
-import {callRanges} from './calls/call-options.mjs';
+import {callRanges,captionMenu} from './calls/call-options.mjs';
 import { createDialogue } from './chat/dialogue.mjs';
 import { createExa } from './search/exa.mjs';
-import { answer,searchWeb,readExa,composeSearch,countInput,summarize,reviewCall,biliModel } from './chat/model.mjs';
+import { answer,searchWeb,readExa,composeSearch,composeInvite,countInput,summarize,reviewCall,biliModel } from './chat/model.mjs';
 import { sendQQ } from './chat/replies.mjs';
 import {createVoiceReplies} from './chat/voice-reply.mjs';
 import { readPictures } from './chat/vision.mjs';
@@ -117,18 +117,17 @@ function startProfile(login){
   const rvc=rvcCatalog();
   // Private one-time panel message. Never add the file catalog to call
   // context, status.json, model instructions or the phone API.
-  emit('callMenu',{ranges:callRanges,...menu,rvc:rvcMenu(rvc),engines:{ja:hasModel('ja'),zh:hasModel('zh')}});
+  emit('callMenu',{ranges:callRanges,...menu,captionModels:captionMenu(companion),rvc:rvcMenu(rvc),engines:{ja:hasModel('ja'),zh:hasModel('zh')}});
   voiceReplies=createVoiceReplies({upload:(target,clip)=>uploadQQVoice(bot,target,clip),
     onPhase:phase=>emit('qqSpeech',{phase})});
   const dialogue=createDialogue({bili,voiceReplies,rvc,canConvert,contextPolicy:contextPolicy(companion),ttsVoices:ttsOptions,voiceChanges,
     onNativeMenu:menu=>emit('nativeMenu',menu),
     owner:login?.userOpenid,recall,silverVoice:readSilver(folder),frostVoice:readFrost(folder),sugarVoice:readSugar(folder),
-    voiceFactory:!key?undefined:hooks=>calls=createCalls({key,...hooks,phoneRoute:()=>phone.route(),prewarm:true,
+    voiceFactory:!key?undefined:hooks=>calls=createCalls({key,...hooks,phoneRoute:()=>phone.route(),prewarm:true,residentSpeech:voiceReplies,
       companionName:companion.name,avatar:()=>loadAvatar(undefined,companion.avatar),
       ...(!companion.legacy?{artwork:()=>null}:{}),
       onStatus:(phase,url,local,expiresAt)=>{
-      if(phase==='opening'){native?.cancel();voiceReplies.call(true);}
-      if(['ended','expired','failed'].includes(phase))voiceReplies.call(false);
+      if(phase==='opening')native?.cancel();
       // Only the panel's private pipe receives the loopback capability.
       if(local?.desktop)emit('liveStatus',{phase,desktop:true,video:local.video,
         ...(local.portUnavailable?{portUnavailable:true}:{}),...(url?{localUrl:url,expiresAt}:{})});
@@ -153,6 +152,7 @@ function startProfile(login){
     search:(query,time,style)=>searchWeb(key,query,time,style),
     exa,readExa:(query,time,style,pages)=>readExa(key,query,time,style,pages),
     composeSearch:input=>composeSearch(key,input),
+    composeInvite:input=>composeInvite(key,input),
     publishSources:items=>emit('sources',{items}),report:emit
   });
   native=nativeStudio({key,dialogue,calling:()=>!!calls?.busy,

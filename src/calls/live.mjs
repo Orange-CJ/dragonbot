@@ -12,10 +12,11 @@ import {canSpeak,openSpeech} from './live-speech.mjs';
 import {conversation,exchange} from './live-hybrid.mjs';
 import {liveConversation} from './live-japanese.mjs';
 import {canConvert,openConverter} from './live-vc-worker.mjs';
-import {conversionSession} from './live-vc.mjs';
+import {conversionSession,liveSubtitles} from './live-vc.mjs';
 import {tunnel,verifyOrigin} from './live-tunnel.mjs';
 import {desktopPort as defaultDesktopPort,validFixedRoute} from './phone-tunnel.mjs';
 import {defaultDuration,defaultInviteMs,defaults,acceptsCallOption,topicPolicy} from './call-options.mjs';
+import {invitationLine} from './call-skill.mjs';
 
 const secret=()=>randomBytes(24).toString('hex');
 const valid=s=>typeof s==='string'&&/^[a-f0-9]{48}$/.test(s);
@@ -25,14 +26,13 @@ export const invitationMs=defaultInviteMs,callMs=defaultDuration;
 // A stable browser origin lets desktop calls reuse site permissions.
 // Each call still owns its own short-lived listener and one-time ticket.
 export const desktopCallPort=defaultDesktopPort;
-export const fallback='QQ 没让我贴通话链接。点电脑托盘里的星星，选「通话中心」，用手机相机扫一次性二维码。';
-export const inviteText=(url,accelerated=true,autoCamera=true,remaining=invitationMs)=>{
-  const hello=(accelerated?'喂，靠窗的位置给你留着呢。':'这次日语用原版，咱们慢慢聊。')+
-    (autoCamera?'点「开视频接听」后会先开前摄，随时能关。':'点「语音接听」就好，想开镜头也随你。');
+export const fallback='QQ 没能发出通话链接。打开电脑上的「通话中心」，用手机相机扫一次性二维码就能接听。';
+export const inviteText=(url,{greeting,autoCamera=true,remaining=invitationMs}={})=>{
+  const button=autoCamera?'开视频接听（默认前摄，随时可关）':'语音接听（可手动开镜头）';
   const seconds=Math.ceil(remaining/1000);
   const hours=Math.floor(seconds/3600),mins=Math.floor(seconds/60)%60;
   const left=hours===24?'1 天':[hours&&hours+' 小时',mins&&mins+' 分钟',seconds%60&&seconds%60+' 秒'].filter(Boolean).join(' ');
-  return hello+'链接还剩 '+left+'，别转发哦。\n'+url;
+  return [invitationLine(greeting),button+' · 还剩 '+left+' · 请勿转发',url].filter(Boolean).join('\n');
 };
 // Also cover a custom hostname, including a previously configured domain.
 export const hasCallLink=s=>/\b[a-z0-9-]+\.trycloudflare\.com\b|\/(?:#|%23)[a-f0-9]{48}/i.test(s);
@@ -117,7 +117,7 @@ export const cameraOn=(mode,video)=>mode==='on'||(mode==='invite'&&video===true)
 
 export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefault=()=>'off',onCommit=()=>{},onStatus=()=>{},delegate,translate,
   companionName,provider=connectLive,expose=tunnel,verify=verifyOrigin,phoneRoute=()=>null,now=Date.now,artwork=loadArtwork,avatar=loadAvatar,desktopPort=desktopCallPort,
-  available=canSpeak,speech=openSpeech,converterAvailable=canConvert,converter=openConverter,makeConversation=conversation,prewarm=false,
+  available=canSpeak,speech=openSpeech,residentSpeech,converterAvailable=canConvert,converter=openConverter,makeConversation=conversation,prewarm=false,
   inviteLifetime,maxDuration,callTuning=()=>defaults,conversionSettings=()=>undefined,previewVoice=()=>undefined,heartbeat=38000}){
   let current=null,lastAttempt=-Infinity;
   const active=c=>c===current&&!c.abort.signal.aborted;
@@ -135,6 +135,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     try{rvc=conversionSettings();}catch{rvc=null;}
     return {duration,waitMs,topics:topicPolicy(prefs,duration),checked:new Map(),
       rvc:rvc?{...rvc}:rvc,
+      captionModel:acceptsCallOption('captionModel',prefs.captionModel)?prefs.captionModel:defaults.captionModel,
       defaultSound:acceptsCallOption('callSound',prefs.callSound)?prefs.callSound:defaults.callSound,
       voices:{zh:prefs.ttsZh??'iro',ja:prefs.ttsJa??'iro'}};
   }
@@ -189,6 +190,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     c.abort.abort();
     c.conversion?.close();
     c.voice?.close();c.box=null;
+    residentSpeech?.call(false);
     c.socket?.close();
     c.transport?.stop();
     if(c.page&&!c.page.destroyed)c.page.end('{}');
@@ -218,8 +220,9 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     c.warm=c.warmFailed=c.graphReady=false;
     if(language==='native')return;
     try{
-      const worker=c.voice=language==='vc'?converter({signal:c.abort.signal,selection:c.rvc}):
-        speech({signal:c.abort.signal,accelerated:c.accelerated,language,voiceId:c.voices[language]});
+      const options={signal:c.abort.signal,accelerated:c.accelerated,language,voiceId:c.voices[language]};
+      const worker=c.voice=residentSpeech?.borrow(options)??(language==='vc'?
+        converter({signal:c.abort.signal,selection:c.rvc}):speech(options));
       worker.ready.then(audio=>{
         if(!active(c)||c.voice!==worker)return;
         c.warm=true;c.graphReady=audio?.accelerated===true;
@@ -237,8 +240,8 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
   }
   function attachConverter(c){
     const worker=c.voice;
-    c.conversion=conversionSession({server:c.server,origin:c.origin,duration:c.duration,
-      authorize:value=>active(c)&&equal(value,c.control),voice:worker,box:c.box,translate,signal:c.abort.signal,
+    c.conversion=conversionSession({server:c.server,origin:c.origin,captions:c.subtitles,
+      authorize:value=>active(c)&&equal(value,c.control),voice:worker,box:c.box,signal:c.abort.signal,
       onFailure:()=>{if(active(c)&&c.voice===worker)detachConverter(c)}});
   }
   // A native call can add RVC without redeeming another invitation, reading
@@ -362,6 +365,9 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       c.warmRevision=revision;
       prepare(c,language);
       if(language==='native')return end(res,200,{ready:true});
+      // A resident speaker's ready promise is already fulfilled. Report it
+      // on the first request instead of making the browser wait another poll.
+      await Promise.resolve();
       return end(res,200,{ready:!!c.warm,failed:!!(c.voice?.closed||c.warmFailed),requestedAcceleration:c.accelerated,accelerated:!!c.graphReady});
     }
     if(path==='/api/art')return end(res,c.art?200:204,c.art||'','image/jpeg');
@@ -392,19 +398,26 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       const context=await readContext();
       if(!active(c)||!context||res.destroyed)throw new Error('cancelled');
       c.nativeVoice=context.nativeVoice;
+      // The accepted invitation owns its translator, even when RVC is enabled
+      // later. A browser or a preference change cannot replace it mid-call.
+      const translateCaption=translate&&((text,opts)=>translate(text,{...opts,captionModel:c.captionModel}));
+      // Keep the transcript on the call, not the replaceable RVC worker.
+      // Native-only playback has no subtitle receiver and makes no requests.
+      if(converted||(!language&&supports(c,'vc')))
+        c.subtitles=liveSubtitles({signal:c.abort.signal,translate:translateCaption,duration:c.duration});
       if(language){
         c.box=await exchange(data.pub);
         if(!active(c)||res.destroyed)throw new Error('cancelled');
         if(converted){
           c.vcPub=data.pub;
           attachConverter(c);
-        }else c.hybrid=direct?liveConversation({language,voice:c.voice,signal:c.abort.signal,translate,remember,reactions,duration:c.duration}):
+        }else c.hybrid=direct?liveConversation({language,voice:c.voice,signal:c.abort.signal,translate:translateCaption,remember,reactions,duration:c.duration}):
           makeConversation({language,voice:c.voice,signal:c.abort.signal,delegate,remember,
             duration:c.duration,topics:c.topics,topicContext:context});
       }
       c.socket=await provider({key,sdp:data.sdp,context,remember,signal:c.abort.signal,delegate,hybrid:c.hybrid,
         topicQuietMs:c.topics.quietMs,topicIdeas:c.topics.ideas,avatarMode,customAvatar,reactions,specials,cueRules,
-        getConversion:()=>c.conversion,
+        getConversion:()=>c.conversion,nativeSubtitles:c.subtitles,
         onClosed:({graceful,turns})=>{
           if(active(c))stop(graceful?'ended':'failed');
           if(!c.discard&&c.lastBeat&&remember&&graceful&&turns?.length)onCommit(turns,context);
@@ -482,6 +495,7 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
         stop('failed');throw Error('phoneSettings');
       }
     }
+    residentSpeech?.call(true);
     status(c,'opening');
     c.timer=setInterval(()=>expired(c),1000);
     c.timer.unref();
@@ -538,6 +552,10 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       throw new Error('cancelled');
     }
   }
-  return {invite,stop,refreshInvitation,get inviteRemaining(){return current?.phase==='ready'?Math.max(0,current.deadline-now()):0;},
+  return {invite,stop,refreshInvitation,
+    // The QQ delivery can follow this invitation's lifetime without holding
+    // a second copy of the one-time link in its own cache.
+    get inviteSignal(){return current?.abort.signal;},
+    get inviteRemaining(){return current?.phase==='ready'?Math.max(0,current.deadline-now()):0;},
     get phase(){return current?.phase||'idle';},get busy(){return !!current;},get desktop(){return current?.desktop===true;}};
 }

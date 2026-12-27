@@ -154,7 +154,7 @@ function Write-State([string]$phase) {
     } catch {}
 }
 $script:statNames='handled','bubbles','multiReply','webMode','searches','searchEngine','exaCalls','webCalls','calls','tokens','notes','turns','contextTurns','contextChars','contextWindow','contextTrigger','estimatedHistory','summaryTurns','compressions','lastInput','lastCached','lastWritten','lastTurns','lastMode','allInput','allCached','allWritten','temporary','summaryFailed','retrieval','hits','proactive','waiting','pushed','pushLimit','browsed','browseLimit','browseEnabled','result','code','browsePreference','voiceChoice','callMode','cameraMode','autoRecord','hasSilver','hasFrost','hasSugar','biliEnabled','biliSharing','biliReplies','biliComments','biliCount'
-$script:statNames+=@('qqState','chatModel','callAvailable','callMinutes','inviteMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','callSound','ttsZh','ttsJa')
+$script:statNames+=@('qqState','chatModel','callAvailable','callMinutes','inviteMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','callSound','captionModel','ttsZh','ttsJa')
 $script:rvcStatNames=@('rvcModel','rvcIndex','rvcIndexRate','rvcPitch','rvcReady')
 $script:statNames+=$script:rvcStatNames
 $script:statNames+=@('qqVoice','qqVoiceReady','qqVoiceCaption','qqVoiceIssue','qqVoicePhase','qqVoiceLanguage','qqVoiceId','qqTtsJa','qqTtsZh')
@@ -216,7 +216,8 @@ $script:feedbackUntil=[datetime]::MinValue
 $script:hasReport=$false
 $script:timeInputs=@($uiCallMinutes,$uiInviteMinutes,$uiTopicQuiet,$uiTopicInterval,$uiTopicCooldown)
 $script:timeRanges=@{}
-$script:callPickers=@($uiTtsZh,$uiTtsJa)
+$script:ttsPickers=@($uiTtsZh,$uiTtsJa)
+$script:callPickers=$script:ttsPickers+@($uiCaptionModel)
 $script:rvcPickers=@($uiRvcModel,$uiRvcIndex)
 $script:allCallPickers=$script:callPickers+$script:rvcPickers
 $script:rvcInputs=@($uiRvcIndexRate,$uiRvcPitch)
@@ -450,6 +451,7 @@ function Sync-Statistics {
     $uiReplyCount.Text="$(Format-Count $s.handled) 轮  /  $(Format-Count $s.bubbles) 条"
     $uiRequests.Text="$(Format-Count $s.calls) 次"
     $uiTokenTotal.Text="$(Format-Count $s.tokens) tokens"
+    $uiTokenTotal.ToolTip="本次连接累计输入 $(Format-Count $s.allInput) tokens，含字幕翻译。`n其中缓存命中 $(Format-Count $s.allCached)，缓存写入 $(Format-Count $s.allWritten)。`n实时通话按时长另外计费。"
     $uiSearchCount.Text="$(Format-Count $s.searches) / $(Format-Count $s.webCalls) 次"
     $uiExaCount.Text="$(Format-Count $s.exaCalls) 次"
     $uiTodayBrowse.Text="$($s.browsed) / $($s.browseLimit) 次"
@@ -744,10 +746,11 @@ function Save-CallNumber($box){
     $box.Text=[string]$value
     if($old -ne $value){Send-Preference $key $value}
 }
-function Add-CallChoice($picker,$key,[string]$text){
+function Add-CallChoice($picker,$key,[string]$text,[string]$hint){
     $option=[Windows.Controls.ComboBoxItem]::new()
     $option.Tag=$key
     $option.Content=$text
+    if($hint){$option.ToolTip=$hint}
     if($picker -in $script:rvcPickers){
         $option.ToolTip=$text
         $option.ContentTemplate=$window.FindResource('RvcChoiceName')
@@ -793,8 +796,12 @@ function Set-CallChoices($menu){
             $script:timeRanges[$key]=$range
             [Windows.Automation.AutomationProperties]::SetHelpText($box,"$($range.min)–$($range.max)")
         }
+        $uiCaptionModel.Items.Clear()
+        foreach($entry in $menu.captionModels){
+            Add-CallChoice $uiCaptionModel $entry.id $entry.name $entry.hint
+        }
         $script:voiceClips=@{}
-        foreach($picker in $script:callPickers){
+        foreach($picker in $script:ttsPickers){
             $picker.Items.Clear()
             foreach($clip in $menu.voices){
                 if($clip.id -cnotmatch '^[a-z][a-z0-9_-]{0,30}$' -or $clip.sha256 -notmatch '^[0-9a-f]{64}$'){continue}
@@ -1364,7 +1371,7 @@ function Receive-State($item) {
         elseif($script:pendingName -eq 'cameraMode'){Show-Feedback '镜头设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -eq 'autoRecord'){Show-Feedback '录制设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -in $script:rvcStatNames){Show-Feedback '变声设置已保存，下次新建通话时生效'}
-        elseif($script:pendingName -in @('callMinutes','inviteMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','callSound','ttsZh','ttsJa')){Show-Feedback '通话设置已保存，下次拨打时生效'}
+        elseif($script:pendingName -in @('callMinutes','inviteMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','callSound','captionModel','ttsZh','ttsJa')){Show-Feedback '通话设置已保存，下次拨打时生效'}
         else{Show-Feedback '设置已保存，下一条消息生效'}
         $script:pendingName=''
         $script:pendingValue=$null
@@ -1665,7 +1672,7 @@ foreach($picker in $script:allCallPickers){
     $picker.Add_SelectionChanged({
         param($sender,$e)
         if($script:updatingPickers -or !$script:hasReport -or !$sender.IsEnabled -or $null -eq $sender.SelectedItem){return}
-        Stop-VoiceSample
+        if($sender -ne $uiCaptionModel){Stop-VoiceSample}
         Send-Preference $sender.Tag $sender.SelectedItem.Tag
         if($script:queuedPreferences.Contains($sender.Tag)){Set-Available}
     })

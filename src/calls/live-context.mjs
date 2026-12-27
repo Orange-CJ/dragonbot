@@ -9,6 +9,7 @@ export const liveInputBudget=7168;
 export const safeCallText=text=>typeof text==='string'&&!!text.trim()&&!sensitive(text)&&
   !/trycloudflare\.com|data:(?:audio|image)\//i.test(text);
 export const callPair=t=>restorable(t)&&safeCallText(t.user)&&safeCallText(t.assistant);
+export const spokenPair=t=>restorable(t,'call')&&safeCallText(t.user)&&safeCallText(t.assistant);
 
 const message=(role,text)=>({type:'message',role,content:[{type:role==='assistant'?'output_text':'input_text',text}]});
 const cost=text=>text?roughText(text)+10:0;

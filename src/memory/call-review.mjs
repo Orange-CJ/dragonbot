@@ -1,5 +1,4 @@
 import {createHash} from 'node:crypto';
-import {privateRequest} from '../calls/live-interruption.mjs';
 import {batches,limits,validSummary} from './context.mjs';
 import {learn,localTime,savedTurns,sensitive} from './memory.mjs';
 import {mergeFollowUps} from './follow-ups.mjs';
@@ -8,8 +7,9 @@ const reviewPolicy={...limits,batchTokens:24_000,summaryChars:720};
 const safe=s=>typeof s==='string'&&!!s.trim()&&!sensitive(s)&&
   !/trycloudflare\.com|data:(?:audio|image)\/|[\u0000-\u0008\u000b\u000c\u000e-\u001f]/i.test(s);
 export function callTurns(turns){
-  if(!Array.isArray(turns)||turns.some(t=>typeof t?.user==='string'&&privateRequest(t.user)))return [];
-  return savedTurns(turns.filter(t=>safe(t?.user)&&safe(t?.assistant)));
+  if(!Array.isArray(turns))return [];
+  return savedTurns(turns.filter(t=>safe(t?.user)&&safe(t?.assistant))
+    .map(({user,assistant})=>({user,assistant,source:'call'})));
 }
 
 // The encrypted vault already contains the text. Keep just its range and a
@@ -72,13 +72,13 @@ function sourceOf(candidate,batch){
   return user&&candidate.quote.trim().length>=2&&user.includes(candidate.quote.trim())?user:'';
 }
 
-// Reuse QQ's evidence, sensitivity, rejection, deduplication and pinned-note
+// Reuse QQ's evidence, sensitivity, deduplication and pinned-note
 // rules. Resolve references by object identity, never by a stale array index.
 function insert(draft,{source,text,quote,before},at){
   const replace=before?draft.notes.indexOf(before)+1:0;
   if(before&&(!replace||before.pinned))return null;
   const selected=before?[{ref:replace,text:before.text}]:[];
-  return learn(draft,source,{notes:[{text,quote,replace}]},at,selected)?draft.notes.at(-1):null;
+  return learn(draft,source,{notes:[{text,quote,replace}]},at,selected,'call')?draft.notes.at(-1):null;
 }
 
 export async function prepareCallReview({data,turns,at,recall,reviewCall,signal,policy=reviewPolicy}){
@@ -113,7 +113,7 @@ export async function prepareCallReview({data,turns,at,recall,reviewCall,signal,
     }
     for(const follow of Array.isArray(result.followUps)?result.followUps:[]){
       const source=sourceOf(follow,batch);
-      if(source&&safe(follow.topic))learn(draft,source,{followUps:[follow]},at);
+      if(source&&safe(follow.topic))learn(draft,source,{followUps:[follow]},at,[],'call');
     }
   }
   if(!summary)throw new Error('empty call review');

@@ -50,16 +50,21 @@ test('a QR and a repeated QQ invitation share one original deadline even after a
   assert.equal(await g.calls.invite(),g.link);
   const r=await (await g.post('check',{token:g.token,inviteMinutes:60})).json();
   assert.equal(r.remaining,55000);
-  assert.match(inviteText(g.link,true,true,g.calls.inviteRemaining),/还剩 55 秒/);
+  const first=g.calls.inviteSignal;
+  assert.equal(first.aborted,false);
+  assert.match(inviteText(g.link,{remaining:g.calls.inviteRemaining}),/还剩 55 秒/);
   g.advance(55000);
   assert.equal(g.calls.inviteRemaining,0);
   await expires(g.check());
+  assert.equal(first.aborted,true);
   assert.equal(g.calls.phase,'idle');assert.equal(g.issued,0);
   const next=await g.calls.invite();
   assert.notEqual(next,g.link);assert.equal(g.calls.inviteRemaining,86400000);
   assert.equal(wait,86400000);
-  assert.match(inviteText(next,true,true,g.calls.inviteRemaining),/还剩 1 天/);
-  g.advance(3600001);assert.match(inviteText(next,true,true,g.calls.inviteRemaining),/还剩 23 小时/);
+  assert.notEqual(g.calls.inviteSignal,first);
+  assert.equal(g.calls.inviteSignal.aborted,false);
+  assert.match(inviteText(next,{remaining:g.calls.inviteRemaining}),/还剩 1 天/);
+  g.advance(3600001);assert.match(inviteText(next,{remaining:g.calls.inviteRemaining}),/还剩 23 小时/);
   g.advance(82799998);assert.equal(g.calls.inviteRemaining,1);
   assert.equal(await g.calls.invite(),next);
   g.advance(1);assert.equal(g.calls.inviteRemaining,0);
@@ -226,7 +231,7 @@ test('native call pages do not receive a language flag for Harema',async t=>{
   assert.deepEqual(await res.json(),{sdp:'answer',remaining:900000});
 });
 const fragment=(role,n,t,delta,id)=>({type:'session.'+role+'_transcript.delta',start_ms:n,end_ms:t,delta,event_id:id||role+n});
-test('overlapping speech, replay, unordered packets, opt-out and tail fragments',()=>{
+test('native overlapping speech, replay, unordered packets and tail fragments keep their original roles',()=>{
   const l=transcriptLedger();
   const fragments=[fragment('input',10,210,'我刚'),fragment('output',250,360,'你'),
     fragment('input',211,410,'收了'),fragment('output',360,465,'那台'),
@@ -237,10 +242,12 @@ test('overlapping speech, replay, unordered packets, opt-out and tail fragments'
   assert.equal(l.resume().length,1);
   assert.equal(l.request(2700).question,'再问一个');
   l.append(fragment('input',2801,3100,'别'));l.append(fragment('input',3100,3300,'保存'));
-  assert.deepEqual(l.resume(),[]);
+  assert.deepEqual(l.resume(),[turn('我刚收了什么？','你那台望远镜。')]);
+  l.append(fragment('output',3400,3800,'嗯。'));
+  assert.equal(l.resume().at(-1).user,'再问一个别保存');
   l.clear();assert.equal(l.request(),null);
 });
-test('native memory survives the old rolling buffer, vetoes and replay boundaries',()=>{
+test('native memory survives long transcripts and split words with the initial switch enabled',()=>{
   const l=transcriptLedger(),off=transcriptLedger({remember:false});
   const add=e=>{l.append(e);off.append(e);};
   for(let i=0;i<40;i++){
@@ -258,7 +265,9 @@ test('native memory survives the old rolling buffer, vetoes and replay boundarie
   add(fragment('input',130200,130210,'别'));
   for(let i=0;i<32;i++)add(fragment('output',130220+i,130221+i,'嗯'));
   add(fragment('input',130300,130320,'记这次通话'+'好'.repeat(500)));
-  assert.deepEqual(l.resume(),[]);
+  assert.equal(l.resume().length,41);
+  assert.match(l.resume().at(-1).user,/别记这次通话/);
+  assert.deepEqual(off.resume(),[]);
 });
 function chat(extras={}){
   let hooks,phase='idle',ready=0,stops=0,saved=initial(Date.now());
@@ -309,13 +318,13 @@ test('accelerated speech is the default and the old shortcut still works for the
   assert.equal(voiceCommand('加速通话是怎么回事？'),'');
   await a.send('/加速通话');await flush();
   assert.equal(a.count,1);assert.equal(a.messages.length,1);
-  assert.equal(a.messages[0].content,inviteText(testHost+'/#'+control,true));
+  assert.equal(a.messages[0].content,inviteText(testHost+'/#'+control));
   assert.ok(!JSON.stringify(a.saved).includes(control));assert.deepEqual(a.answers,[]);
   await a.send('/挂断');await a.send('/通话');await flush();
   assert.equal(a.messages.at(-1).content,inviteText(testHost+'/#'+control));
   const p=chat();
   await p.bot.inviteOwnerOnce({accelerated:true});await p.bot.inviteOwnerOnce({accelerated:true});
-  assert.equal(p.messages.length,1);assert.equal(p.messages[0].content,inviteText(testHost+'/#'+control,true));
+  assert.equal(p.messages.length,1);assert.equal(p.messages[0].content,inviteText(testHost+'/#'+control));
   assert.equal(p.messages[0].target.targetId,'me');
 });
 test('QR and plain invitations prewarm acceleration and only the inviter can suggest video',async t=>{
