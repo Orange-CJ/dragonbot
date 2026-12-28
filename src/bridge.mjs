@@ -12,10 +12,11 @@ import {openAvatarStudio} from './calls/avatar-studio.mjs';
 import { readSilver,readFrost,readSugar } from './calls/voice-settings.mjs';
 import {nativeStudio} from './calls/native-studio.mjs';
 import {installReferenceLibrary,configuredReferences} from './calls/voice-paths.mjs';
-import {openReferenceLibrary} from './calls/voice-import.mjs';
+import {openReferenceLibrary,breezeTranscripts} from './calls/voice-import.mjs';
 import {rvcCatalog,rvcMenu} from './calls/rvc-settings.mjs';
 import {canConvert} from './calls/live-vc-worker.mjs';
-import {hasModel} from './calls/live-speech.mjs';
+import {hasModel,modelAvailability,breezeHome} from './calls/live-speech.mjs';
+import {changedRoutes} from './calls/tts-models.mjs';
 import {callRanges,captionMenu} from './calls/call-options.mjs';
 import { createDialogue } from './chat/dialogue.mjs';
 import { createExa } from './search/exa.mjs';
@@ -92,6 +93,7 @@ function startProfile(login){
     notify:({qrURL,...visible})=>emit('biliState',{...visible,...(qrURL?{matrix:matrixOf(qrURL)}:{})})
   });
   const menu=voiceLibrary.menu(configuredReferences());
+  let priorVoices=menu.voices;
   const ttsOptions=menu.voices.map(({id,language})=>({id,language}));
   reloadVoices=(changed=false,editedId)=>{
     const next=voiceLibrary.menu(configuredReferences());
@@ -103,7 +105,11 @@ function startProfile(login){
       ?before.id:undefined;
     ttsOptions.splice(0,ttsOptions.length,...next.voices.map(({id,language})=>({id,language})));
     emit('voiceMenu',{...next,changed,removed:dropped});
-    if(next.voiceRevision)dialogue.refreshVoices(dropped);
+    if(next.voiceRevision){
+      const routes=changedRoutes(priorVoices,next.voices);
+      priorVoices=next.voices;
+      dialogue.refreshVoices(dropped,routes);
+    }
   };
   importVoice=req=>{
     const shared=configuredReferences();
@@ -117,7 +123,7 @@ function startProfile(login){
   const rvc=rvcCatalog();
   // Private one-time panel message. Never add the file catalog to call
   // context, status.json, model instructions or the phone API.
-  emit('callMenu',{ranges:callRanges,...menu,captionModels:captionMenu(companion),rvc:rvcMenu(rvc),engines:{ja:hasModel('ja'),zh:hasModel('zh')}});
+  emit('callMenu',{ranges:callRanges,...menu,captionModels:captionMenu(companion),rvc:rvcMenu(rvc),engines:{models:modelAvailability(),ja:hasModel('ja'),zh:hasModel('zh')}});
   voiceReplies=createVoiceReplies({upload:(target,clip)=>uploadQQVoice(bot,target,clip),
     onPhase:phase=>emit('qqSpeech',{phase})});
   const dialogue=createDialogue({bili,voiceReplies,rvc,canConvert,contextPolicy:contextPolicy(companion),ttsVoices:ttsOptions,voiceChanges,
@@ -316,7 +322,7 @@ input.on('line',async line=>{
   try{
     installCompanion(config.profile);
     folder=profileDir(folder,companion.id);
-    voiceLibrary=openReferenceLibrary(sharedRoot);
+    voiceLibrary=openReferenceLibrary(sharedRoot,breezeTranscripts(breezeHome()));
     voiceChanges=config.voiceChanges;
     installReferenceLibrary(voiceLibrary);
     confirmBinding=config.confirmBinding===true;

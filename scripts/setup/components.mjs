@@ -3,6 +3,7 @@ import {join} from 'node:path';
 import {ffmpegSha256,projectRoot,tunnelSha256} from '../../src/paths.mjs';
 import {download,ensureDir,matches,run,unpack} from './files.mjs';
 import {installDeps} from './npm.mjs';
+import {linkBreeze} from './breeze.mjs';
 import {linkRvc} from './rvc.mjs';
 import {installTts} from './tts.mjs';
 
@@ -11,11 +12,12 @@ export const components={
   preview:'电脑面板动态预览 · WebView2 组件',
   phone:'手机通话 · Cloudflare 隧道程序',
   ffmpeg:'FFmpeg · 处理动图、视频和音频',
-  zh:'中文语音 · VoxCPM2，约 5.0 GB 权重',
+  zh:'中文和日语语音 · VoxCPM 2，约 5.0 GB 权重',
   ja:'日语语音 · Irodori v5 Small，内置「银龙」，约 5.2 GB 权重',
   rvc:'连接已有 RVC 目录',
   silver:'银龙形象 · 指定角色和 Studio 源码目录',
-  cubism:'标准 Live2D · 指定官方 Cubism Web 5 R6 压缩包'
+  cubism:'标准 Live2D · 指定官方 Cubism Web 5 R6 压缩包',
+  breeze:'连接已有 Breeze TTS 2 · 中文，使用本机安装目录'
 };
 const esbuildHash='c7bee37877d0aa6a046e52783fa0a2cf1a9ce5579d68bb3083bda99d4bff18ef';
 
@@ -69,6 +71,9 @@ export async function installComponent(name,values,{local,npm,repair}){
       return '已安装，未开启隧道';
     case 'ffmpeg':return portableFfmpeg(local);
     case 'zh':case 'ja':return installTts(local,name);
+    case 'breeze':
+      linkBreeze(local,values[0]);
+      return '已连接。导入或编辑声线时选择 Breeze TTS 2，并核对参考音逐字稿';
     case 'rvc': {
       const {models,indices}=linkRvc(local,values[0]);
       return models.length+' 个模型、'+indices.length+' 个索引。可在通话设置里切换';

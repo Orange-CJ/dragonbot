@@ -2,6 +2,7 @@ import {createHash,randomBytes} from 'node:crypto';
 import {existsSync,lstatSync,mkdirSync,readdirSync,readFileSync,realpathSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {basename,join} from 'node:path';
 import {readSelected,checkImport,fingerprint,importFailure} from '../desktop-import.mjs';
+import {ttsSettings,retainTts} from './tts-models.mjs';
 import {looksSecret} from '../memory/guards.mjs';
 
 const limit=32*1024*1024;
@@ -11,6 +12,10 @@ const label=name=>typeof name==='string'&&/^[\p{L}\p{N}][\p{L}\p{N} _·.\-()（�
   !/[. ]$/.test(name)&&!looksSecret(name);
 const key=name=>name.normalize('NFKC').toLowerCase();
 const languages=['both','zh','ja'];
+function savedTts(row){
+  try{return ttsSettings(row,row.language);}
+  catch{checkImport(false,'library');}
+}
 const check=ok=>checkImport(ok,'wav');
 
 // Validate actual audio frames rather than trusting the extension or byte rate.
@@ -50,6 +55,36 @@ export function parseWav(bytes){
   wav.write('data',36);wav.writeUInt32LE(audio.length,40);audio.copy(wav,44);
   return {wav,info:{seconds,rate,channels,bits}};
 }
+// A local Breeze installation may ship a short presets.json alongside its
+// WAVs. Only suggest the transcript of an exact recording (also accepting a
+// metadata-stripped copy). Never infer a match from a filename or voice name.
+export function breezeTranscripts(home){
+  const hints=new Map();
+  if(!home)return hints;
+  const dir=join(home,'references');
+  try{
+    if(!lstatSync(dir).isDirectory()||realpathSync(dir)!==join(realpathSync(home),'references'))return hints;
+    const data=readSelected(join(dir,'presets.json'),['.json'],128*1024);
+    const presets=JSON.parse(data.toString('utf8').replace(/^\uFEFF/,''));
+    if(!Array.isArray(presets))return hints;
+    let budget=64*1024*1024;
+    for(const preset of presets.slice(0,64)){
+      try{
+        const {id,text}=preset;
+        if(typeof id!=='string'||!/^[a-z][a-z0-9_-]{0,30}$/.test(id)||
+          /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(id))continue;
+        const {refText}=ttsSettings({ttsModels:{zh:'breeze'},refText:text});
+        const bytes=readSelected(join(dir,id+'.wav'),['.wav'],Math.min(limit,budget));
+        budget-=bytes.length;
+        const {wav}=parseWav(bytes);
+        hints.set(sha(bytes),refText);
+        hints.set(sha(wav),refText);
+      }catch{/* A stale preset must not block importing a WAV. */}
+    }
+  }catch{/* Presets are optional. */}
+  return hints;
+}
+
 function atomic(file,bytes){
   const tmp=file+'.'+randomBytes(10).toString('hex')+'.tmp';
   try{
@@ -81,7 +116,11 @@ function mergeLegacy(prior,clip){
 
 // IDs and names only, never caller-provided paths. The WAV is checked again
 // on every preview, worker start and destructive operation.
-export function openReferenceLibrary(folder){
+export function openReferenceLibrary(folder,transcripts=new Map()){
+  function suggest(clip){
+    const suggestion=!clip.refText&&transcripts.get(clip.sha256);
+    return suggestion?{...clip,suggestedText:suggestion}:clip;
+  }
   const dir=join(folder,'references'),index=join(dir,'voices.json');
   const display=join(dir,'display.json');
   const session=randomBytes(16);
@@ -92,7 +131,7 @@ export function openReferenceLibrary(folder){
     if(!existsSync(file))return [];
     safeDir();
     const st=lstatSync(file);
-    checkImport(st.isFile()&&st.size<=Math.max(65536,max*512),'library');
+    checkImport(st.isFile()&&st.size<=Math.max(65536,max*4096),'library');
     let rows;
     try{rows=JSON.parse(readFileSync(file,'utf8'));}catch{checkImport(false,'library');}
     checkImport(Array.isArray(rows)&&rows.length<=max,'library');
@@ -105,7 +144,7 @@ export function openReferenceLibrary(folder){
       checkImport(typeof sha256==='string'&&/^[0-9a-f]{64}$/.test(sha256)&&id===idOf(sha256)&&
         !seen.has(id)&&label(name)&&[undefined,'zh','ja'].includes(language),'library');
       seen.add(id);
-      return {id,name,sha256,...(language?{language}:{})};
+      return {id,name,sha256,...(language?{language}:{}),...savedTts(row)};
     });
   }
   function reference(id,entries){
@@ -134,7 +173,7 @@ export function openReferenceLibrary(folder){
         typeof sha256==='string'&&/^[0-9a-f]{64}$/.test(sha256)&&!seen.has(id)&&
         label(name)&&typeof hidden==='boolean'&&(language===undefined||languages.includes(language)),'library');
       seen.add(id);
-      return {id,sha256,name,hidden,...(language?{language}:{})};
+      return {id,sha256,name,hidden,...(language?{language}:{}),...savedTts(row)};
     });
   }
   function decorate(voice,edits){
@@ -144,6 +183,9 @@ export function openReferenceLibrary(folder){
     const originalLanguage=voice.language??'both';
     const language=edit?.language??originalLanguage;
     const clip={...voice,originalName:voice.name,originalLanguage,name:edit?.name??voice.name,hidden:edit?.hidden??false};
+    delete clip.ttsModels;
+    delete clip.refText;
+    Object.assign(clip,retainTts(edit?.ttsModels?edit:voice,language));
     if(language==='both')delete clip.language;
     else clip.language=language;
     return clip;
@@ -177,7 +219,7 @@ export function openReferenceLibrary(folder){
     try{
       const {rows,sources,revision}=snapshot(shared);
       const voices=[...sources,...catalog(rows).filter(r=>!sources.some(v=>v.id===r.id))];
-      return {voices:voices.filter(v=>!v.hidden),hiddenVoices:voices.filter(v=>v.hidden),voiceRevision:revision};
+      return {voices:voices.filter(v=>!v.hidden).map(suggest),hiddenVoices:voices.filter(v=>v.hidden),voiceRevision:revision};
     }catch{
       // A broken index must never be silently replaced by an empty one.
       return {voices:shared,hiddenVoices:[],voiceRevision:''};
@@ -196,6 +238,8 @@ export function openReferenceLibrary(folder){
       const name=updating?req.name:clip.name;
       const language=operation==='update'?req.language:(clip.language??'both');
       checkImport(languages.includes(language),'language');
+      const settings=operation==='update'&&(req.ttsModels!==undefined||req.refText!==undefined)
+        ?ttsSettings(req,language):retainTts(clip,language);
       if(updating&&name!==clip.name){
         checkImport(label(name),'name');
         checkImport(![...rows,...sources].some(v=>v.id!==id&&key(v.name)===key(name)),'sameName');
@@ -204,15 +248,15 @@ export function openReferenceLibrary(folder){
         const next=edits.filter(e=>e.id!==id);
         const hidden=operation==='remove';
         const languageChanged=language!==clip.originalLanguage;
-        if(hidden||name!==clip.originalName||languageChanged){
-          next.push({id,name,sha256:clip.sha256,hidden,...(languageChanged?{language}:{})});
+        if(hidden||name!==clip.originalName||languageChanged||settings.ttsModels){
+          next.push({id,name,sha256:clip.sha256,hidden,...(languageChanged?{language}:{}),...settings});
         }
         checkImport(next.length<=2048,'full');
         mkdirSync(dir,{recursive:true});
         safeDir();
         atomic(display,JSON.stringify(next));
       }else if(updating){
-        const row={id,name,sha256:clip.sha256,...(language==='both'?{}:{language})};
+        const row={id,name,sha256:clip.sha256,...(language==='both'?{}:{language}),...settings};
         atomic(index,JSON.stringify(rows.map(v=>v.id===id?row:v)));
       }else{
         // Delete only the verified library copy. Restore the index if another
@@ -236,10 +280,13 @@ export function openReferenceLibrary(folder){
       if(prior)return {result:prior.hidden?'hidden':'duplicate',name:prior.name};
       const others=rows.filter(r=>r.id!==id);
       checkImport(others.length<64,'full');
-      if(req.action==='preview')return {result:'preview',info,revision};
+      if(req.action==='preview'){
+        const suggestedText=transcripts.get(sha256);
+        return {result:'preview',info,revision,...(suggestedText?{suggestedText}:{})};
+      }
       checkImport(req.action==='apply'&&label(req.name)&&languages.includes(req.language),'name');
       checkImport(![...sources,...others].some(v=>key(v.name)===key(req.name)),'sameName');
-      const row={id,name:req.name,sha256,...(req.language==='both'?{}:{language:req.language})};
+      const row={id,name:req.name,sha256,...(req.language==='both'?{}:{language:req.language}),...ttsSettings(req,req.language)};
       mkdirSync(dir,{recursive:true});
       safeDir();
       const dest=join(dir,id+'.wav');

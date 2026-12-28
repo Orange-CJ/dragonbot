@@ -3,6 +3,76 @@
 $script:importPanel=$null
 $script:importSerial=0
 
+# Per-language model selectors are shared by import and edit. A saved voice
+# with no routing fields keeps the historical Mandarin / Japanese engines.
+$script:voiceForms=@{
+    voice=@{language=$uiImportLanguages;zh=$uiImportModelZh;ja=$uiImportModelJa
+        zhField=$uiImportZhField;jaField=$uiImportJaField;refField=$uiImportTranscriptField
+        text=$uiImportRefText;warning=$uiImportModelWarning}
+    voiceEdit=@{language=$uiVoiceEditLanguages;zh=$uiVoiceEditModelZh;ja=$uiVoiceEditModelJa
+        zhField=$uiVoiceEditZhField;jaField=$uiVoiceEditJaField;refField=$uiVoiceEditTranscriptField
+        text=$uiVoiceEditRefText;warning=$uiVoiceEditModelWarning}
+}
+function Set-VoiceModels([string]$kind,$clip){
+    $form=$script:voiceForms[$kind]
+    foreach($lang in 'zh','ja'){
+        $box=$form[$lang]
+        $chosen=Get-VoiceModel $clip $lang
+        $installed=$script:speechEngines.models
+        foreach($item in $box.Items){
+            $id=[string]$item.Tag
+            $item.Content=Get-VoiceModelName $id
+            if($installed -and !$installed.$id){$item.Content+='（未安装）'}
+        }
+        if(!$clip -and $installed -and !$installed.$chosen){
+            foreach($item in $box.Items){
+                if($installed.([string]$item.Tag)){$chosen=$item.Tag;break}
+            }
+        }
+        $box.SelectedValue=$chosen
+    }
+    $transcript=if($clip.refText){$clip.refText}else{$clip.suggestedText}
+    Set-MemoryField $form.text ([string]$transcript)
+}
+function Get-VoiceDraft([string]$kind){
+    $form=$script:voiceForms[$kind]
+    $language=$form.language.SelectedItem.Tag
+    $models=@{}
+    if($language -in 'zh','both'){$models.zh=$form.zh.SelectedItem.Tag}
+    if($language -in 'ja','both'){$models.ja=$form.ja.SelectedItem.Tag}
+    $draft=@{ttsModels=$models}
+    if($models.zh -eq 'breeze'){$draft.refText=$form.text.Text.Trim()}
+    return $draft
+}
+function Update-VoiceModels([string]$kind){
+    $form=$script:voiceForms[$kind]
+    $draft=Get-VoiceDraft $kind
+    $models=$draft.ttsModels
+    $form.zhField.Visibility=if($models.zh){'Visible'}else{'Collapsed'}
+    $form.jaField.Visibility=if($models.ja){'Visible'}else{'Collapsed'}
+    $form.refField.Visibility=if($models.zh -eq 'breeze'){'Visible'}else{'Collapsed'}
+    $missing=@(foreach($id in $models.Values){
+        if($script:speechEngines.models -and !$script:speechEngines.models.$id){Get-VoiceModelName $id}
+    })
+    $form.warning.Visibility=if($missing.Count){'Visible'}else{'Collapsed'}
+    $form.warning.Text=if($missing.Count){(($missing | Select-Object -Unique) -join '、')+' 尚未安装。可以先保存，安装后才能合成。'}else{''}
+    return ($models.Count -gt 0 -and $null -notin $models.Values -and ($models.zh -ne 'breeze' -or [bool]$draft.refText))
+}
+function Update-VoiceImportButtons {
+    $pending=$script:importPanel
+    if($pending.kind -ne 'voice' -or $pending.request -or $pending.sync){return}
+    $valid=Update-VoiceModels 'voice'
+    $uiImportConfirm.IsEnabled=$pending.ready -and $valid -and [bool]$uiImportName.Text.Trim()
+}
+foreach($box in $uiImportLanguages,$uiImportModelZh,$uiImportModelJa){
+    $box.Add_SelectionChanged({Update-VoiceImportButtons})
+}
+foreach($box in $uiImportName,$uiImportRefText){$box.Add_TextChanged({Update-VoiceImportButtons})}
+foreach($box in $uiVoiceEditModelZh,$uiVoiceEditModelJa){
+    $box.Add_SelectionChanged({Update-VoiceLanguageNotice})
+}
+$uiVoiceEditRefText.Add_TextChanged({Set-VoiceEditStatus '';Update-VoiceEditButtons})
+
 function Set-VoiceEditStatus([string]$text,[bool]$problem=$false){
     $uiVoiceEditStatus.Text=$text
     $uiVoiceEditStatus.Foreground=if($problem){'#A6403D'}else{'#357567'}
@@ -10,7 +80,7 @@ function Set-VoiceEditStatus([string]$text,[bool]$problem=$false){
 }
 function Update-VoiceEditButtons {
     $edit=$script:importPanel
-    if($edit.kind -ne 'voiceEdit'){return}
+    if($edit.kind -ne 'voiceEdit' -or $edit.sync){return}
     $clip=$edit.clip
     $ready=!$edit.request
     $canEdit=$ready -and $edit.revision -and $clip
@@ -22,8 +92,14 @@ function Update-VoiceEditButtons {
     $name=$uiVoiceEditName.Text.Trim()
     # WPF may raise SelectionChanged before SelectedValue is committed.
     $language=$uiVoiceEditLanguages.SelectedItem.Tag
+    $valid=Update-VoiceModels 'voiceEdit'
+    $draft=Get-VoiceDraft 'voiceEdit'
     $changed=$name -cne $clip.name -or $language -cne $edit.language
-    $uiVoiceEditSave.IsEnabled=$canEdit -and ($edit.operation -ne 'update' -or ($name -and $language -and $changed))
+    foreach($lang in $draft.ttsModels.Keys){
+        if($draft.ttsModels[$lang] -cne (Get-VoiceModel $clip $lang)){$changed=$true}
+    }
+    if($draft.ttsModels.zh -eq 'breeze' -and $draft.refText -cne $clip.refText){$changed=$true}
+    $uiVoiceEditSave.IsEnabled=$canEdit -and ($edit.operation -ne 'update' -or ($name -and $language -and $valid -and $changed))
     $uiVoiceEditReset.Visibility=if($clip.originalName -and $name -cne $clip.originalName){'Visible'}else{'Collapsed'}
 }
 function Update-VoiceLanguageNotice {
@@ -78,7 +154,7 @@ function Show-VoiceEditSelection([bool]$confirm=$false){
         elseif($confirm){"将「$($clip.name)」从所有伙伴的列表移出？参考音和配置文件会保留，可在「已移出」中恢复。"}
         elseif($clip.hidden){'已从所有伙伴的列表移出。恢复后可重新选用，不会替换现有选择。'}
         elseif($usage){$usage}
-        else{'修改名称或可用语言会保留原始参考音。'}
+        else{'修改名称、语言或模型会保留参考音。已接通的电话沿用原来的声音。'}
     if($confirm -and $usage){$uiVoiceEditHint.Text+=[Environment]::NewLine+$usage}
     $uiVoiceEditScroll.ScrollToTop()
     $edit.defaultHint=$uiVoiceEditHint.Text
@@ -86,6 +162,7 @@ function Show-VoiceEditSelection([bool]$confirm=$false){
     try{
         Set-MemoryField $uiVoiceEditName $clip.name
         $uiVoiceEditLanguages.SelectedValue=$edit.language
+        Set-VoiceModels 'voiceEdit' $clip
     }finally{$edit.sync=$false}
     Set-VoiceEditStatus ''
     Update-VoiceEditButtons
@@ -130,6 +207,8 @@ function Receive-VoiceEdit($pending,$item){
     $message=switch($item.result){
         'name' {'请以文字或数字开头，最多 40 个字，避免特殊符号。'}
         'language' {'请选择可用语言。'}
+        'model' {'请选择该语言支持的 TTS 模型。'}
+        'transcript' {'请按原声填写逐字稿，最多 1000 字，避免密钥或登录信息。'}
         'sameName' {'已有同名声线，请换一个名字。'}
         'busy' {'正在处理其他任务，请稍后重试。'}
         'library' {'声线库索引异常，已停止写入。'}
@@ -164,6 +243,8 @@ function Close-FileImport([bool]$force=$false){
     $uiImportCard.Visibility='Visible'
     $uiVoiceEditList.Items.Clear()
     Set-MemoryField $uiVoiceEditName ''
+    Set-MemoryField $uiVoiceEditRefText ''
+    Set-MemoryField $uiImportRefText ''
     $uiExportFields.Visibility='Collapsed'
     $uiImportChoose.Visibility='Visible'
     $uiImportChoose.Content='重新选择'
@@ -221,6 +302,7 @@ function Open-FileImport([string]$kind){
     }elseif($kind -eq 'voice' -and $script:tab -eq 'Settings'){
         if($uiQQVoiceZh.IsChecked){1}else{2}
     }else{0}
+    if($kind -eq 'voice'){Set-VoiceModels 'voice' $null}
     $uiImportShade.Visibility='Visible'
     $uiImportConfirm.Content=if($kind -eq 'memory'){'确认合并'}else{'加入声线库'}
     [void]$uiImportCancel.Focus()
@@ -250,6 +332,7 @@ function Send-FileImport([string]$action){
         if($pending.operation -eq 'update'){
             $req.name=$uiVoiceEditName.Text.Trim()
             $req.language=$uiVoiceEditLanguages.SelectedItem.Tag
+            $req+=Get-VoiceDraft 'voiceEdit'
         }
         Set-VoiceEditStatus ''
         Update-VoiceEditButtons
@@ -261,6 +344,7 @@ function Send-FileImport([string]$action){
     if($pending.kind -eq 'voice' -and $action -eq 'apply'){
         $req.name=$uiImportName.Text.Trim()
         $req.language=$uiImportLanguages.SelectedItem.Tag
+        $req+=Get-VoiceDraft 'voice'
     }
     try{
         $line=ConvertTo-BridgeLine $req
@@ -304,6 +388,7 @@ function Receive-FileImport($item){
             $name=($name -replace '[^\p{L}\p{N} _·.\-()（）]','').Trim()
             $name=$name -replace '^[^\p{L}\p{N}]+',''
             Set-MemoryField $uiImportName ($name.Substring(0,[Math]::Min(40,$name.Length)).TrimEnd('.',' '))
+            Set-MemoryField $uiImportRefText ([string]$item.suggestedText)
             $uiImportFields.Visibility='Visible'
             $uiImportHint.Text='请只导入你有权使用的声音。参考音会复制到本机声线库，所有伙伴都能选用，当前选择保持不变。'
             [void]$uiImportName.Focus()
@@ -331,7 +416,9 @@ function Receive-FileImport($item){
             'storage' {'记忆没有写入，请检查本机存储。'}
             'library' {'声线库索引异常，已停止写入。'}
             'wav' {'请选择 1–60 秒、8–96 kHz 的单声道或双声道 WAV，支持 PCM 或 32 位浮点。'}
-            'duplicate' {"声线库里已经有这段声音了，名字是「$($item.name)」。"}
+            'model' {'请选择该语言支持的 TTS 模型。'}
+            'transcript' {'请按原声填写逐字稿，最多 1000 字，避免密钥或登录信息。'}
+            'duplicate' {"已导入为「$($item.name)」。请返回编辑声线，直接修改它的模型。"}
             'hidden' {"「$($item.name)」已从列表移出，可在编辑声线中恢复。"}
             'name' {'请用字母、汉字或数字开头，名称不超过 40 个字。'}
             'sameName' {'声线名称已存在，请换一个名字。'}
@@ -343,9 +430,10 @@ function Receive-FileImport($item){
             $uiImportSummary.Text='没有导入'
             $uiImportDetail.Text='可以重新选择一个文件。'
         }
-        if($item.result -notin @('busy','name','sameName','review','calling')){$pending.ready=$false}
+        if($item.result -notin @('busy','name','sameName','review','calling','model','transcript')){$pending.ready=$false}
     }
     $uiImportConfirm.IsEnabled=$pending.ready
+    if($voice){Update-VoiceImportButtons}
 }
 $uiImportCancel.Add_Click({
     $back=$script:importPanel.kind -eq 'voice'

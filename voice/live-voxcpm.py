@@ -1,48 +1,14 @@
-"""Offline Mandarin rendering for a single reference. No microphone or files on the output path."""
-import base64, contextlib, io, json, os, re, subprocess, sys, time
+"""Offline Mandarin or Japanese rendering for a single reference. No microphone or files on the output path."""
+import os, re, sys
 from pathlib import Path
 
 ROOT = Path(sys.argv[1]).resolve()
 PROJECT = ROOT / 'VoxCPM'
-STYLE = '自然的标准普通话，音色清冷空灵，带些柔和的气声，语速自然，吐字清晰。'
-HELLO = '喂，听得见吗？我在呢。'
-PIPE = sys.stdout.buffer
-FFMPEG = os.environ.get('ASTRA_FFMPEG', '')
-
-
-def send(kind, **fields):
-    data = json.dumps(dict(type=kind, **fields), ensure_ascii=True, separators=(',', ':'))
-    PIPE.write(data.encode('ascii') + b'\n')
-    PIPE.flush()
-
-
-def encode(samples, sr, np, sf, wave_only=False):
-    if samples.ndim != 1 or sr != 48000 or not .23 * sr < len(samples) < 24 * sr or not np.isfinite(samples).all():
-        raise ValueError('audio')
-    peak = float(np.max(np.abs(samples)))
-    if peak < .003:
-        raise ValueError('silent')
-    # Drop long empty lead-ins only. Keep the initial breath and every pause
-    # inside the sentence. Preserve the original pitch and tempo.
-    rise = int(np.argmax(np.abs(samples) >= peak * .005))
-    samples = samples[max(0, rise - int(.09 * sr)):]
-    if len(samples) < .23 * sr:
-        raise ValueError('empty')
-    samples = samples * min(.76 / peak, 4.)
-    out = io.BytesIO()
-    sf.write(out, samples, sr, format='WAV', subtype='PCM_16')
-    buf, fmt = out.getvalue(), 'wav'
-    if not wave_only and FFMPEG and Path(FFMPEG).is_file():
-        try:
-            p = subprocess.run([FFMPEG, '-nostdin', '-v', 'error', '-i', 'pipe:0', '-map_metadata', '-1',
-                                '-f', 'mp3', '-c:a', 'libmp3lame', '-b:a', '160k', 'pipe:1'],
-                               input=buf, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                               timeout=3, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            if p.returncode == 0 and len(p.stdout) > 1000:
-                buf, fmt = p.stdout, 'mp3'
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    return dict(sound=base64.b64encode(buf).decode('ascii'), fmt=fmt, duration=round(1000 * len(samples) / sr))
+LANGUAGE = os.environ.pop('ASTRA_TTS_LANGUAGE', 'zh')
+JAPANESE = LANGUAGE == 'ja'
+STYLE = ('自然な日本語で、やわらかく親しみのある声で話す。' if JAPANESE else
+         '自然的标准普通话，音色清冷空灵，带些柔和的气声，语速自然，吐字清晰。')
+HELLO = 'もしもし。……ふふ、待ってたよ。' if JAPANESE else '喂，听得见吗？我在呢。'
 
 
 def graphs(model):
@@ -59,8 +25,8 @@ def graphs(model):
 
 
 def start():
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import tts_runtime
+    if LANGUAGE not in ('zh', 'ja'):
+        raise ValueError('language')
     reference = tts_runtime.setup(ROOT)
     os.chdir(PROJECT)
     sys.path.insert(0, str(PROJECT / 'src'))
@@ -85,10 +51,11 @@ def start():
     def synth(text, wave_only=False):
         if not isinstance(text, str) or not 1 <= len(text) <= 110 or re.search(r'[\x00-\x1f<>\\\[\]]|https?:', text, re.I):
             raise ValueError('text')
-        # Only this worker supplies style directives. Keep the original
-        # caption untouched and use natural Mandarin for the spoken name.
-        words = re.sub(r'[（）()]', '，', text).strip('， ')
-        words = re.sub(r'(?<![a-zA-Z])Astra(?![a-zA-Z])', '阿斯特拉', words, flags=re.I)
+        # Keep the caption intact. Supply the style here and pronounce
+        # the name in the target language.
+        comma = '、' if JAPANESE else '，'
+        words = re.sub(r'[（）()]', comma, text).strip(comma + ' ')
+        words = re.sub(r'(?<![a-zA-Z])Astra(?![a-zA-Z])', 'アストラ' if JAPANESE else '阿斯特拉', words, flags=re.I)
         if not re.search(r'[\w\u3400-\u9fff]', words):
             raise ValueError('no speech')
         # Maintain a stable cross-language identity; punctuation supplies
@@ -102,10 +69,10 @@ def start():
                 min_len=2, max_len=max_patches, inference_timesteps=8, cfg_value=2.,
                 retry_badcase=False, seed=seed)
             samples = audio.float().cpu().numpy().squeeze()
-            if len(samples) >= int(lm.sample_rate) * .16 * max_patches:
+            if int(lm.sample_rate) != 48000 or len(samples) >= int(lm.sample_rate) * .16 * max_patches:
                 continue
             try:
-                return dict(accelerated=accelerated, **encode(samples, int(lm.sample_rate), np, sf, wave_only))
+                return dict(accelerated=accelerated, **tts_runtime.encode(samples, int(lm.sample_rate), np, sf, wave_only))
             except ValueError:
                 if seed == seeds[-1]:
                     raise
@@ -113,28 +80,7 @@ def start():
     return synth
 
 
-def run():
-    started = time.monotonic()
-    synth = start()
-    send('ready', **synth(HELLO, wave_only=os.environ.get('ASTRA_WAVE_GREETING') == '1'), ms=round((time.monotonic() - started) * 1000))
-    for line in sys.stdin.buffer:
-        if len(line) > 2500:
-            break
-        try:
-            job = json.loads(line)
-            if job.get('stop'):
-                return
-            started = time.monotonic()
-            chunk = synth(job.get('text'))
-            send('reply', id=job['id'], **chunk, ms=round((time.monotonic() - started) * 1000))
-        except Exception as ex:
-            send('error', kind=type(ex).__name__)
-
-
 if __name__ == '__main__':
-    with open(os.devnull, 'w') as quiet, contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
-        try:
-            run()
-        except Exception as ex:
-            send('fatal', kind=type(ex).__name__)
-            sys.exit(1)
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import tts_runtime
+    tts_runtime.run_worker(start, HELLO)

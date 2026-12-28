@@ -1,6 +1,7 @@
 import {existsSync,lstatSync,readFileSync,realpathSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join, resolve} from 'node:path';
+import {ttsSettings} from './tts-models.mjs';
 import {localRoot,projectRoot,silverDragon} from '../paths.mjs';
 
 // Exports often include bracketed names, spaces and epoch suffixes. Accept
@@ -22,7 +23,7 @@ export function readVoicePaths(root = localRoot) {
   } catch (error) {
     if (error.code !== 'ENOENT') return {error: 'local/config.json 格式无效'};
   }
-  for (const key of ['ttsHome', 'rvcHome']) {
+  for (const key of ['ttsHome', 'rvcHome', 'breezeHome']) {
     if (key in config && (typeof config[key] !== 'string' || !config[key].trim() || config[key].includes('\0'))) {
       return {error: key + ' 需要填写目录'};
     }
@@ -58,10 +59,13 @@ export function readVoicePaths(root = localRoot) {
       return {error:'请检查 referenceVoices 中的声线标识、名称和 SHA-256'};
     }
     ids.add(id);names.add(name);
-    referenceVoices.push({id,name,sha256:sha256.toLowerCase(),...(language?{language}:{})});
+    try{
+      referenceVoices.push({id,name,sha256:sha256.toLowerCase(),...(language?{language}:{}),...ttsSettings(entry,language)});
+    }catch{return {error:'请检查 referenceVoices 中的 TTS 模型、可用语言与 Breeze 参考音逐字稿'};}
   }
   return {
     ttsHome: resolve(root, config.ttsHome ?? 'tts'),
+    ...(config.breezeHome?{breezeHome:resolve(root,config.breezeHome)}:{}),
     rvcHome: resolve(root, config.rvcHome ?? 'rvc'),
     referenceSha256: sha.toLowerCase(),
     ...(referenceVoices.length ? {referenceVoices} : {}),

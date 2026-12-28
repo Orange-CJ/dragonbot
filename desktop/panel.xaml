@@ -1032,8 +1032,8 @@
                 <Grid.ColumnDefinitions><ColumnDefinition Width="155"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <Border CornerRadius="9" Background="#F2F1F9" Padding="3" VerticalAlignment="Center">
                   <UniformGrid Name="QQVoiceLanguages" Rows="1" Columns="2" AutomationProperties.Name="QQ 语音语言">
-                    <RadioButton Name="QQVoiceJa" GroupName="QQVoiceLanguage" Tag="ja" Style="{StaticResource Pill}" Content="日语" ToolTip="Irodori 日语配音" IsChecked="True"/>
-                    <RadioButton Name="QQVoiceZh" GroupName="QQVoiceLanguage" Tag="zh" Style="{StaticResource Pill}" Content="中文" ToolTip="VoxCPM 普通话配音"/>
+                    <RadioButton Name="QQVoiceJa" GroupName="QQVoiceLanguage" Tag="ja" Style="{StaticResource Pill}" Content="日语" ToolTip="日语配音可选 Irodori 或 VoxCPM 2" IsChecked="True"/>
+                    <RadioButton Name="QQVoiceZh" GroupName="QQVoiceLanguage" Tag="zh" Style="{StaticResource Pill}" Content="中文" ToolTip="中文配音可选 VoxCPM 2 或 Breeze TTS 2"/>
                   </UniformGrid>
                 </Border>
                 <TextBlock Grid.Column="1" Style="{StaticResource Label}" Text="声线" VerticalAlignment="Center" Margin="22,0,12,0"/>
@@ -1468,7 +1468,7 @@
                 <Grid Grid.Column="0">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                   <TextBlock Text="中文声线" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                  <ComboBox Grid.Column="1" Name="TtsZh" Tag="ttsZh" Style="{StaticResource CallPicker}" AutomationProperties.Name="中文声线" ToolTip="VoxCPM 合成时使用的参考声音。"/>
+                  <ComboBox Grid.Column="1" Name="TtsZh" Tag="ttsZh" Style="{StaticResource CallPicker}" AutomationProperties.Name="中文声线" ToolTip="中文合成使用的声线和模型。"/>
                   <Button Name="SampleZh" Style="{StaticResource Plain}" Grid.Column="2" Margin="6,0,0,0" Height="32" MinWidth="60" Foreground="#6756BC" Padding="5,4" ToolTip="播放所选的参考原音" AutomationProperties.Name="试听中文参考音">
                     <StackPanel Orientation="Horizontal">
                       <Path Name="GlyphZh" Data="M2 1 L12 7 L2 13 Z" Fill="#7664C4" VerticalAlignment="Center" Margin="0,0,5,0"/>
@@ -1479,7 +1479,7 @@
                 <Grid Grid.Column="2">
                   <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                   <TextBlock Text="日语声线" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                  <ComboBox Grid.Column="1" Name="TtsJa" Tag="ttsJa" Style="{StaticResource CallPicker}" AutomationProperties.Name="日语声线" ToolTip="Irodori 合成时使用的参考声音。"/>
+                  <ComboBox Grid.Column="1" Name="TtsJa" Tag="ttsJa" Style="{StaticResource CallPicker}" AutomationProperties.Name="日语声线" ToolTip="日语合成使用的声线和模型。"/>
                   <Button Name="SampleJa" Style="{StaticResource Plain}" Grid.Column="2" Margin="6,0,0,0" Height="32" MinWidth="60" Foreground="#6756BC" Padding="5,4" ToolTip="播放所选的参考原音" AutomationProperties.Name="试听日语参考音">
                     <StackPanel Orientation="Horizontal">
                       <Path Name="GlyphJa" Data="M2 1 L12 7 L2 13 Z" Fill="#7664C4" VerticalAlignment="Center" Margin="0,0,5,0"/>
@@ -1940,13 +1940,13 @@
             <Button Name="VoiceEditHidden" Content="已移出" DockPanel.Dock="Right" Style="{StaticResource Plain}" Foreground="#6756BC" Padding="10,5" Margin="0,0,5,0" Visibility="Collapsed"/>
             <TextBlock FontWeight="SemiBold" FontSize="19" VerticalAlignment="Center" Text="编辑声线"/>
           </DockPanel>
-          <TextBlock Style="{StaticResource Small}" Margin="0,8,0,17" Text="所有伙伴共用名称和可用语言，通话和 QQ 各自选择声音。" TextWrapping="Wrap"/>
+          <TextBlock Style="{StaticResource Small}" Margin="0,8,0,17" Text="所有伙伴共用声线和合成模型。通话和 QQ 可以分别选声线。" TextWrapping="Wrap"/>
           <StackPanel Name="VoiceEditFields">
             <ComboBox Name="VoiceEditList" SelectedValuePath="Tag" Style="{StaticResource CallPicker}" Height="38" AutomationProperties.Name="选择要编辑的声线"/>
             <TextBlock Name="VoiceEditDetail" Style="{StaticResource Small}" Margin="2,6,0,0" TextWrapping="Wrap"/>
             <Grid Name="VoiceEditOptions" Margin="0,16,0,0">
               <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition Width="146"/></Grid.ColumnDefinitions>
-              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="37"/></Grid.RowDefinitions>
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="37"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
               <DockPanel Margin="0,0,0,7">
                 <Button Name="VoiceEditReset" Content="恢复原名" DockPanel.Dock="Right" Style="{StaticResource Plain}" Foreground="#6756BC" Padding="4,0" FontSize="12.5"/>
                 <TextBlock Text="声线名称" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
@@ -1960,10 +1960,35 @@
                 <ComboBoxItem Tag="zh" Content="仅中文"/>
                 <ComboBoxItem Tag="ja" Content="仅日语"/>
               </ComboBox>
+              <StackPanel Grid.Row="2" Grid.ColumnSpan="3" Margin="0,12,0,0">
+                <UniformGrid Rows="1" Margin="-5,0">
+                  <StackPanel Name="VoiceEditZhField" Margin="5,0">
+                    <TextBlock Text="中文 TTS 模型" Style="{StaticResource Small}" Margin="0,0,0,5"/>
+                    <ComboBox Name="VoiceEditModelZh" SelectedValuePath="Tag" SelectedIndex="0" Style="{StaticResource CallPicker}" Height="36" AutomationProperties.Name="中文 TTS 模型">
+                      <ComboBoxItem Tag="voxcpm" Content="VoxCPM 2"/>
+                      <ComboBoxItem Tag="breeze" Content="Breeze TTS 2"/>
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Name="VoiceEditJaField" Margin="5,0">
+                    <TextBlock Text="日语 TTS 模型" Style="{StaticResource Small}" Margin="0,0,0,5"/>
+                    <ComboBox Name="VoiceEditModelJa" SelectedValuePath="Tag" SelectedIndex="0" Style="{StaticResource CallPicker}" Height="36" AutomationProperties.Name="日语 TTS 模型">
+                      <ComboBoxItem Tag="irodori" Content="Irodori"/>
+                      <ComboBoxItem Tag="voxcpm" Content="VoxCPM 2"/>
+                    </ComboBox>
+                  </StackPanel>
+                </UniformGrid>
+                <TextBlock Name="VoiceEditModelWarning" Foreground="#975814" TextWrapping="Wrap" FontSize="12" Margin="0,6,0,0" Visibility="Collapsed"/>
+                <StackPanel Name="VoiceEditTranscriptField" Margin="0,10,0,0" Visibility="Collapsed">
+                  <TextBlock Style="{StaticResource Small}" Text="参考音逐字稿 · Breeze 必填，请照录音原话填写" Margin="0,0,0,5"/>
+                  <Border BorderBrush="#DDDDEE" Background="#F9F9FD" BorderThickness="1" CornerRadius="8" Padding="8,5">
+                    <TextBox Name="VoiceEditRefText" MaxLength="1000" Background="Transparent" BorderThickness="0" FontSize="13.5" Height="62" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Breeze 参考音逐字稿"/>
+                  </Border>
+                </StackPanel>
+              </StackPanel>
             </Grid>
           </StackPanel>
           <Border Name="VoiceEditNote" Background="#F5F4FC" CornerRadius="9" Padding="13,11" Margin="0,14,0,0">
-            <ScrollViewer Name="VoiceEditScroll" MaxHeight="140" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer Name="VoiceEditScroll" MaxHeight="96" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <TextBlock Name="VoiceEditHint" Foreground="#554A88" FontSize="13" LineHeight="20" TextWrapping="Wrap"/>
             </ScrollViewer>
           </Border>
@@ -2002,6 +2027,7 @@
           </UniformGrid>
           <Grid Name="ImportFields" Margin="0,16,0,0" Visibility="Collapsed">
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition Width="146"/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <StackPanel>
               <TextBlock Text="声线名称" Style="{StaticResource Small}" Margin="0,0,0,6"/>
               <Border BorderBrush="#DDDDEE" Background="#F9F9FD" BorderThickness="1" CornerRadius="8" Height="36" Padding="10,0">
@@ -2015,6 +2041,31 @@
                 <ComboBoxItem Tag="zh" Content="仅中文"/>
                 <ComboBoxItem Tag="ja" Content="仅日语"/>
               </ComboBox>
+            </StackPanel>
+            <StackPanel Grid.Row="1" Grid.ColumnSpan="3" Margin="0,12,0,0">
+              <UniformGrid Rows="1" Margin="-5,0">
+                <StackPanel Name="ImportZhField" Margin="5,0">
+                  <TextBlock Text="中文 TTS 模型" Style="{StaticResource Small}" Margin="0,0,0,5"/>
+                  <ComboBox Name="ImportModelZh" SelectedValuePath="Tag" SelectedIndex="0" Style="{StaticResource CallPicker}" Height="36" AutomationProperties.Name="中文 TTS 模型">
+                    <ComboBoxItem Tag="voxcpm" Content="VoxCPM 2"/>
+                    <ComboBoxItem Tag="breeze" Content="Breeze TTS 2"/>
+                  </ComboBox>
+                </StackPanel>
+                <StackPanel Name="ImportJaField" Margin="5,0">
+                  <TextBlock Text="日语 TTS 模型" Style="{StaticResource Small}" Margin="0,0,0,5"/>
+                  <ComboBox Name="ImportModelJa" SelectedValuePath="Tag" SelectedIndex="0" Style="{StaticResource CallPicker}" Height="36" AutomationProperties.Name="日语 TTS 模型">
+                    <ComboBoxItem Tag="irodori" Content="Irodori"/>
+                    <ComboBoxItem Tag="voxcpm" Content="VoxCPM 2"/>
+                  </ComboBox>
+                </StackPanel>
+              </UniformGrid>
+              <TextBlock Name="ImportModelWarning" Foreground="#975814" TextWrapping="Wrap" FontSize="12" Margin="0,6,0,0" Visibility="Collapsed"/>
+              <StackPanel Name="ImportTranscriptField" Margin="0,10,0,0" Visibility="Collapsed">
+                <TextBlock Style="{StaticResource Small}" Text="参考音逐字稿 · Breeze 必填，请照录音原话填写" Margin="0,0,0,5"/>
+                <Border BorderBrush="#DDDDEE" Background="#F9F9FD" BorderThickness="1" CornerRadius="8" Padding="8,5">
+                  <TextBox Name="ImportRefText" MaxLength="1000" Background="Transparent" BorderThickness="0" FontSize="13.5" Height="62" TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Breeze 参考音逐字稿"/>
+                </Border>
+              </StackPanel>
             </StackPanel>
           </Grid>
           <TextBlock Name="ImportHint" Style="{StaticResource Small}" Margin="0,14,0,0" LineHeight="20"/>

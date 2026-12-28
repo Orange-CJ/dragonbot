@@ -1,3 +1,4 @@
+import {modelFor} from './tts-models.mjs';
 import {defaultModel} from '../companion.mjs';
 
 // Only explicit choices use a dedicated OpenAI transport. Existing profiles
@@ -40,7 +41,7 @@ export const sessionBudget=(standard,duration=defaultDuration)=>
   Math.ceil(standard*Math.max(1,Math.min(duration,longestDuration)/defaultDuration));
 
 export function supportsVoiceLanguage(voice,language){
-  return !!voice&&(voice.language===undefined||voice.language===language);
+  return !!modelFor(voice,language);
 }
 export function acceptsCallOption(name,value,voices=[]){
   if(typeof name!=='string')return false;

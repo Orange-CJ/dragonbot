@@ -4,7 +4,7 @@ import {delimiter,join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {ffmpegSha256, modelRoot, localRoot, projectRoot, tunnelExe, tunnelSha256} from '../src/paths.mjs';
 import {voicePaths, referenceCatalog} from '../src/calls/voice-paths.mjs';
-import {canSpeak,hasModel} from '../src/calls/live-speech.mjs';
+import {canSpeak,hasModel,hasEngine} from '../src/calls/live-speech.mjs';
 import {canConvert} from '../src/calls/live-vc-worker.mjs';
 import {loadAvatar,avatarRuntimes} from '../src/calls/avatar.mjs';
 
@@ -69,13 +69,15 @@ if (voicePaths.error) {
   report('本机语音配置', false, voicePaths.error, true);
 } else {
   const clips = referenceCatalog();
-  const builtIn=hasModel('ja')&&!voicePaths.referenceSha256;
+  const builtIn=hasEngine('irodori')&&!voicePaths.referenceSha256;
   if(builtIn)report('内置银龙声线 · 仅日语',clips.some(v=>v.id==='iro'&&v.bundled&&v.language==='ja'),
     '请从完整源码恢复 assets/voices/iro.wav',true);
   const configured=clips.filter(v=>!v.bundled);
   const expected = Number(!!voicePaths.referenceSha256) + (voicePaths.referenceVoices?.length ?? 0);
-  for(const [lang,name] of [['zh','中文 VoxCPM'],['ja','日语 Irodori']]){
-    report(name+' 引擎文件',hasModel(lang),'可运行安装环境.cmd 选择对应语言');
+  report('VoxCPM 2 引擎文件（中文、日语）',hasEngine('voxcpm'),'可运行安装环境.cmd 选择 VoxCPM');
+  report('Irodori 引擎文件（仅日语）',hasEngine('irodori'),'可运行安装环境.cmd 选择 Irodori');
+  report('Breeze TTS 2 引擎文件（中文）',hasEngine('breeze'),'可在安装环境.cmd 连接已有的 Breeze TTS 2，或配置 breezeHome');
+  for(const [lang,name] of [['zh','中文'],['ja','日语']]){
     if(hasModel(lang))report(name+' 可用参考音',clips.some(clip=>canSpeak(lang,clip.id)),
       '可在通话中心导入对应语言的声线，已导入的个人声线请在面板查看');
   }

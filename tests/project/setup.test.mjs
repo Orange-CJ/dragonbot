@@ -26,7 +26,10 @@ test('双击默认只装基础项，检查与退出均不选组件',async()=>{
   assert.deepEqual(await answers('q'),{cancel:true});
   assert.deepEqual(await answers(),{cancel:true});
   assert.deepEqual([...menuChoice('1，2 3、4 4').selected.keys()],['memory','preview','phone','ffmpeg']);
+  assert.deepEqual([...menuChoice('10').selected.keys()],['breeze']);
   assert.throws(()=>menuChoice('11'));
+  assert.throws(()=>parseArgs(['--breeze']));
+  assert.deepEqual(parseArgs(['--breeze','安装目录']).selected.get('breeze'),[resolve('安装目录')]);
 });
 test('安装本地语音必须明确确认，拒绝只跳过语音，取消拖入路径只跳过该项',async()=>{
   assert.deepEqual([...(await answers('1 5 6 7','','')).selected.keys()],['memory']);

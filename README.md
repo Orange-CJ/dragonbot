@@ -141,7 +141,7 @@ B 站账号可以独立登录，暂停 QQ 后公开互动仍由 B 站页面的�
 
 ## 让她发 QQ 语音
 
-[绑定并启用 QQ](#绑定-qq可选) 后，按[本机语音组件说明](docs/可选组件.md#中文和日语合成)安装对应引擎。日语 Irodori 自带「银龙」声线，中文 VoxCPM 需要另选或导入一条中文可用的声线。
+[绑定并启用 QQ](#绑定-qq可选) 后，按[本机语音组件说明](docs/可选组件.md#中文和日语合成)安装对应引擎。日语 Irodori 自带「银龙」声线，VoxCPM 2 可以说中文或日语，Breeze TTS 2 可以说中文。导入或编辑本机声线时可以按语言分别指定模型。
 
 1. 打开 **偏好设置 → QQ 语音回复**，选 **中文** 或 **日语**。声线可以选 **跟随通话**，也可以为 QQ 单独选一条或[导入自己的声线](#编辑声线)。
 2. 点 **试听** 听一句本机合成的问候，试听不会发消息。满意后打开 **QQ 语音回复**，在私聊里发一句「今天过得怎么样？」
@@ -223,8 +223,8 @@ B 站账号可以独立登录，暂停 QQ 后公开互动仍由 B 站页面的�
 | 想听到什么 | 选择 | 需要准备 |
 | --- | --- | --- |
 | 直接和 Live 聊，随时换语言 | 原生 | 48 条内置声线，还能设计自己的音色。音色不锁定语言 |
-| 用自己的声线说普通话 | 中文 | 本机 VoxCPM 和中文参考音 |
-| 你说中文，她说日语，配中文字幕 | 日语 | 本机 Irodori，默认使用「银龙」 |
+| 用自己的声线说普通话 | 中文 | 本机 VoxCPM 2 或 Breeze TTS 2，配合中文参考音 |
+| 你说中文，她说日语，配中文字幕 | 日语 | 本机 Irodori（默认使用「银龙」）或 VoxCPM 2 |
 | 保留原生说话方式，换音色 | 变声 | 本机 RVC 和变声模型 |
 
 **调原声和试听**　在 **通话中心 → 原生 / 变声 → 调节原声** 里，按名字、语言或声别筛选，调整语气、接话时机、输出增益、语速、声调和说话风格。可以先试听，再应用参数。点击试听并确认后才会生成新片段。GPT-Live 按会话时长计费，使用相同原声做本机变声可以复用缓存。[参数和计费说明](docs/使用说明.md#调节原声和试听)
@@ -239,8 +239,9 @@ B 站账号可以独立登录，暂停 QQ 后公开互动仍由 B 站页面的�
 
 在 **通话中心** 选中文或日语，点 **编辑声线**。也可以从 **通话设置** 或 **偏好设置 → QQ 语音回复** 进入。**所有伙伴共用声线库，每位伙伴单独选择通话和 QQ 的声音。**
 
-- **导入**　点 **导入声线**，选择有权使用的 WAV（1–60 秒，最大 32 MiB）。填名称、选语言，点 **加入声线库**。关闭编辑窗口后，在对应语言的列表选用。
+- **导入**　点 **导入声线**，选择有权使用的 WAV（1–60 秒，最大 32 MiB）。填名称、选语言和模型，点 **加入声线库**。关闭编辑窗口后，在对应语言的列表选用。
 - **试听**　点 **参考音** 听原片段，点 **合成试听** 听本机模型说一句问候。合成需要[中文或日语引擎](docs/可选组件.md#中文和日语合成)。
+- **选择 TTS 模型**　中文可选 VoxCPM 2 或 Breeze TTS 2，日语可选 Irodori 或 VoxCPM 2。同一份录音可以为两种语言分配不同模型。选择 Breeze 后核对或补全参考音原话。已有声线修改模型后点 **保存修改** 即可。
 - **改名或改语言**　选中声线，在 **可用语言** 里选 **中文和日语**、**仅中文** 或 **仅日语**，点 **保存修改**。名称也可以一起改。如果有伙伴需要换声音，先看提示里的替代声线，再点 **确认修改**。
 - **删除**　点 **删除声线**，查看哪些伙伴在用、会换成哪条声线，再点 **确认删除**。受影响的通话和 QQ 设置会自动改用对应语言列表里的第一条声线。只删除库内副本，保留原始 WAV。
 - **移出和恢复**　内置的「银龙」、手动配置的参考音和旧版伙伴目录里的声线可点 **从列表删除**。想再用时，在 **已移出** 里选中它，点 **恢复声线**。
@@ -308,8 +309,9 @@ Astra 能在通话里转头、眨眼、跟着对话变换表情，还能用中�
 
 - **[GPT 娘 · 银白龙姬](https://github.com/Sonata1015/aigirls-live2d-usmodels/tree/13845c2d0b8988f794b0979861f77ff05f44cff9/characters/astra)**　人设原案来自 [ZipZipPipe](https://space.bilibili.com/4168597) 的《AI 娘化》，模型由 [Sonata1015](https://github.com/Sonata1015/aigirls-live2d-usmodels) 制作。DragonBot 保留原画和绑定，在通话中接入口型和表情控制。这是非官方同人作品，仅限个人非商业使用，使用时请保留署名、来源和改动说明。详见[角色使用说明](https://github.com/Sonata1015/aigirls-live2d-usmodels/blob/13845c2d0b8988f794b0979861f77ff05f44cff9/characters/astra/LICENSE.md)。
 - **[LangCore Live2D Studio](https://github.com/Misakago/langcore-live2d-studio)**　感谢 [Misakago](https://github.com/Misakago) 和项目贡献者。DragonBot 使用该项目的角色绑定解析、WebGL 渲染和物理引擎，让龙娘的转头、发丝和表情在浏览器里实时呈现。引擎采用 [AGPL-3.0-only](https://github.com/Misakago/langcore-live2d-studio/blob/eb433788158fd100ab014bb8f872af3085455424/LICENSE) 许可。
-- **[Irodori-TTS](https://github.com/Aratako/Irodori-TTS)**　感谢 [Aratako](https://github.com/Aratako) 和项目贡献者。日语通话配音和 QQ 日语语音回复由 [Irodori-TTS-v5-Small](https://huggingface.co/Aratako/Irodori-TTS-v5-Small) 在本机合成，默认使用 DragonBot 自带的「银龙」参考音。
-- **[VoxCPM](https://github.com/OpenBMB/VoxCPM)**　感谢 [OpenBMB](https://github.com/OpenBMB) 团队和项目贡献者。选好中文参考音后，[VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) 会在本机为通话和 QQ 语音回复合成普通话。
+- **[Irodori-TTS](https://github.com/Aratako/Irodori-TTS)**　感谢 [Aratako](https://github.com/Aratako) 和项目贡献者。日语通话配音和 QQ 日语语音回复可由 [Irodori-TTS-v5-Small](https://huggingface.co/Aratako/Irodori-TTS-v5-Small) 在本机合成，默认使用 DragonBot 自带的「银龙」参考音。
+- **[VoxCPM](https://github.com/OpenBMB/VoxCPM)**　感谢 [OpenBMB](https://github.com/OpenBMB) 团队和项目贡献者。选好参考音后，[VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) 可以在本机为通话和 QQ 语音回复合成普通话和日语。
+- **[Breeze TTS 2](https://huggingface.co/BreezeBlue/Breeze-TTS-2)**　感谢 BreezeBlue 团队和项目贡献者。可连接已有的本机模型进行中文合成。请遵守[模型许可](https://huggingface.co/BreezeBlue/Breeze-TTS-2/blob/main/LICENSE)。
 
 角色模型和 Studio 引擎均需自行获取，未打入源码或 Windows 压缩包。语音模型权重可通过安装脚本按需下载。
 

@@ -1,0 +1,182 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {copyFileSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {dirname,join} from 'node:path';
+import {projectRoot,silverDragon} from '../../src/paths.mjs';
+import {linkBreeze} from '../../scripts/setup/breeze.mjs';
+import {openReferenceLibrary,breezeTranscripts} from '../../src/calls/voice-import.mjs';
+import {readVoicePaths} from '../../src/calls/voice-paths.mjs';
+import {acceptsCallOption} from '../../src/calls/call-options.mjs';
+import {modelFor,changedRoutes} from '../../src/calls/tts-models.mjs';
+import {modelAvailability,speechRoute,breezeHome} from '../../src/calls/live-speech.mjs';
+import {createVoiceReplies} from '../../src/chat/voice-reply.mjs';
+
+const models={zh:'breeze',ja:'voxcpm'};
+const refText='这句只用来核对参考录音。';
+function setup(t){
+  const root=mkdtempSync(join(tmpdir(),'dragonbot-voice-route-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true,maxRetries:3}));
+  const file=join(root,'语音.wav'),library=openReferenceLibrary(root);
+  copyFileSync(join(projectRoot,silverDragon.asset),file);
+  const source=readFileSync(file);
+  const preview=library.ingest({action:'preview',file});
+  assert.equal(preview.result,'preview');
+  const put=patch=>library.ingest({action:'apply',file,name:'试音',language:'both',revision:preview.revision,...patch});
+  return {root,file,source,library,put};
+}
+function change(lib,clip,patch,shared=[]){
+  return lib.edit({action:'apply',operation:'update',voiceId:clip.id,revision:lib.menu(shared).voiceRevision,
+    name:clip.name,language:clip.language??'both',...patch},shared);
+}
+
+test('旧声线按原语言路由，模型和语言不匹配时拒绝请求',()=>{
+  assert.equal(modelFor({},'zh'),'voxcpm');
+  assert.equal(modelFor({},'ja'),'irodori');
+  for(const language of ['zh','ja']){
+    assert.equal(modelFor({language,ttsModels:{[language]:'voxcpm'}},language),'voxcpm');
+    const forbidden=language==='ja'?'breeze':'irodori';
+    const clip={id:'x',ttsModels:{[language]:forbidden}};
+    assert.equal(modelFor(clip,language),null);
+    assert.equal(acceptsCallOption(language==='zh'?'ttsZh':'ttsJa','x',[clip]),false);
+  }
+  assert.equal(modelFor({language:'zh'},'ja'),null);
+  assert.equal(modelFor({},'en'),null);
+  assert.equal(modelFor({ttsModels:{zh:'../../x'}},'zh'),null);
+});
+test('导入拒绝错误组合、未知模型和不完整逐字稿，仍可在同一预览中修正',t=>{
+  const {put}=setup(t);
+  for(const ttsModels of [null,'breeze',false,[],{ja:'breeze'},{zh:'irodori'},{en:'breeze'},{zh:'VOX'},{zh:['breeze']}]){
+    assert.equal(put({ttsModels}).result,'model');
+  }
+  assert.equal(put({language:'ja',ttsModels:{zh:'voxcpm'}}).result,'model');
+  for(const text of [null,undefined,'  ','a\0b',[],12,'字'.repeat(1001),'sk-'+'X'.repeat(25)]){
+    assert.equal(put({ttsModels:models,refText:text}).result,'transcript');
+  }
+  assert.equal(put({ttsModels:{zh:'voxcpm'},refText}).result,'transcript');
+  assert.equal(put({ttsModels:models,refText}).result,'ok');
+});
+test('一份 WAV 两套路由，重启、改名、仅改模型和缩窄语言不改动参考音',t=>{
+  const {put,root,source,file}=setup(t);
+  const {id}=put({ttsModels:models,refText});
+  const lib=openReferenceLibrary(root),initial=lib.resolve(id);
+  const sanitized=readFileSync(initial.file); // import strips incidental WAV metadata
+  assert.deepEqual(initial.ttsModels,models);
+  assert.equal(initial.refText,refText);
+  assert.equal(modelFor(initial,'zh'),'breeze');
+  assert.equal(modelFor(initial,'ja'),'voxcpm');
+  const rev=lib.menu().voiceRevision;
+  assert.equal(change(lib,initial,{operation:'rename',name:'薄荷'}).result,'ok');
+  const renamed=lib.resolve(id);
+  assert.deepEqual(changedRoutes([initial],[renamed]),[]);
+  assert.equal(renamed.refText,refText);
+  assert.equal(change(lib,renamed,{ttsModels:models,refText:'更正原文。'}).result,'ok');
+  assert.deepEqual(changedRoutes([renamed],[lib.resolve(id)]),[{id,language:'zh'}]);
+  assert.equal(change(lib,renamed,{ttsModels:models,refText,revision:rev}).result,'conflict');
+  assert.equal(change(lib,renamed,{language:'ja'}).result,'ok');
+  const ja=openReferenceLibrary(root).resolve(id);
+  assert.deepEqual(ja.ttsModels,{ja:'voxcpm'});
+  assert.equal(ja.refText,undefined);
+  assert.equal(modelFor(ja,'zh'),null);
+  assert.equal(change(lib,ja,{ttsModels:{ja:'irodori'}}).result,'ok');
+  assert.deepEqual(changedRoutes([ja],[lib.resolve(id)]),[{id,language:'ja'}]);
+  assert.deepEqual(readFileSync(file),source);
+  assert.deepEqual(readFileSync(ja.file),sanitized);
+});
+test('本机配置及旧声线的覆盖项绑定原音摘要，隐藏和恢复保留模型',t=>{
+  const {root,library}=setup(t);
+  const clip={name:'旧录音',id:'custom',sha256:'a'.repeat(64)};
+  const shared=[clip];
+  const config=join(root,'config.json'),breeze=join(root,'独立环境');
+  writeFileSync(config,JSON.stringify({breezeHome:'独立环境',referenceVoices:[{...clip,ttsModels:models,refText}]}));
+  const paths=readVoicePaths(root);
+  assert.equal(breezeHome(paths),breeze);
+  assert.equal(paths.referenceVoices[0].refText,refText);
+  writeFileSync(config,JSON.stringify({referenceVoices:[{...clip,ttsModels:{ja:'breeze'}}]}));
+  assert.ok(readVoicePaths(root).error);
+  assert.equal(change(library,clip,{ttsModels:models,refText},shared).result,'ok');
+  for(const operation of ['remove','restore'])assert.equal(change(library,clip,{operation},shared).result,'ok');
+  const peer=openReferenceLibrary(root);
+  assert.deepEqual(peer.resolve(clip.id,clip).ttsModels,models);
+  assert.equal(peer.resolve(clip.id,clip).refText,refText);
+  assert.equal(peer.resolve(clip.id,{...clip,sha256:'b'.repeat(64)}).refText,undefined);
+});
+test('按音频内容建议本地 Breeze 逐字稿，改名和清理元数据不影响匹配，建议文本不进入声线存档',t=>{
+  const {root,file}=setup(t),dir=join(root,'references');
+  mkdirSync(dir,{recursive:true});
+  const presets=join(dir,'presets.json');
+  writeFileSync(presets,JSON.stringify([{id:'../语音',text:'bad'},{id:'first',text:refText}]));
+  assert.equal(breezeTranscripts(root).size,0);
+  copyFileSync(file,join(dir,'first.wav'));
+  const hints=breezeTranscripts(root);
+  const lib=openReferenceLibrary(root,hints);
+  const preview=lib.ingest({action:'preview',file});
+  assert.equal(preview.suggestedText,refText);
+  const {id}=lib.ingest({action:'apply',file,revision:preview.revision,name:'桃子',language:'both',
+    ttsModels:{zh:'voxcpm',ja:'irodori'}});
+  assert.equal(lib.menu().voices[0].suggestedText,refText);
+  assert.equal(lib.resolve(id).refText,undefined);
+  assert.equal(lib.resolve(id).suggestedText,undefined);
+  assert.ok(!readFileSync(join(dir,'voices.json'),'utf8').includes(refText));
+  const clip=lib.resolve(id);
+  const updated='以人工更正为准。';
+  assert.equal(change(lib,clip,{ttsModels:models,refText:updated}).result,'ok');
+  assert.equal(lib.menu().voices[0].refText,updated);
+  assert.equal(lib.menu().voices[0].suggestedText,undefined);
+  writeFileSync(presets,'broken');
+  assert.equal(breezeTranscripts(root).size,0);
+});
+test('实际可用性取决于选中的推理环境，缺文件不擅自切换模型',t=>{
+  const {root}=setup(t);
+  const paths={ttsHome:join(root,'tts'),breezeHome:join(root,'单独安装')};
+  const mock=(home,parts)=>{for(const rel of parts){
+    const p=join(home,rel);mkdirSync(dirname(p),{recursive:true});writeFileSync(p,'stub');
+  }};
+  mock(paths.ttsHome,['VoxCPM/.venv/Scripts/python.exe','VoxCPM/src/voxcpm/__init__.py','models/VoxCPM2/config.json']);
+  const both={ttsModels:models,refText};
+  assert.deepEqual(modelAvailability(paths),{voxcpm:true,irodori:false,breeze:false});
+  assert.equal(speechRoute(both,'zh',paths),null);
+  assert.equal(speechRoute(both,'ja',paths).model,'voxcpm');
+  assert.equal(speechRoute({},'ja',paths),null);
+  const config=join(root,'config.json'),old={ttsHome:paths.ttsHome,extra:'保留'};
+  writeFileSync(config,JSON.stringify(old));
+  assert.throws(()=>linkBreeze(root,paths.breezeHome),/文件不完整/);
+  assert.deepEqual(JSON.parse(readFileSync(config)),old);
+  mock(paths.breezeHome,['.venv/Scripts/python.exe','engine/breeze_infer/runtime.py',
+    'engine/breeze_infer/templates.py','engine/models/fast_streaming.py']);
+  mock(join(paths.breezeHome,'models/Breeze-TTS-2'),['config.json','tokenizer.json','model.safetensors.index.json',
+    'model-00001-of-00002.safetensors','model-00002-of-00002.safetensors','audio_tokenizer/config.json','audio_tokenizer/model.safetensors']);
+  assert.equal(speechRoute({ttsModels:models},'zh',paths),null);
+  linkBreeze(root,paths.breezeHome);
+  linkBreeze(root,paths.breezeHome);
+  assert.deepEqual(JSON.parse(readFileSync(config)),{...old,breezeHome:paths.breezeHome});
+  const route=speechRoute(both,'zh',readVoicePaths(root));
+  assert.equal(route.model,'breeze');
+  assert.equal(route.home,paths.breezeHome);
+  assert.equal(route.entry,join(projectRoot,'voice/live-breeze.py'));
+  assert.equal(speechRoute({ttsModels:{ja:'breeze'},refText},'ja',paths),null);
+});
+test('修改当前语言模型后重建 QQ 常驻进程，其他语言不受影响，通话中的借用持续到挂断',async()=>{
+  const workers=[],sample={fmt:'wav',sound:'greeting'};
+  const pool=createVoiceReplies({available:()=>true,speech:options=>{
+    const n=workers.length;
+    const w={options,ready:Promise.resolve(sample),speak:async()=>n,closed:false,close(){this.closed=true;}};
+    workers.push(w);return w;
+  }});
+  try{
+    pool.select('mint','zh');
+    assert.equal((await pool.audition('zh','mint')).result,'ok');
+    pool.refresh([{id:'mint',language:'ja'},{id:'another',language:'zh'}]);
+    pool.select('mint','zh');assert.equal(workers.length,1);
+    pool.refresh([{id:'mint',language:'zh'}]);
+    pool.select('mint','zh');assert.ok(workers[0].closed);assert.equal(workers.length,2);
+    pool.call(true);
+    const lease=pool.borrow({language:'zh',voiceId:'mint',signal:new AbortController().signal,accelerated:true});
+    pool.refresh([{id:'mint',language:'zh'}]);
+    pool.select('mint','zh');assert.equal(await lease.speak('还在吗？','warm'),1);
+    assert.equal(workers[1].closed,false);
+    pool.call(false);await Promise.resolve();
+    assert.ok(workers[1].closed);assert.equal(workers.length,3);
+  }finally{pool.close();}
+  assert.ok(workers.every(w=>w.closed));
+});

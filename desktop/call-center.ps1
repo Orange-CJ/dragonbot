@@ -22,6 +22,24 @@ function Set-CenterChoices($box,$items,[string]$selected){
     if($box.SelectedValue -cne $selected){$box.SelectedValue=$selected}
     $box.ToolTip=[string]$box.SelectedItem.Content
 }
+function Get-VoiceModel($clip,[string]$language){
+    if($clip.ttsModels.$language){return [string]$clip.ttsModels.$language}
+    if($language -eq 'ja'){return 'irodori'}
+    return 'voxcpm'
+}
+function Get-VoiceModelName([string]$model){
+    switch($model){'irodori'{'Irodori'}'voxcpm'{'VoxCPM 2'}'breeze'{'Breeze TTS 2'}default{'本机配音'}}
+}
+function Get-SelectedModel([string]$voiceId,[string]$language){
+    $clip=if($voiceId -and $script:voiceClips){$script:voiceClips[$voiceId]}
+    return Get-VoiceModel $clip $language
+}
+function Test-SelectedModel([string]$voiceId,[string]$language){
+    if(!$script:speechEngines.models){return [bool]$script:speechEngines.$language}
+    $model=Get-SelectedModel $voiceId $language
+    return [bool]$script:speechEngines.models.$model
+}
+
 # Reuse the language-filtered call catalog. The reserved @call entry follows
 # future call changes; a concrete ID pins just this companion's QQ speaker.
 function Sync-QQVoicePicker {
@@ -100,18 +118,22 @@ function Sync-CallCenter([bool]$busy){
         $uiCenterTrialBar.Visibility=if(!$busy){'Visible'}else{'Collapsed'}
         $uiCenterTrial.Visibility=if($tts){'Visible'}else{'Collapsed'}
         $uiCenterTrialInfo.Margin=if($tts){'10,0,0,0'}else{'0,0,0,0'}
+        $hasEngine=$tts -and (Test-SelectedModel $uiCenterVoice.SelectedItem.Tag $sound)
+        $engineName=if($tts){Get-VoiceModelName (Get-SelectedModel $uiCenterVoice.SelectedItem.Tag $sound)}
         $uiCenterTrial.IsEnabled=$script:trialStream -or $script:audition -or
-            ($tts -and !$busy -and $uiCenterVoice.IsEnabled -and $uiCenterVoice.SelectedItem -and $script:speechEngines.$sound)
+            ($tts -and !$busy -and $uiCenterVoice.IsEnabled -and $uiCenterVoice.SelectedItem -and $hasEngine)
         Update-TrialLabel
         $uiLiveHint.Visibility=if($notice){'Visible'}else{'Collapsed'}
         $uiCenterHint.Visibility=if($notice){'Collapsed'}else{'Visible'}
         $uiCenterDescription.Text=if($notice){
             if($busy){'当前通话'}elseif($script:callPhase -eq 'expired'){'邀请已过期'}else{'通话提示'}
         }else{
-            switch($sound){'ja'{'日语配音  ·  Irodori'}'zh'{'中文配音  ·  VoxCPM'}'vc'{'实时变声  ·  RVC'}default{'原生对话  ·  GPT-Live'}}
+            switch($sound){'ja'{"日语配音  ·  $engineName"}'zh'{"中文配音  ·  $engineName"}'vc'{'实时变声  ·  RVC'}default{'原生对话  ·  GPT-Live'}}
         }
         $uiCenterHint.Text=if($tts -and $uiCenterVoice.SelectedIndex -lt 0){
             '请先导入参考音并配置本机合成组件。不可用时可在接听页选原生。'
+        }elseif($tts -and !$hasEngine){
+            "未安装 $engineName，请在编辑声线中改选可用模型，或安装后重启。"
         }elseif($vc -and !$script:stats.rvcReady){
             '请先在「调节变声」里配置可用模型。准备好之前，接听时会用原声。'
         }else{
@@ -169,10 +191,11 @@ function Update-TrialLabel {
     $uiQQTrialGlyph.Data=if($qq -and ($script:audition -or $script:trialStream)){'M2 1 H14 V13 H2 Z'}else{'M2 1 L12 7 L2 13 Z'}
     $uiCenterTrial.Content=if($script:audition){'取消试听'}elseif($script:trialStream){'停止播放'}else{'合成试听'}
     if($uiCenterVoice.Tag -eq 'voiceChoice'){Update-NativeTrial;return}
+    $trialLang=if($uiCenterVoice.Tag -eq 'ttsJa'){'ja'}else{'zh'}
     $uiCenterTrialInfo.Text=if($script:audition){'正在准备本机声线…'}
         elseif($script:trialStream){'正在播放问候语'}
-        elseif(($uiSoundJa.IsChecked -and !$script:speechEngines.ja) -or ($uiSoundZh.IsChecked -and !$script:speechEngines.zh)){'尚未配置本机合成器'}
         elseif($uiCenterVoice.SelectedIndex -lt 0){'请先选择声线'}
+        elseif(!(Test-SelectedModel $uiCenterVoice.SelectedItem.Tag $trialLang)){'尚未配置所选模型'}
         else{'用当前声线说句问候'}
 }
 function Stop-LocalTrial {

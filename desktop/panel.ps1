@@ -832,7 +832,7 @@ function Update-RvcHint {
 function Update-QQVoiceHint {
     $s=$script:stats
     $lang=if($s.qqVoiceLanguage -eq 'zh'){'中文'}else{'日语'}
-    $engine=if($lang -eq '中文'){'VoxCPM'}else{'Irodori'}
+    $engine=Get-VoiceModelName (Get-SelectedModel $s.qqVoiceId $s.qqVoiceLanguage)
     $issue=if($s.qqVoice -and $s.qqVoiceReady){$s.qqVoiceIssue}
     $phase=if($s.qqVoice -and $s.qqVoiceReady){$s.qqVoicePhase}
     $uiQQVoiceHint.Text=if($phase -eq 'paused' -and $script:audition){'正在合成试听，QQ 语音回复会优先处理。'}
@@ -843,7 +843,7 @@ function Update-QQVoiceHint {
         elseif($issue -in @('upload','rejected')){'QQ 未接收语音，已改用文字。'}
         elseif($phase -eq 'ready'){"$engine 已就绪，简短私聊用$($lang)语音回复。"}
         elseif($s.qqVoiceReady){"用$($lang)语音回复短消息，开启后 $engine 常驻显存。"}
-        elseif(!$script:speechEngines.([string]$s.qqVoiceLanguage)){"本机尚未配置 $engine，暂用文字回复。"}
+        elseif(!(Test-SelectedModel $s.qqVoiceId $s.qqVoiceLanguage)){"本机尚未配置 $engine，暂用文字回复。"}
         else{"请选择或导入可用的$($lang)声线，暂用文字回复。"}
     $uiQQVoiceCaptionHint.Text=if($lang -eq '中文'){'语音后另发一条中文原文'}else{'语音后另发一条中文译文'}
     $warn=$phase -eq 'failed' -or ($phase -notin @('paused','loading') -and $issue -in @('speech','upload','rejected'))

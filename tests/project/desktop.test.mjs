@@ -192,7 +192,7 @@ foreach($node in ([xml]$markup).SelectNodes('//*[@Name]')){
     $control=$window.FindName($n)
     if($control){Set-Variable -Name "ui$n" -Value $control}
 }
-foreach($file in 'companions','memory-editor','imports'){
+foreach($file in 'companions','memory-editor','imports','call-center'){
     . ([ScriptBlock]::Create([IO.File]::ReadAllText((Resolve-Path "desktop/$file.ps1").Path)))
 }
 $script:worker=[pscustomobject]@{StandardInput=[IO.StringWriter]::new()}

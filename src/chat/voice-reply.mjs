@@ -12,7 +12,7 @@ export function voiceLine(reply,language='ja'){
   if(more?.length||!plain(out,90)||!/[\p{L}\p{N}]/u.test(out))return null;
   if(language==='zh'){
     // Never ask for or read a second transcript in Mandarin. Caption,
-    // memory and the input to VoxCPM all use the same original reply.
+    // memory and the input to local speech all use the same original reply.
     if(reply.speak!==true||!/\p{Script=Han}/u.test(out)||/[ぁ-んァ-ヿ*_]|~~/u.test(out))return null;
     return {text:out.trim(),tone:'warm'};
   }
@@ -135,7 +135,7 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=canSpe
       release();
       if(selected)publish('paused');
     }
-    const current=trial={shared};
+    const current=trial={shared,language,voiceId};
     try{
       current.worker=shared?worker:speech({language,voiceId,accelerated:true});
       const clip=await current.worker.ready;
@@ -176,6 +176,14 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=canSpe
       job=null;
     }
   }
-  return {supports,select,prepare,call,borrow,audition,cancelAudition,refresh(){ready.clear();},get phase(){return phase;},
+  function refresh(routes=[]){
+    ready.clear();
+    // IDs are tied to WAVs. A model or transcript edit can keep the same ID.
+    // Release that speaker only; an active call still owns any borrowed lease.
+    const changed=(id,lang)=>routes.some(v=>v.id===id&&v.language===lang);
+    if(trial&&changed(trial.voiceId,trial.language))cancelAudition(false);
+    if(changed(selected,selectedLanguage))release();
+  }
+  return {supports,select,prepare,call,borrow,audition,cancelAudition,refresh,get phase(){return phase;},
     close(){cancelAudition(false);lease?.close();select(null);}};
 }

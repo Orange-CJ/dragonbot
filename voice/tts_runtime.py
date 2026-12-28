@@ -1,4 +1,4 @@
-"""Shared offline model environment for the two call-scoped TTS workers."""
+"""Shared offline model environment for call-scoped TTS workers."""
 from pathlib import Path
 import hashlib
 import os
@@ -42,3 +42,68 @@ def setup(root):
     if extra.is_dir():
         os.environ["PATH"] = str(extra) + os.pathsep + os.environ.get("PATH", "")
     return reference
+
+
+def encode(samples, sr, np, sf, wave_only=False):
+    import base64, io, subprocess
+    ffmpeg = os.environ.get("ASTRA_FFMPEG", "")
+    if samples.ndim != 1 or sr not in (24000, 48000) or not .23 * sr < len(samples) < 24 * sr or not np.isfinite(samples).all():
+        raise ValueError('audio')
+    peak = float(np.max(np.abs(samples)))
+    if peak < .003:
+        raise ValueError('silent')
+    # Drop long empty lead-ins only. Keep the initial breath and every pause
+    # inside the sentence. Preserve the original pitch and tempo.
+    rise = int(np.argmax(np.abs(samples) >= peak * .005))
+    samples = samples[max(0, rise - int(.09 * sr)):]
+    if len(samples) < .23 * sr:
+        raise ValueError('empty')
+    samples = samples * min(.76 / peak, 4.)
+    out = io.BytesIO()
+    sf.write(out, samples, sr, format='WAV', subtype='PCM_16')
+    buf, fmt = out.getvalue(), 'wav'
+    if not wave_only and ffmpeg and Path(ffmpeg).is_file():
+        try:
+            p = subprocess.run([ffmpeg, '-nostdin', '-v', 'error', '-i', 'pipe:0', '-map_metadata', '-1',
+                                '-f', 'mp3', '-c:a', 'libmp3lame', '-b:a', '160k', 'pipe:1'],
+                               input=buf, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               timeout=3, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            if p.returncode == 0 and len(p.stdout) > 1000:
+                buf, fmt = p.stdout, 'mp3'
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    return dict(sound=base64.b64encode(buf).decode('ascii'), fmt=fmt, duration=round(1000 * len(samples) / sr))
+
+
+def run_worker(start, greeting):
+    """Serve a fixed WAV greeting and local utterances on the private pipe."""
+    import contextlib, json, sys, time
+    pipe = sys.stdout.buffer
+
+    def send(event, **fields):
+        data = json.dumps(dict(type=event, **fields), ensure_ascii=True, separators=(',', ':'))
+        pipe.write(data.encode('ascii') + b'\n')
+        pipe.flush()
+
+    with open(os.devnull, 'w') as quiet, contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
+        try:
+            started = time.monotonic()
+            synth = start()
+            audio = synth(greeting, wave_only=os.environ.get('ASTRA_WAVE_GREETING') == '1')
+            send('ready', **audio, ms=round((time.monotonic() - started) * 1000))
+            for line in sys.stdin.buffer:
+                if len(line) > 2500:
+                    break
+                try:
+                    job = json.loads(line)
+                    if job.get('stop'):
+                        return
+                    started = time.monotonic()
+                    audio = synth(job.get('text'))
+                    send('reply', id=job['id'], **audio, ms=round((time.monotonic() - started) * 1000))
+                except Exception as exc:
+                    # Reject this utterance without losing the warmed model.
+                    send('error', kind=type(exc).__name__)
+        except Exception as exc:
+            send('fatal', kind=type(exc).__name__)
+            sys.exit(1)

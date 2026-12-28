@@ -64,8 +64,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     const prefs=qqVoices();
     voiceReplies?.select(canChat()&&qqVoiceOn()&&voiceReady(prefs)?prefs.qqVoiceId:null,prefs.qqVoiceLanguage);
   }
-  function refreshVoices(removed){
-    voiceReplies?.refresh?.();
+  function refreshVoices(removed,routes=[]){
+    voiceReplies?.refresh?.(routes);
     if(canCall()){
       const patch=replaceRemovedVoices(data,ttsVoices,removed);
       if(Object.keys(patch).length){
@@ -73,6 +73,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
         qqVoiceIssue='';
       }
       if(removed)voice?.refreshInvitation?.(removed,ttsVoices.find(v=>v.id===removed)?.language);
+      for(const {id,language} of routes)voice?.refreshInvitation?.(id,language==='zh'?'ja':'zh');
       syncSpeaker();
       if(!pending&&!busy)state('online');
     }
