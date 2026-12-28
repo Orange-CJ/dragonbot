@@ -152,6 +152,8 @@
   "tests/calls/local-asr.test.mjs",
   "tests/calls/live.test.mjs",
   "tests/calls/native-voice.test.mjs",
+  "tests/calls/phone-cache.test.mjs",
+  "tests/calls/phone-subscription.test.mjs",
   "tests/calls/phone-tunnel.test.mjs",
   "tests/calls/reply-cues.test.mjs",
   "tests/calls/rvc-settings.test.mjs",

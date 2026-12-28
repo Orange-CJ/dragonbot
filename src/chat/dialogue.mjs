@@ -206,17 +206,16 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       if(!pending)state('online');
       return result.reaction;
     },
-    async delegate({question,history,callContext,callTimeline,alive,hybrid=false,language='ja',signal,frame,subscriptionView,screen=false,proactive=false,
+    async delegate({question,history,callContext,callTimeline,subscriptionPhone,alive,hybrid=false,language='ja',signal,frame,subscriptionView,screen=false,proactive=false,
       previousTopic='',opener='',scene=false,unanswered=false,audioOnly=false,topicContext,topicIdeas=false}){
       const version=privacyVersion,connection=profileGeneration;
       const ok=()=>canCall()&&alive()&&!signal?.aborted&&version===privacyVersion&&connection===profileGeneration;
       const local=hybrid&&companion.localAsr;
-      const deep=local&&companion.callSource==='deepseek';
-      const snapshot=deep&&callContext;
+      const snapshot=local&&callContext;
       if(snapshot&&(snapshot.stamp!==version||snapshot.connection!==connection))return proactive?null:'';
       // Keep the in-call transcript separate from paired turns used for
       // retrieval and persistence. A played aside has no user counterpart.
-      const transcript=pairs=>deep&&callTimeline?callTimeline.flatMap(t=>{
+      const transcript=pairs=>local&&callTimeline?callTimeline.flatMap(t=>{
         if(t?.user!==undefined)return spokenPair(t)?chatHistory([t]):[];
         return safeCallText(t?.assistant)&&!hasCallLink(t.assistant)?[{role:'assistant',content:t.assistant}]:[];
       }):chatHistory(pairs);
@@ -227,7 +226,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
         // The server supplies the same filtered snapshot used at pickup. A
         // quiet moment never initiates retrieval, tools, web lookups or writes.
         const safe=s=>typeof s==='string'&&!sensitive(s)&&!/data:(?:audio|image)\/|trycloudflare\.com/i.test(s);
-        const recent=(deep?history:history.slice(-6)).filter(spokenPair);
+        const recent=(local?history:history.slice(-6)).filter(spokenPair);
         const seed=scene?null:topicContext;
         if(seed&&(seed.stamp!==version||seed.connection!==profileGeneration))return null;
         const background=seed?.turns?.filter(callPair).slice(-4)
@@ -282,11 +281,12 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
         if(snapshot){
           ctx.summary=snapshot.digest?.slice(-1000);
           ctx.callSummary=snapshot.callSummary;
+          if(companion.callSource==='subscription'&&subscriptionPhone)ctx.subscriptionPhone=subscriptionPhone;
         }
         if(opener&&!sensitive(opener))ctx.opener=opener.slice(0,100);
       }
       const messages=chatHistory(prior);
-      if(deep)ctx.beforeCall=messages.length;
+      if(local)ctx.beforeCall=messages.length;
       messages.push(...transcript(heard));
       calls++;
       const result=await ask(messages,question,ctx);

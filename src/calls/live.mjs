@@ -6,6 +6,7 @@ import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {once} from 'node:events';
 import {connectLive} from './live-model.mjs';
 import {connectSubscription,subscriptionSight} from '../subscription/voice.mjs';
+import {createPhoneSession} from '../subscription/text.mjs';
 import {asrAvailable,startAsr,localSession,maxPcm} from './local-asr.mjs';
 import {loadAvatar} from './avatar.mjs';
 import {createAuxReactions} from './aux-reaction.mjs';
@@ -473,13 +474,15 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
         if(!active(c)||res.destroyed)throw new Error('cancelled');
       }
       const sight=localAsr?subscriptionSight({append:async()=>{},describe,signal:c.abort.signal,now,sightTiming:c.sightTiming}):null;
+      const subscriptionPhone=localAsr&&subscription?createPhoneSession(c.abort.signal):null;
       if(language){
         if(converted){
           c.vcPub=data.pub;
           attachConverter(c);
         }else c.hybrid=direct?liveConversation({language,voice:c.voice,signal:c.abort.signal,translate:translateCaption,remember,reactions,faces:c.faces,duration:c.duration}):
-          makeConversation({language,voice:c.voice,signal:c.abort.signal,delegate,remember,
-            ...(localAsr?{sight,settleMs:40,faces:c.faces,fullContext:!subscription&&localService==='deepseek'}:{}),
+          makeConversation({language,voice:c.voice,signal:c.abort.signal,remember,
+            delegate:subscriptionPhone?args=>delegate({...args,subscriptionPhone}):delegate,
+            ...(localAsr?{sight,settleMs:40,faces:c.faces,fullContext:true,resetThread:subscriptionPhone?.reset}:{}),
             duration:c.duration,topics:c.topics,topicContext:context});
       }
       const onClosed=({graceful,turns})=>{

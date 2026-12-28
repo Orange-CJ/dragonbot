@@ -90,7 +90,7 @@ export function mandarinLine(text){
 }
 
 export function conversation({voice,delegate,signal,language='ja',remember=false,fullContext=false,settleMs=620,frameMs=2400,waitMs=9500,now=Date.now,
-  duration,topics=topicPolicy({},duration),topicContext,sight,faces}){
+  duration,topics=topicPolicy({},duration),topicContext,sight,faces,resetThread}){
   if(!['ja','zh'].includes(language))throw new Error('unsupported language');
   const chinese=language==='zh';
   const history=[],seen=new Set(),feed=voiceFeed(waitMs),gate=speechGate(language);
@@ -340,6 +340,9 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       clearFrame();highest=d.version;camera=d.on?highest:0;screen=d.on&&d.screen===true;
       const inflight=!!turn&&!staged&&fragments.length>0;
       if(inflight){discard();publish({type:'listening'});plan();}
+      // A new capture version is a different visual source, even when
+      // the first frame happens to have the same description.
+      resetThread?.();
       return true;
     }
     if(!staged||d.id!==staged.id)return false;

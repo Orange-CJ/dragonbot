@@ -103,6 +103,11 @@ function roleFor(profile,payload){
   return {role:'chat',source,model:source==='subscription'?profile.subscriptionChatModel:profile.model,
     effort:source==='subscription'?profile.subscriptionChatEffort:profile.apiChatEffort};
 }
+// Only the official local-ASR reply route can opt into Responses cache
+// breakpoints. A compatible endpoint may advertise the same model IDs.
+export function explicitPhoneCache(profile){
+  return profile.localAsr&&profile.callSource==='api'&&/^gpt-(?:5\.[6-9]|6(?:\.\d+)?)(?:-|$)/.test(profile.voiceModel);
+}
 function deepseekBody(payload,model,effort){
   // Pro treats a developer message as user input. Retain the original
   // instruction boundary for both models, and omit OpenAI-only cache fields.
@@ -143,6 +148,8 @@ export function createProvider(profile,customKey='',fetcher=(...args)=>fetch(...
     const send=async minimal=>{
       let body;
       if(deep)body=deepseekBody(payload,model,effort);
+      else if(role==='voice'&&explicitPhoneCache(profile)&&!standard)
+        body={...payload,model,store:false};
       else if(standard||official&&model==='gpt-6-luna'&&payload.model===model&&format?.name==='live_caption')
         body={model,...(count?{}:{store:false}),reasoning:{effort:'low'},...payload};
       else{

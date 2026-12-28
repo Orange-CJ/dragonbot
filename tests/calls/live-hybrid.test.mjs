@@ -250,19 +250,24 @@ test('camera is opt-in, capture requires its own ticket, stale versions and late
   assert.equal(JSON.stringify(c.resume()).includes('still'),false);
 });
 test('switching from a camera to a shared screen invalidates earlier pictures and marks only the current source',async t=>{
-  const {c,next,input}=setup(t,{frameMs:500});
+  let resets=0;
+  const {c,next,input}=setup(t,{frameMs:500,resetThread:()=>resets++});
   c.start();
   assert.ok(c.control({action:'camera',version:1,on:true}));
+  assert.ok(c.control({action:'camera',version:1,on:true}));
+  assert.equal(resets,1);
   c.listen(fragment(1,'帮我看看这道题？'));
   const old=await next('frame');
   assert.equal(c.control({action:'camera',version:1,on:true,screen:true}),false);
   assert.ok(c.control({action:'camera',version:2,on:true,screen:true}));
+  assert.equal(resets,2);
   const f=await next('frame');
   assert.equal(await c.image({...old,packet:true},{openImage:async()=>'past'}),false);
   assert.ok(await c.image({...f,packet:true},{openImage:async()=>'board'}));
   const spoken=await next('speak');confirm(c,spoken.id);
   assert.equal(input[0].frame,'board');assert.equal(input[0].screen,true);
   assert.ok(c.control({action:'camera',version:3,on:false}));
+  assert.equal(resets,3);
   c.listen(fragment(3,'现在还能看到吗？'));await next('speak');
   assert.equal(input[1].frame,null);assert.equal(input[1].screen,false);
 });

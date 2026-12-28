@@ -131,7 +131,7 @@ test('actual chat, frame, caption and speech builders honor each row, even with 
   const p=installCompanion({...fixture('api','custom','deepseek'),id:'f'.repeat(32),personality:'虚构伙伴',name:'小满'});
   configureProvider(credentials.custom,undefined,credentials.deepseek);
   assert.deepEqual(captionMenu(p).map(x=>x.id),['auto']);
-  const jobs=[];
+  const jobs=[],calls=[];
   t.mock.method(globalThis,'fetch',async(url,options)=>{
     const payload=JSON.parse(options.body);
     const job=payload.text.format.name;
@@ -146,8 +146,8 @@ test('actual chat, frame, caption and speech builders honor each row, even with 
     }
     if(job==='live_caption')assert.equal(payload.model,pro);
     if(job==='astra_phone_reply'){
-      assert.match(options.body,/右侧有一张橙色卡片/);
-      assert.doesNotMatch(options.body,/input_image/);
+      calls.push(payload.input);
+      assert.doesNotMatch(options.body,/input_image|prompt_cache|subscriptionPhone/);
     }
     return reply({out:'橙色。',ja:'オレンジ色だよ。',tone:'warm',searchQuery:''});
   });
@@ -157,4 +157,12 @@ test('actual chat, frame, caption and speech builders honor each row, even with 
   const phone=await forCall(()=>answer(credentials.api,[],'什么颜色？',{hybrid:true,language:'ja',screen:true,subscriptionView:scene}))();
   assert.equal(phone.ja,'オレンジ色だよ。');assert.equal(chat.out,caption.out);
   assert.deepEqual(jobs.sort(),['astra_phone_reply','chat_reply','describe_frame','live_caption']);
+  assert.match(calls[0][1].content,/右侧有一张橙色卡片/);
+  const lines=Array.from({length:40},(_,i)=>({role:i%2?'assistant':'user',content:'第'+i+'句'}));
+  await forCall(answer)(credentials.api,lines,'刚才呢？',{hybrid:true,language:'ja',time:'12:34',web:{plan:true}});
+  assert.deepEqual(calls[1][0],calls[0][0]);
+  assert.doesNotMatch(JSON.stringify(calls[1]),/橙色卡片/);
+  const bg=calls[1][1].content;
+  assert.deepEqual(JSON.parse(bg.slice(bg.indexOf('{'))).本次通话.map(row=>row[1]),lines.map(m=>m.content));
+  assert(bg.indexOf('第39句')<bg.indexOf('12:34'));
 });

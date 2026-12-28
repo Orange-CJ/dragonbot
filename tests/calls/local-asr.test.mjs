@@ -505,15 +505,20 @@ test(service+' local ASR accepts only an active view and disabling memory still 
   assert(!(await f.json('frame',frame)).accepted);
   assert(await f.hear(2));await f.play();
   assert.equal(f.asked[1].history.length,1);
-  if(service==='deepseek'){
-    assert.deepEqual(f.asked[1].callTimeline,f.asked[1].history);
-    assert.equal(f.asked[0].callContext,f.asked[1].callContext);
-    assert.deepEqual(f.asked[1].callContext,{notes:[],turns:[]});
-  }else{
-    assert.equal(f.asked[1].callTimeline,undefined);
-    assert.equal(f.asked[1].callContext,undefined);
-  }
   assert(!f.asked[1].subscriptionView&&!f.asked[1].screen);
+  // The eighth reply should still see the opening turn, even without
+  // post-call storage. The old screen description is not a transcript line.
+  f.words.push('我想坐火车去。','周末人多吗？','带上相机吧。','拍个日落怎么样？','想去捡贝壳。','开头我问了什么？');
+  for(let seq=3;seq<=8;seq++){assert(await f.hear(seq));await f.play();}
+  const last=f.asked.at(-1);
+  assert.equal(last.history.length,7);
+  assert.deepEqual(last.callTimeline,last.history);
+  assert.equal(last.callTimeline[0].user,'我屏幕上有什么？');
+  assert.doesNotMatch(JSON.stringify(last.callTimeline),/有一枚贝壳/);
+  assert.equal(f.asked[0].callContext,last.callContext);
+  assert.equal(typeof last.subscriptionPhone?.send,service==='subscription'?'function':'undefined');
+  assert.equal(f.asked[0].subscriptionPhone,last.subscriptionPhone);
+  assert.deepEqual(last.callContext,{notes:[],turns:[]});
   assert.equal((await f.post('end')).status,200);
   await wait(180);
   assert.equal(f.instance.phase,'idle');assert(f.workers[0].closed);
