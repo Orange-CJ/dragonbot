@@ -479,7 +479,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
           attachConverter(c);
         }else c.hybrid=direct?liveConversation({language,voice:c.voice,signal:c.abort.signal,translate:translateCaption,remember,reactions,faces:c.faces,duration:c.duration}):
           makeConversation({language,voice:c.voice,signal:c.abort.signal,delegate,remember,
-            ...(localAsr?{sight,settleMs:40,faces:c.faces}:{}),
+            ...(localAsr?{sight,settleMs:40,faces:c.faces,fullContext:!subscription&&localService==='deepseek'}:{}),
             duration:c.duration,topics:c.topics,topicContext:context});
       }
       const onClosed=({graceful,turns})=>{

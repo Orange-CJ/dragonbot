@@ -505,6 +505,14 @@ test(service+' local ASR accepts only an active view and disabling memory still 
   assert(!(await f.json('frame',frame)).accepted);
   assert(await f.hear(2));await f.play();
   assert.equal(f.asked[1].history.length,1);
+  if(service==='deepseek'){
+    assert.deepEqual(f.asked[1].callTimeline,f.asked[1].history);
+    assert.equal(f.asked[0].callContext,f.asked[1].callContext);
+    assert.deepEqual(f.asked[1].callContext,{notes:[],turns:[]});
+  }else{
+    assert.equal(f.asked[1].callTimeline,undefined);
+    assert.equal(f.asked[1].callContext,undefined);
+  }
   assert(!f.asked[1].subscriptionView&&!f.asked[1].screen);
   assert.equal((await f.post('end')).status,200);
   await wait(180);

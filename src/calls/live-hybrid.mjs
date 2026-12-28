@@ -89,11 +89,18 @@ export function mandarinLine(text){
     .replace(/(\p{Script=Han})[ \u3000]+(?=\p{Script=Han})/gu,'$1');
 }
 
-export function conversation({voice,delegate,signal,language='ja',remember=false,settleMs=620,frameMs=2400,waitMs=9500,now=Date.now,
+export function conversation({voice,delegate,signal,language='ja',remember=false,fullContext=false,settleMs=620,frameMs=2400,waitMs=9500,now=Date.now,
   duration,topics=topicPolicy({},duration),topicContext,sight,faces}){
   if(!['ja','zh'].includes(language))throw new Error('unsupported language');
   const chinese=language==='zh';
   const history=[],seen=new Set(),feed=voiceFeed(waitMs),gate=speechGate(language);
+  // Keep the cacheable transcript separate from the pairs eligible for
+  // post-call memory. A played aside has no caller turn of its own.
+  const timeline=fullContext?[]:null;
+  function turnContext(){
+    return timeline?{history:history.slice(),callContext:topicContext,callTimeline:timeline.slice()}:
+      {history:history.slice(-6)};
+  }
   const {publish,poll}=feed;
   let begun=false,ended=false;
   let timer,turn,revision=0,fragments=[],utterance=0,committedEnd=-1,latestEnd=-1;
@@ -121,6 +128,8 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
   function stop(){
     if(ended)return;
     ended=true;discard();gate.clear();feed.close();fragments=[];seen.clear();
+    if(timeline)timeline.length=0;
+    if(!remember)history.length=0;
     voice.close();
   }
   signal.addEventListener('abort',stop,{once:true});
@@ -255,7 +264,7 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       const view=audioOnly?{frame:null}:await visual(job,false);
       if(!alive()||(!audioOnly&&!view.frame&&!view.subscriptionView))return;
       clearFrame();
-      const result=await delegate({proactive:true,hybrid:true,language,history:history.slice(-6),scene,unanswered:streak>0,
+      const result=await delegate({proactive:true,hybrid:true,language,...turnContext(),scene,unanswered:streak>0,
         audioOnly,topicIdeas:topics.ideas===true,topicContext:scene?undefined:topicContext,previousTopic,...view,screen,signal:job.signal,alive});
       if(!alive()||!validText(result?.out,100)||result.searchQuery)return;
       const line=chinese?mandarinLine(result.out):result.ja;
@@ -290,8 +299,8 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       const view=safe&&camera?await visual(job,true):{frame:null};
       if(!alive())return;
       publish({type:stage});
-      const result=safe?await delegate({question,history:history.slice(-6),hybrid:true,language,signal:job.signal,...view,screen:!!(view.frame||view.subscriptionView)&&screen,
-        ...(unanswered?{opener:unanswered}:{}),alive}):{ja:'その話は、ここだけの秘密にしておこう。',out:'这件事，就当作我们之间的秘密吧。',tone:'soft'};
+      const result=safe?await delegate({question,...turnContext(),hybrid:true,language,signal:job.signal,...view,screen:!!(view.frame||view.subscriptionView)&&screen,
+        ...(!timeline&&unanswered?{opener:unanswered}:{}),alive}):{ja:'その話は、ここだけの秘密にしておこう。',out:'这件事，就当作我们之间的秘密吧。',tone:'soft'};
       if(!alive())return;
       const line=chinese?result?.out:result?.ja;
       if(!validText(line,110)||!(chinese?/[\p{L}\p{N}]/u:/[ぁ-んァ-ヿ]/u).test(line)||
@@ -349,6 +358,7 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       if(topic){
         if(staged.started&&d.action==='played'){
           previousTopic=unanswered=staged.zh;
+          timeline?.push({assistant:staged.zh});
           recentRemarks.push({zh:staged.zh,line:staged.line});
           if(recentRemarks.length>4)recentRemarks.shift();
           streak=Math.min(streak+1,topics.retryMs.length);
@@ -361,7 +371,8 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       }else if(d.action==='played'&&staged.pair)unanswered='';
       if(d.action==='played'&&(!sight||staged.started)&&staged.pair&&validTurn(staged.pair)){
         history.push(staged.pair);
-        if(!remember&&history.length>6)history.shift();
+        timeline?.push(staged.pair);
+        if(!timeline&&!remember&&history.length>6)history.shift();
       }
       if(!staged.greeting)shift();
       if(d.action==='played')gate.rememberVoice(staged.line);

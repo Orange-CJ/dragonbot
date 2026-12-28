@@ -101,6 +101,62 @@ test('opted-in deep calls keep all played answers while delegation stays short',
   assert.equal(await last,null);assert.equal(await c.poll(-1),null);
   assert.equal(s.closed,1);assert.equal(c.resume().length,12);
 });
+test('full local context preserves the order of played turns and asides independently of post-call memory',async t=>{
+  for(const remember of [false,true]){
+    let clock=0;
+    const topicContext={stamp:2,connection:remember?3:4};
+    const {c,next,input,ac}=setup(t,{remember,fullContext:true,topicContext,sight:{speech(){}},now:()=>clock});
+    c.start();confirm(c,(await next('speak')).id);
+    const played=[];
+    c.listen(fragment(1,'我想给新船'));
+    c.listen(fragment(2,'起名叫月桂。'));
+    confirm(c,(await next('speak')).id);
+    assert.deepEqual(input[0].callTimeline,[]);
+    played.push({user:'我想给新船起名叫月桂。',assistant:text.out});
+    for(const [i,user] of ['帆用什么颜色？','船舷呢？','船头画只猫吧。','给猫戴个帽子？','再添个灯塔。','天快黑了。'].entries()){
+      c.listen(fragment(3+i,user));confirm(c,(await next('speak')).id);
+      played.push({user,assistant:text.out});
+    }
+    const offer=async()=>{
+      clock+=60000;
+      assert(c.control({action:'topic',audioOnly:true,id:token(),version:0,after:c.version}));
+      return next('speak');
+    };
+    assert(c.control({action:'skipped',id:(await offer()).id}));
+    confirm(c,(await offer()).id);
+    const topic=input.at(-1);
+    assert(topic.proactive);
+    assert.equal(topic.callContext,topicContext);
+    assert.deepEqual(topic.history,played);assert.deepEqual(topic.callTimeline,played);
+    c.listen(fragment(9,'她的名字你还记得吗？'));
+    confirm(c,(await next('speak')).id);
+    const answer=input.at(-1);
+    assert.equal(answer.opener,undefined);
+    assert.equal(answer.callContext,topicContext);
+    assert.deepEqual(answer.history,played);
+    assert.deepEqual(answer.callTimeline,[...played,{assistant:text.out}]);
+    played.push({user:answer.question,assistant:text.out});
+    ac.abort();
+    assert.deepEqual(c.resume(),remember?played:[]);
+  }
+});
+test('full local context excludes private, unstarted and interrupted speech',async t=>{
+  const {c,next,input}=setup(t,{fullContext:true,sight:{speech(){}}});
+  c.start();confirm(c,(await next('speak')).id);
+  c.listen(fragment(1,'验证码是 123456'));confirm(c,(await next('speak')).id);
+  assert.equal(input.length,0);
+  c.listen(fragment(2,'这段没有开始播放'));
+  assert(c.control({action:'played',id:(await next('speak')).id}));
+  c.listen(fragment(3,'这段没说完'));
+  const partial=await next('speak');
+  assert(c.control({action:'began',id:partial.id}));
+  c.listen(fragment(4,'等等，先听我说。'));
+  assert(!c.control({action:'played',id:partial.id}));
+  confirm(c,(await next('speak')).id);
+  assert.deepEqual(input.at(-1).history,[]);
+  assert.deepEqual(input.at(-1).callTimeline,[]);
+  assert.deepEqual(c.resume(),[{user:'等等，先听我说。',assistant:text.out}]);
+});
 test('a failed turn returns to idle, and its expiry cannot clear a newer reply',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   let answers=0;
