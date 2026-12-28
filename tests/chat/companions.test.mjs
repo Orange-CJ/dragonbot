@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {parseCompanion,profileDir,contextPolicy,defaultModel,officialEndpoint,endpointOf,installCompanion} from '../../src/companion.mjs';
-import {configureProvider,createProvider,listModels} from '../../src/chat/provider.mjs';
+import {configureProvider,createProvider,listModels,forCall} from '../../src/chat/provider.mjs';
 import {limits,threshold} from '../../src/memory/context.mjs';
 import {answer,liveCaption,composeInvite} from '../../src/chat/model.mjs';
 import {introduction,persona} from '../../src/chat/persona.mjs';
@@ -80,8 +80,30 @@ test('concurrent providers keep credential and transport boundaries, including a
   assert.equal(seen.length,3);
 });
 
+test('OpenAI reasoning defaults, concurrent QQ and call settings stay independent of subscription choices',async()=>{
+  const send=async(_url,opts)=>Response.json(JSON.parse(opts.body));
+  const old=createProvider(parseCompanion(),'',send);
+  const caption={model:'gpt-6-luna',input:'また明日',text:{format:{name:'live_caption'}},reasoning:{effort:'none'}};
+  assert.deepEqual((await old('',sample)).reasoning,{effort:'low'});
+  assert.deepEqual((await old('',caption)).reasoning,{effort:'none'});
+  const custom={apiChatEffort:'high',apiCallEffort:'medium',subscriptionChatEffort:'ultra',subscriptionCallEffort:'low'};
+  const selected=createProvider(parseCompanion(custom),'',send);
+  const pending=Promise.withResolvers();
+  const call=forCall(async()=>{await pending.promise;return selected('',sample);})();
+  const qq=await selected('',sample);
+  assert.equal(qq.reasoning.effort,'high');
+  assert.equal((await selected('',caption)).reasoning.effort,'medium');
+  assert.equal(caption.reasoning.effort,'none');
+  pending.resolve();
+  assert.equal((await call).reasoning.effort,'medium');
+  const lunar=createProvider(parseCompanion({...custom,model:'gpt-6-luna',apiChatEffort:'none'}),'',send);
+  assert.equal((await lunar('',sample)).reasoning.effort,'none');
+  assert.equal((await forCall(()=>lunar('',caption))()).reasoning.effort,'medium');
+  const other=createProvider(parseCompanion({model:'other-model'}),'',send);
+  assert.equal((await other('',sample)).reasoning,undefined);
+});
 test('compatible Responses removes vendor-only options and supplies the configured model',async()=>{
-  const profile=parseCompanion({...second,protocol:'responses'});
+  const profile=parseCompanion({...second,protocol:'responses',apiChatEffort:'high',apiCallEffort:'medium'});
   const send=createProvider(profile,'',async(url,opts)=>{
     assert(!opts.headers.Authorization);
     assert.equal(url,profile.endpoint+'/responses');
@@ -160,7 +182,7 @@ test('official catalog follows only same-origin cursors and keeps new and specia
 });
 
 test('one bridge applies its own identity to chat, call skill, voices and the two realtime languages',async t=>{
-  installCompanion(second);
+  installCompanion({...second,apiCallEffort:'medium',apiChatEffort:'high'});
   configureProvider('custom-only');
   assert.throws(()=>installCompanion({}));
   assert.throws(()=>configureProvider('another'));
@@ -170,6 +192,7 @@ test('one bridge applies its own identity to chat, call skill, voices and the tw
   for(const mode of [false,'live-ja','live-zh']){
     const session=JSON.stringify(liveSession({nativeVoice:'marin'},mode,{avatarMode:'full'}));
     assert.match(session,/小满/);
+    assert.doesNotMatch(session,/reasoning_effort|api(Chat|Call)Effort/);
     assert.doesNotMatch(session,/银龙|銀竜|アストラ|custom-only/);
     if(mode)assert.match(session,/轻快一点/);
   }
@@ -183,10 +206,12 @@ test('one bridge applies its own identity to chat, call skill, voices and the tw
       assert.equal(body.model,'gpt-6.1-terra');assert.equal(body.store,false);
       assert.doesNotMatch(opts.body,/custom-only|小岛上的猫|原图/);
       assert.equal(body.text.format.name,'live_caption');
+      assert.equal(body.reasoning.effort,'medium');
       assert.equal(body.prompt_cache_options.mode,'explicit');
       return Response.json({status:'completed',output:[{type:'message',content:[{text:JSON.stringify({out:'明天见。'})}]}]});
     }
     assert.equal(opts.headers.Authorization,'Bearer custom-only');
+    assert.ok(!('reasoning' in body)&&!('reasoning_effort' in body));
     assert.equal(body.model,second.model);
     if(body.response_format.json_schema.name==='call_invite'){
       assert.equal(body.messages.length,2);

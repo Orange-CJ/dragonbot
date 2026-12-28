@@ -1,42 +1,23 @@
 import {readFileSync,writeFileSync,lstatSync,existsSync,renameSync,mkdirSync,mkdtempSync,rmSync} from 'node:fs';
 import {resolve,join,dirname} from 'node:path';
 import {execFileSync} from 'node:child_process';
-import {createHash} from 'node:crypto';
+import {setTimeout as wait} from 'node:timers/promises';
 import {pathToFileURL} from 'node:url';
 import {tmpdir} from 'node:os';
-import {runtimeDigest,modelDigest,localVersion} from '../src/calls/avatar.mjs';
+import {runtimeDigest,modelDigest,localVersion,whaleVersion,whaleDigest} from '../src/calls/avatar.mjs';
+import {digest,packFiles} from '../src/calls/avatar-package.mjs';
+import {ensureDir,matches,save} from './setup/files.mjs';
+import {silverSource,silverFiles} from './setup/silver-lock.mjs';
+import {whaleSource,studioSource,whaleFiles,studioFiles} from './setup/whale-lock.mjs';
 
-const models='https://github.com/Sonata1015/aigirls-live2d-usmodels/tree/13845c2d0b8988f794b0979861f77ff05f44cff9/characters/astra';
-const studio='https://github.com/Misakago/langcore-live2d-studio/tree/eb433788158fd100ab014bb8f872af3085455424';
+const githubTree=source=>'https://github.com/'+source.replace(/\/([0-9a-f]{40})\b/,'/tree/$1');
+const studio=githubTree(studioSource);
 const entry=`export { Live2DWebGLRenderer as Renderer } from './src/engine/webglRenderer.ts';
 export { Live2DPhysicsEngine as Physics } from './src/engine/physics.ts';
 export { parseRigManifest as parse } from './src/characters/parseRig.ts';
 export { createDefaultParams as defaults } from './src/types/live2d.ts';`;
-const engineFiles=[
-  'src/types/live2d.ts',
-  'src/types/petBridge.ts',
-  'src/engine/bezierWarp.ts',
-  'src/engine/hairRoots.ts',
-  'src/engine/gripBinding.ts',
-  'src/engine/hairKeyforms.ts',
-  'src/engine/bangsPassPlan.ts',
-  'src/engine/tongueOut.ts',
-  'src/accessories/accessoryProtocol.ts',
-  'src/accessories/githubAccessoryRepo.ts',
-  'src/accessories/userAccessories.ts',
-  'src/engine/eyeLayerOpacity.ts',
-  'src/engine/partRole.ts',
-  'src/engine/expressionFrame.ts',
-  'src/engine/eyeGazeConfig.ts',
-  'src/engine/head9Axis.ts',
-  'src/engine/body6Dof.ts',
-  'src/engine/vbridgerMouth.ts',
-  'src/engine/webglRenderer.ts',
-  'src/engine/physics.ts',
-  'src/characters/parseRig.ts'
-];
+const engineFiles=Object.keys(studioFiles).filter(name=>name.endsWith('.ts'));
 const flags=["--bundle","--platform=browser","--target=es2021","--format=esm","--charset=utf8","--legal-comments=inline","--minify","--log-level=warning"];
-const digest=buf=>createHash('sha256').update(buf).digest('hex');
 function file(base,name,max=5*1024*1024){
   let path=base;
   for(const segment of name.split('/')){
@@ -89,18 +70,27 @@ function runtime(path,exe){
   }finally{rmSync(build,{recursive:true,force:true});}
 }
 
-export function install({model,studioDir,compiler,local,decisions=false}){
-  const bytes=packModel(model);
-  const {code,sources}=runtime(studioDir,compiler);
-  if(digest(bytes)!==modelDigest||digest(code)!==runtimeDigest)throw Error('未通过角色或渲染器版本校验，请参阅可选组件说明');
-  const dest=join(local,'avatar',localVersion);
-  mkdirSync(dirname(dest),{recursive:true});
+function destination(local,version,hash,manifest){
+  const dest=join(local,'avatar',version);
+  ensureDir(dirname(dest));
   if(existsSync(dest)){
-    if(digest(file(dest,'runtime.js'))!==runtimeDigest||digest(file(dest,'model.bin',24*1024*1024))!==modelDigest)
+    if(!lstatSync(dest).isDirectory()||digest(file(dest,'runtime.js'))!==runtimeDigest||digest(file(dest,'model.bin',24*1024*1024))!==hash)
       throw Error('目标目录已有不同文件，未覆盖');
-    console.log('现有银龙模型和渲染器校验通过，已保留原有选项。');
+    if(manifest){
+      if(digest(file(dest,'LICENSE.md'))!==manifest['LICENSE.md'][1]||!file(dest,'NOTICE.md').length||
+        !file(dest,'langcore/entry.js').equals(Buffer.from(entry))||
+        Object.entries(studioFiles).some(([name,[,sha]])=>digest(file(dest,'langcore/'+name))!==sha))
+        throw Error('已有安装的角色许可或渲染器源码异常，未覆盖');
+    }
+    console.log('现有模型和渲染器校验通过，已保留原有选项。');
     return;
   }
+  return dest;
+}
+function installPack({dest,model,studioDir,compiler,bytes,hash,credit,decisions}){
+  if(digest(bytes)!==hash)throw Error('未通过角色版本校验，请参阅可选组件说明');
+  const {code,sources}=runtime(studioDir,compiler);
+  if(digest(code)!==runtimeDigest)throw Error('未通过渲染器版本校验，请参阅可选组件说明');
   const tmp=mkdtempSync(join(dirname(dest),'.install-'));
   try{
     writeFileSync(join(tmp,'model.bin'),bytes);
@@ -114,24 +104,119 @@ export function install({model,studioDir,compiler,local,decisions=false}){
       writeFileSync(join(src,name),b);
     }
     writeFileSync(join(src,'entry.js'),entry);
-    const credit=[
-      'GPT 娘 · 银白龙姬　非官方同人，仅限个人非商业使用。',
-      '原案 ZipZipPipe　https://space.bilibili.com/4168597',
-      '模型 Sonata1015　'+models,
-      'Astra 将原始贴图和绑定合并为本地资源，在通话中加入表情和口型控制。原画与绑定未修改。',
+    const notice=[...credit,
       '渲染器 LangCore Live2D Studio　AGPL-3.0-only　'+studio,
       '保留的源文件和构建入口位于 langcore 目录。使用 esbuild 0.28.2 在该目录重建。',
       'esbuild entry.js '+flags.join(' ')+' --outfile=runtime.js'
     ];
-    writeFileSync(join(tmp,'NOTICE.md'),credit.join('\n\n')+'\n');
+    writeFileSync(join(tmp,'NOTICE.md'),notice.join('\n\n')+'\n');
     if(decisions)writeFileSync(join(tmp,'decisions.enabled'),'on\n');
     renameSync(tmp,dest);
   }catch(err){rmSync(tmp,{recursive:true,force:true});throw err;}
+}
+
+function installSilverPack({dest,model,studioDir,compiler,decisions}){
+  installPack({dest,model,studioDir,compiler,decisions,hash:modelDigest,bytes:packModel(model),credit:[
+    'GPT 娘 · 银白龙姬　非官方同人，仅限个人非商业使用。',
+    '原案 ZipZipPipe　https://space.bilibili.com/4168597',
+    '模型 Sonata1015　'+githubTree(silverSource),
+    'Astra 将原始贴图和绑定合并为本地资源，在通话中加入表情和口型控制。原画与绑定未修改。'
+  ]});
   console.log('银龙已安装。下次接听前可以选择动态形象。');
 }
 
+export function install({model,studioDir,compiler,local,decisions=false}){
+  const dest=destination(local,localVersion,modelDigest);
+  if(dest)installSilverPack({dest,model,studioDir,compiler,decisions});
+}
+
+// Fetch only locked files, not the other characters or Studio's bundled assets.
+// Keep verified files in the download cache so an interruption is resumable.
+async function fetchBytes(request,url,size){
+  for(let attempt=0;attempt<3;attempt++){
+    try{
+      const response=await request(url,{redirect:'error',signal:AbortSignal.timeout(30000)});
+      if(!response.ok)throw Error('HTTP '+response.status);
+      const bytes=Buffer.alloc(size);
+      let offset=0;
+      for await(const chunk of response.body){
+        if(offset+chunk.length>size)throw Error('文件过大');
+        bytes.set(chunk,offset);offset+=chunk.length;
+      }
+      if(offset!==size)throw Error('文件不完整');
+      return bytes;
+    }catch(error){
+      if(attempt===2)throw Error('下载 '+url+' 失败，'+error.message);
+      await wait(400*(attempt+1));
+    }
+  }
+}
+async function fetchFiles(dir,source,manifest,request){
+  ensureDir(dir);
+  const queue=Object.entries(manifest);
+  let failure;
+  async function worker(){
+    while(queue.length&&!failure){
+      const [name,[size,hash]]=queue.shift();
+      const path=join(dir,name);
+      let folder=dir;
+      for(const part of name.split('/').slice(0,-1)){
+        folder=join(folder,part);ensureDir(folder);
+      }
+      if(existsSync(path)){
+        if(await matches(path,hash,size))continue;
+        throw Error('缓存校验失败，未覆盖。请移走后重试 '+path);
+      }
+      const url='https://raw.githubusercontent.com/'+source+'/'+name;
+      const bytes=await fetchBytes(request,url,size);
+      if(digest(bytes)!==hash)throw Error('下载校验失败 '+name);
+      save(path,bytes);
+    }
+  }
+  await Promise.all(Array.from({length:6},()=>worker().catch(error=>{failure??=error;})));
+  if(failure)throw failure;
+}
+async function downloadPack(local,version,source,manifest,request){
+  const downloads=join(local,'downloads'),cache=join(downloads,version);
+  ensureDir(downloads);ensureDir(cache);
+  const model=join(cache,'model');
+  // Reuse the pinned renderer across both models, including interrupted legacy downloads.
+  const legacy=join(cache,'engine');
+  const studioDir=existsSync(legacy)?legacy:join(downloads,'langcore-'+studioSource.split('/').at(-1));
+  await fetchFiles(model,source,manifest,request);
+  await fetchFiles(studioDir,studioSource,studioFiles,request);
+  return {model,studioDir};
+}
+export async function installSilver({local,compiler,decisions=false,request=fetch}){
+  const dest=destination(local,localVersion,modelDigest,silverFiles);
+  if(!dest)return;
+  console.log('正在获取并校验银白龙姬与 LangCore 组件，约 19 MB。');
+  const {model,studioDir}=await downloadPack(local,localVersion,silverSource,silverFiles,request);
+  installSilverPack({dest,model,studioDir,compiler,decisions});
+}
+export async function installWhale({local,compiler,decisions=false,request=fetch}){
+  const dest=destination(local,whaleVersion,whaleDigest,whaleFiles);
+  if(!dest)return;
+  console.log('正在获取并校验蓝鲸女仆与 LangCore 组件，约 16 MB。');
+  const {model,studioDir}=await downloadPack(local,whaleVersion,whaleSource,whaleFiles,request);
+  const entries=new Map(Object.keys(whaleFiles).filter(name=>name!=='LICENSE.md').map(name=>[name,file(model,name)]));
+  const {bytes}=packFiles('pack.json',entries);
+  installPack({dest,model,studioDir,compiler,decisions,hash:whaleDigest,bytes,credit:[
+    'DeepSeek 娘 · 蓝鲸女仆　非官方同人，产品和商标属于各自权利人。',
+    '原角色「溟月」设计 [上善无形](https://space.bilibili.com/4456176)　女仆造型二次设计 [ZipZipPipe](https://space.bilibili.com/4168597)',
+    '模型制作与发布 [Sonata1015]('+githubTree(whaleSource)+')　详见随附的 [角色许可与来源](LICENSE.md)。',
+    '美术及其改编按 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 分享。限非商业使用，须保留署名、来源、许可和改动说明，衍生美术以相同许可共享。',
+    'DragonBot 合并了本地贴图和绑定，转换表情数据以支持会心和闭眼，并加入通话口型与摆尾控制。原画未修改。'
+  ]});
+  console.log('蓝鲸女仆已安装，可在形象设置中预览。');
+}
+
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
-  const [model,studioDir,compiler,local,choice,...rest]=process.argv.slice(2);
-  if(!local||rest.length||(choice!==undefined&&choice!=='--decisions'))throw Error('请依次指定角色目录、Studio 目录、esbuild 程序、Astra 的 local 目录。可选 --decisions');
-  install({model:resolve(model),studioDir:resolve(studioDir),compiler:resolve(compiler),local:resolve(local),decisions:choice==='--decisions'});
+  const args=process.argv.slice(2),whale=args[0]==='--whale',silver=args[0]==='--silver';
+  const [compiler,local,choice,...rest]=args.slice(whale||silver?1:2);
+  if(!local||rest.length||(choice!==undefined&&choice!=='--decisions'))throw Error('请指定 --silver、--whale 或角色与 Studio 目录，再指定 esbuild 程序、Astra 的 local 目录。可选 --decisions');
+  const options={compiler:resolve(compiler),local:resolve(local),decisions:choice==='--decisions'};
+  if(whale)await installWhale(options);
+  else if(silver)await installSilver(options);
+  else install({...options,model:resolve(args[0]),studioDir:resolve(args[1])});
 }

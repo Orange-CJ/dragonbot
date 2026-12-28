@@ -2,9 +2,10 @@ import {createHash} from 'node:crypto';
 import {createReadStream, existsSync} from 'node:fs';
 import {delimiter,join} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {ffmpegSha256, modelRoot, localRoot, projectRoot, tunnelExe, tunnelSha256} from '../src/paths.mjs';
+import {blueWhale, ffmpegSha256, modelRoot, localRoot, projectRoot, tunnelExe, tunnelSha256} from '../src/paths.mjs';
 import {voicePaths, referenceCatalog} from '../src/calls/voice-paths.mjs';
 import {canSpeak,hasModel,hasEngine} from '../src/calls/live-speech.mjs';
+import {asrAvailable,qwenAsr} from '../src/calls/local-asr.mjs';
 import {canConvert} from '../src/calls/live-vc-worker.mjs';
 import {loadAvatar,avatarRuntimes} from '../src/calls/avatar.mjs';
 
@@ -40,7 +41,8 @@ for (const name of ['desktop/shortcuts.ps1', 'desktop/panel.ps1', 'desktop/panel
                     'src/bridge.mjs', 'src/desktop-import.mjs', 'src/memory/import.mjs', 'src/calls/voice-import.mjs',
                     'src/memory/editor.mjs', 'src/memory/export.mjs', 'web/call/live.html',
                     'web/studio/preview.html', 'web/studio/preview.css', 'web/studio/preview.js',
-                    'prompts/人格设定.md', 'prompts/语音人格.md', 'skills/astra-call/SKILL.md', 'assets/astra.ico']) {
+                    'prompts/人格设定.md', 'prompts/语音人格.md', 'prompts/大肥鱼.md', 'prompts/大肥鱼语音.md',
+                    'skills/astra-call/SKILL.md', 'assets/astra.ico']) {
   report(name, existsSync(join(projectRoot, name)), '请检查源码是否完整', true);
 }
 
@@ -65,6 +67,9 @@ const renderers=avatarRuntimes();
 report('LangCore 渲染组件',renderers.has('/dragon-runtime.js'),'安装方式见 docs/可选组件.md');
 report('Cubism Web 渲染组件',renderers.has('/cubism-core.js'),'可用官方 5 R6 压缩包安装');
 report((dragon?.custom?'自选动态形象':'银龙动态形象')+(dragon?.decisions?' · 已允许 Decisions 表情':''),!!dragon,'使用静态头像，安装方式见 docs/可选组件.md');
+report('大肥鱼 · 蓝鲸女仆',!!loadAvatar(undefined,'whale'),'运行安装环境.cmd 选择 11，不安装也能使用大肥鱼人格');
+report('本地识别 · SenseVoice',asrAvailable(),'运行安装环境.cmd 选择 10，或选 4 使用 Qwen3-ASR');
+report('本地识别 · Qwen3-ASR 0.6B INT8',asrAvailable(undefined,qwenAsr),'运行安装环境.cmd 选择 4，使用 CPU，和 SenseVoice 可任选其一');
 if (voicePaths.error) {
   report('本机语音配置', false, voicePaths.error, true);
 } else {
@@ -72,11 +77,16 @@ if (voicePaths.error) {
   const builtIn=hasEngine('irodori')&&!voicePaths.referenceSha256;
   if(builtIn)report('内置银龙声线 · 仅日语',clips.some(v=>v.id==='iro'&&v.bundled&&v.language==='ja'),
     '请从完整源码恢复 assets/voices/iro.wav',true);
+  if(hasModel('zh')&&!voicePaths.referenceVoices?.some(v=>v.id==='whale')){
+    const whale=clips.find(v=>v.id==='whale'&&v.bundled&&v.language==='zh');
+    report('内置大肥鱼声线 · 仅中文',!!whale&&canSpeak('zh',whale.id),
+      '请从完整源码恢复 '+blueWhale.asset+'，并检查中文配音引擎',true);
+  }
   const configured=clips.filter(v=>!v.bundled);
   const expected = Number(!!voicePaths.referenceSha256) + (voicePaths.referenceVoices?.length ?? 0);
-  report('VoxCPM 2 引擎文件（中文、日语）',hasEngine('voxcpm'),'可运行安装环境.cmd 选择 VoxCPM');
-  report('Irodori 引擎文件（仅日语）',hasEngine('irodori'),'可运行安装环境.cmd 选择 Irodori');
-  report('Breeze TTS 2 引擎文件（中文）',hasEngine('breeze'),'可在安装环境.cmd 连接已有的 Breeze TTS 2，或配置 breezeHome');
+  report('VoxCPM 2 引擎文件（中文、日语）',hasEngine('voxcpm'),'运行安装环境.cmd 选择 1 安装 VoxCPM 2');
+  report('Irodori 引擎文件（仅日语）',hasEngine('irodori'),'运行安装环境.cmd 选择 2 安装 Irodori');
+  report('Breeze TTS 2 引擎文件（中文）',hasEngine('breeze'),'运行安装环境.cmd 选择 3 自动安装，或选 B 连接已有目录');
   for(const [lang,name] of [['zh','中文'],['ja','日语']]){
     if(hasModel(lang))report(name+' 可用参考音',clips.some(clip=>canSpeak(lang,clip.id)),
       '可在通话中心导入对应语言的声线，已导入的个人声线请在面板查看');

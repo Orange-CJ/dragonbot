@@ -1,7 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {projectRoot} from '../../src/paths.mjs';
 import {callRanges,captionMenu} from '../../src/calls/call-options.mjs';
@@ -25,6 +26,37 @@ test('The Windows launcher stays portable across spaces and non-ASCII installati
   assert.match(ps, /Join-Path \$repo 'docs\\使用说明\.md'/);
   assert.match(ps, /Join-Path \$localRoot 'prompts'/);
 });
+
+test('The hidden panel verifies preview files without Get-FileHash and refuses a changed SDK',
+  {skip:process.platform!=='win32'},t=>{
+    const dir=mkdtempSync(join(tmpdir(),'dragonbot-preview-'));
+    t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:4}));
+    const sdk=join(dir,'components','webview2','1.0.4443.33');
+    mkdirSync(sdk,{recursive:true});
+    writeFileSync(join(sdk,'Microsoft.Web.WebView2.Core.dll'),'abc');
+    const check=String.raw`
+$ErrorActionPreference='Stop'
+function Get-FileHash {throw 'unavailable in the hidden launcher'}
+$dir=$env:TEST_STAGE_DIR
+$tokens=$null;$errors=$null
+$tree=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'desktop/call-center.ps1').Path,[ref]$tokens,[ref]$errors)
+foreach($fn in $tree.FindAll({param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+    $node.Name -in 'Get-PanelSha256','Initialize-PreviewRuntime'},$false)){
+    . ([ScriptBlock]::Create($fn.Extent.Text))
+}
+$path=Join-Path $dir 'components\webview2\1.0.4443.33\Microsoft.Web.WebView2.Core.dll'
+if((Get-PanelSha256 $path) -cne 'BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD'){throw 'digest'}
+try{Initialize-PreviewRuntime;throw 'unexpected load'}catch{if($_.Exception.Message -ne 'SDK_HASH'){throw}}
+if($script:centerSdk){throw 'unverified runtime'}
+[IO.File]::Delete($path)
+try{Initialize-PreviewRuntime;throw 'unexpected load'}catch{if($_.Exception.Message -ne 'SDK'){throw}}
+Write-Output 'preview-verified'
+`;
+    const result=spawnSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-STA','-Command',check],
+      {cwd:projectRoot,env:{...process.env,TEST_STAGE_DIR:dir},windowsHide:true,encoding:'utf8',timeout:15000});
+    assert.equal(result.status,0,result.stderr);
+    assert.match(result.stdout,/preview-verified/);
+  });
 
 test('Windows PowerShell parses the panel and WPF binds every referenced control without starting QQ',
   {skip: process.platform !== 'win32'}, t => {
@@ -72,7 +104,7 @@ test('Windows PowerShell parses the panel and WPF binds every referenced control
       '  [Windows.Automation.AutomationProperties]::SetHelpText($field,$hint)',
       '  [void]$field.ApplyTemplate()',
       "  if(!$field.Template.FindName('PART_ContentHost',$field)){throw $key}",
-      "  $unit=if($key -in @('callMinutes','inviteMinutes')){'分钟'}else{'秒'}",
+      "  $unit=if($range.unit){$range.unit}elseif($key -in @('callMinutes','inviteMinutes')){'分钟'}else{'秒'}",
       "  if($field.Template.FindName('Unit',$field).Text -ne $unit){throw $key}",
       "  if($field.Template.FindName('Range',$field).Text -ne $hint){throw $key}",
       '}',
@@ -240,7 +272,10 @@ foreach($node in ([xml]$markup).SelectNodes('//*[@Name]')){
 }
 function Write-State {}
 function Set-MemoryField($field,$value){$field.Text=$value}
+$dir=Join-Path (Get-Location) 'tests\fixture-only'
+. ([ScriptBlock]::Create([IO.File]::ReadAllText((Resolve-Path 'desktop/companions.ps1').Path)))
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Resolve-Path 'desktop/companion-editor.ps1').Path)))
+function Invoke-LocalCompanionCheck($request){return @{models=@()}}
 $script:queries=0
 function Start-CompanionHelper($request){
     $script:queries++
@@ -248,11 +283,12 @@ function Start-CompanionHelper($request){
     $script:deferred=[Threading.Tasks.TaskCompletionSource[string]]::new()
     return @{task=$script:deferred.Task;until=[datetime]::UtcNow.AddSeconds(10)}
 }
-$uiCompanionUseEnv.IsChecked=$false
-$uiCompanionProtocol.SelectedValue='openai'
-$uiCompanionModel.Text='keep-me'
-$script:profileDraft=@{id='astra';openaiKey='fixture'}
-Set-CompanionSection $true
+$primary=New-CompanionRecord 'astra' 'Astra'
+$primary.useEnv=$false
+$primary.openaiKey='fixture'
+$primary.model='keep-me'
+$script:book=@($primary)
+Open-CompanionEditor 'astra' $true
 if($script:queries -ne 1 -or $script:lastQuery.credential -ne 'fixture'){throw 'missing lookup'}
 $script:deferred.SetResult('{"ids":["general","voice"],"chatCount":1}')
 Complete-CompanionLookup
@@ -263,21 +299,24 @@ $uiCompanionSearch.Text='VoI'
 if($uiCompanionModels.Items[0] -ne 'voice'){throw 'full search'}
 Request-CompanionModels
 $old=$script:deferred
-$uiCompanionProtocol.SelectedValue='chat'
+$uiCompanionChatSource.SelectedValue='custom'
+$uiCompanionCallSource.SelectedValue='custom'
+$uiCompanionAuxSource.SelectedValue='custom'
+$uiCompanionCustomProtocol.SelectedValue='chat'
 $old.SetResult('{"ids":["stale"]}')
 Complete-CompanionLookup
-if($script:queries -ne 2 -or $script:profileLookup -or $script:profileModels.Count){throw 'stale on switch'}
+if($script:queries -ne 2 -or $script:catalogs.openai.job -or $script:catalogs.custom.ids.Count -or $script:catalogs.openai.ids -contains 'stale'){throw 'stale on switch'}
 $uiCompanionEndpoint.Text='http://127.0.0.1:11434/v1'
 $uiCompanionCustomKey.Password='alternate'
 Complete-CompanionLookup
 if($script:queries -ne 2){throw 'implicit custom request'}
-Request-CompanionModels
+Show-CompanionModels
 if($script:lastQuery.credential -ne 'alternate' -or $script:lastQuery.protocol -ne 'chat'){throw 'wrong credential'}
 $script:deferred.SetResult('{"ids":["local:one"]}')
 Complete-CompanionLookup
 if($uiCompanionModels.Items[0] -ne 'local:one'){throw 'manual query'}
 $uiCompanionEndpoint.Text='http://127.0.0.1:11435/v1'
-if($script:profileModels.Count -or $uiCompanionCustomKey.Password){throw 'stale custom key'}
+if($script:catalogs.custom.ids.Count -or $uiCompanionCustomKey.Password -or (Get-ProviderSecret custom)){throw 'stale custom key'}
 $window.Close()
 Write-Output 'models-ok'
 `;
@@ -286,7 +325,7 @@ Write-Output 'models-ok'
     assert.equal(out.status,0,out.stderr);assert.match(out.stdout,/models-ok/);
   });
 
-test('WPF saves the caption model separately from TTS and refreshes its hint per companion',
+test('WPF saves caption and ASR models separately from TTS and refreshes hints per companion',
   {skip:process.platform!=='win32'},()=>{
     const check=String.raw`
 $ErrorActionPreference='Stop'
@@ -300,10 +339,10 @@ foreach($node in ([xml]$markup).SelectNodes('//*[@Name]')){
 $tokens=$problems=$null
 $ast=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'desktop/panel.ps1').Path,[ref]$tokens,[ref]$problems)
 if($problems){throw $problems[0].Message}
-$helpers='Add-CallChoice','Set-CallChoices','Set-RvcChoices','Sync-CallOptions','Get-EditorValue','Send-Preference','Reset-PendingPreferences'
+$helpers='Add-CallChoice','Set-CallChoices','Set-RvcChoices','Sync-CallOptions','Get-EditorValue','Send-Preference','Reset-PendingPreferences','Save-CallNumber'
 foreach($part in $ast.EndBlock.Statements){
     if(($part -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $part.Name -in $helpers) -or
-       ($part -is [System.Management.Automation.Language.AssignmentStatementAst] -and $part.Left.Extent.Text -in '$script:ttsPickers','$script:callPickers','$script:rvcPickers','$script:allCallPickers') -or
+       ($part -is [System.Management.Automation.Language.AssignmentStatementAst] -and $part.Left.Extent.Text -in '$script:rvcPickers','$script:allCallPickers','$script:timeInputs','$script:rvcInputs','$script:numberInputs') -or
        ($part -is [System.Management.Automation.Language.ForEachStatementAst] -and $part.Condition.Extent.Text -eq '$script:allCallPickers' -and $part.Extent.Text.Contains('Add_SelectionChanged'))){
         . ([scriptblock]::Create($part.Extent.Text))
     }
@@ -311,7 +350,7 @@ foreach($part in $ast.EndBlock.Statements){
 function Set-Available {}
 function Show-Feedback {}
 function Update-RvcHint {}
-function Sync-QQVoicePicker {}
+. ([ScriptBlock]::Create([IO.File]::ReadAllText((Resolve-Path 'desktop/call-center.ps1').Path)))
 function Update-QQVoiceHint {}
 function Get-NativeName {}
 function Sync-NativePicker {}
@@ -327,7 +366,7 @@ $menu=@{captionModels=('${JSON.stringify(captionMenu({protocol:'openai',model:'g
 Set-CallChoices $menu
 Flush-Ui
 if($uiCaptionModel.Items.Count -ne 4 -or $uiCaptionModel.SelectedItem.Tag -cne 'auto' -or $uiCaptionModelHint.Text -notmatch 'Luna'){throw 'missing default or hint'}
-if($uiTtsJa.Items.Count -ne 1 -or $uiTtsZh.Items.Count -or $script:worker.StandardInput.ToString()){throw 'mixed voice choices or spontaneous change'}
+if($script:ttsChoices.ttsJa.Count -ne 1 -or $script:ttsChoices.ttsZh.Count -or $script:worker.StandardInput.ToString()){throw 'mixed voice choices or spontaneous change'}
 $uiCaptionModel.SelectedIndex=2
 Flush-Ui
 $command=ConvertFrom-Json $script:worker.StandardInput.ToString()
@@ -339,13 +378,72 @@ if($uiCaptionModel.SelectedItem.Tag -ne $command.value){throw 'pending selection
 Reset-PendingPreferences
 $script:stats.captionModel=$command.value
 Sync-CallOptions
-if($uiCaptionModel.SelectedIndex -ne 2 -or $uiTtsJa.SelectedItem.Tag -ne 'iro'){throw 'wrong restored translator or voice'}
+if($uiCaptionModel.SelectedIndex -ne 2 -or (Get-CallVoiceName 'ttsJa') -ne 'Iro'){throw 'wrong restored translator or voice'}
 $script:stats.captionModel='auto'
 $menu.captionModels='${JSON.stringify(captionMenu({protocol:'compatible',model:'local'}))}'|ConvertFrom-Json
 Set-CallChoices $menu
 Flush-Ui
 if($uiCaptionModel.SelectedIndex -ne 0 -or $uiCaptionModelHint.Text -ne $menu.captionModels[0].hint -or $uiCaptionModelHint.Text -match 'Luna'){throw 'stale companion'}
 if($script:worker.StandardInput.ToString()){throw 'menu refresh must not send a preference'}
+$script:localAsrCall=$true
+$script:rvcRanges=@{}
+$menu.ranges=@{asrPauseMs=@{min=100;max=5000;unit='毫秒'}}
+$menu.engines=@{asr=$true;qwenAsr=$false}
+Set-CallChoices $menu
+if($uiAsrModel.Items.Count -ne 2 -or $uiAsrModel.SelectedItem.Tag -ne 'sensevoice' -or
+    $uiAsrModel.Items[1].IsEnabled -or $uiAsrModel.Items[1].ToolTip -notmatch '选 4 安装 Qwen3-ASR'){throw 'missing ASR installation state'}
+[void]$uiAsrPauseMs.ApplyTemplate()
+if($uiAsrPauseMs.Text -ne '600' -or $uiAsrPauseMs.Template.FindName('Unit',$uiAsrPauseMs).Text -ne '毫秒' -or
+    $uiSenseLanguage.SelectedItem.Tag -ne 'zh'){throw 'default local ASR controls'}
+foreach($bad in '99','5001','500.5','300ms',''){
+    $uiAsrPauseMs.Text=$bad
+    Save-CallNumber $uiAsrPauseMs
+    if($script:worker.StandardInput.ToString() -or $uiAsrPauseMs.Text -ne '600'){throw 'bad pause accepted'}
+}
+foreach($ms in 100,5000,601){
+    $uiAsrPauseMs.Text=[string]$ms
+    Save-CallNumber $uiAsrPauseMs
+    $command=ConvertFrom-Json $script:worker.StandardInput.ToString()
+    if($command.name -cne 'asrPauseMs' -or $command.value -ne $ms -or $command.value -is [string]){throw 'wrong pause sent'}
+    [void]$script:worker.StandardInput.GetStringBuilder().Clear()
+    Reset-PendingPreferences
+    $script:stats.asrPauseMs=$ms
+}
+$uiSenseLanguage.SelectedIndex=1
+$command=ConvertFrom-Json $script:worker.StandardInput.ToString()
+if($command.name -cne 'senseLanguage' -or $command.value -cne 'auto'){throw 'wrong SenseVoice language sent'}
+[void]$script:worker.StandardInput.GetStringBuilder().Clear()
+Reset-PendingPreferences
+$script:stats.senseLanguage='auto'
+$menu.engines.qwenAsr=$true
+Set-CallChoices $menu
+$uiAsrModel.SelectedIndex=1
+Flush-Ui
+$command=ConvertFrom-Json $script:worker.StandardInput.ToString()
+if($command.type -cne 'preference' -or $command.name -cne 'asrModel' -or $command.value -cne 'qwen3-asr-0.6b-int8' -or
+    $uiAsrModelHint.Text -notmatch 'CPU'){throw 'wrong ASR preference or hint'}
+[void]$script:worker.StandardInput.GetStringBuilder().Clear()
+Set-CallChoices $menu
+if($uiAsrModel.SelectedItem.Tag -ne $command.value){throw 'pending ASR reset'}
+Reset-PendingPreferences
+$script:stats.asrModel=$command.value
+$menu.engines.qwenAsr=$false
+Set-CallChoices $menu
+Flush-Ui
+if($uiAsrModel.SelectedItem.Tag -ne $command.value -or $uiAsrModelHint.Text -notmatch '选 4 安装 Qwen3-ASR' -or
+   !$uiAsrModel.Items[0].IsEnabled -or $script:worker.StandardInput.ToString()){throw 'missing model silently replaced'}
+$uiAsrModel.SelectedIndex=0
+$command=ConvertFrom-Json $script:worker.StandardInput.ToString()
+if($command.name -cne 'asrModel' -or $command.value -cne 'sensevoice'){throw 'cannot switch back to SenseVoice'}
+[void]$script:worker.StandardInput.GetStringBuilder().Clear()
+Reset-PendingPreferences
+$script:stats.asrModel='sensevoice'
+Sync-CallOptions
+if($uiSenseLanguage.SelectedItem.Tag -ne 'auto' -or $uiAsrPauseMs.Text -ne '601'){throw 'lost ASR settings'}
+$script:stats=@{captionModel='auto';ttsJa='iro';topicsEnabled=$false}
+Sync-CallOptions
+if($uiSenseLanguage.SelectedItem.Tag -ne 'zh' -or $uiAsrPauseMs.Text -ne '600' -or
+   $script:worker.StandardInput.ToString()){throw 'ASR controls leaked across profiles'}
 $window.Close()
 Write-Output 'captions-ok'
 `;

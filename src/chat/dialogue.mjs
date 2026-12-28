@@ -8,7 +8,7 @@ import {recentCallPairs,callPair,spokenPair,safeCallText,callMemoryQuery,memoryE
 import {callCandidate,mentionsCall,decision,acceptsCall,cancelsInvite,invitationCopy,invitationQuestion} from '../calls/call-skill.mjs';
 import {randomInt} from 'node:crypto';
 import {browseTopics,browseQuery,reserveLookup,shareKey} from '../search/discover.mjs';
-import {companion} from '../companion.mjs';
+import {companion,chatLabel,officialChat} from '../companion.mjs';
 import {ExaError} from '../search/exa.mjs';
 import {createContext,readDigest,tailStart} from '../memory/context.mjs';
 import {createMemoryEditor} from '../memory/editor.mjs';
@@ -26,7 +26,7 @@ function pictureSummary(response){
   const scene=response?.scene;
   return typeof scene==='string'&&!sensitive(scene)?scene.slice(0,180):'';
 }
-export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepCalls=false,voiceReplies,rvc,canConvert,ttsVoices=[],voiceChanges,silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,reviewCall,contextPolicy,search,exa,readExa,composeSearch,composeInvite,publishSources=()=>{},report,openStorage,readImages,recall=createRecall(),now=Date.now,pause=typingPause,onNativeMenu}){
+export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepCalls=false,voiceReplies,rvc,canConvert,ttsVoices=[],voiceChanges,silverVoice=null,frostVoice=null,sugarVoice=null,ask,count,summarize,reviewCall,judge,contextPolicy,search,exa,readExa,composeSearch,composeInvite,publishSources=()=>{},report,openStorage,readImages,recall=createRecall(),now=Date.now,pause=typingPause,onNativeMenu}){
   const profiles=[silverVoice,frostVoice,sugarVoice];
   let session=[],lastLinks=[],calls=0,tokens=0,handled=0,pending=0,queue=Promise.resolve(),lastWarning=0;
   let lastHits=0,data,storage,fault=false,online=false,busy=false,serial=0,outbound;
@@ -194,13 +194,26 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       if(!pending)state('online');
       return {out:result.out,ja:result.ja};
     },
-    async delegate({question,history,alive,hybrid=false,language='ja',signal,frame,screen=false,proactive=false,
+    async judge(choices,text,{signal}){
+      const stamp=privacyVersion,connection=profileGeneration;
+      const valid=()=>canCall()&&!signal.aborted&&stamp===privacyVersion&&connection===profileGeneration;
+      if(!judge||!valid()||!safeCallText(text)||hasCallLink(text))return;
+      calls++;
+      const result=await judge(choices,text,{signal});
+      tokens+=result.tokens||0;
+      memory.observe(result.usage);
+      if(!valid())return;
+      if(!pending)state('online');
+      return result.reaction;
+    },
+    async delegate({question,history,alive,hybrid=false,language='ja',signal,frame,subscriptionView,screen=false,proactive=false,
       previousTopic='',opener='',scene=false,unanswered=false,audioOnly=false,topicContext,topicIdeas=false}){
       const version=privacyVersion,connection=profileGeneration;
       const ok=()=>canCall()&&alive()&&!signal?.aborted&&version===privacyVersion&&connection===profileGeneration;
       if(proactive){
         if(!ok()||!hybrid||question||!['ja','zh'].includes(language))return null;
-        if(audioOnly===true?(frame||screen||scene):!frame)return null;
+        const visual=companion.localAsr&&safeCallText(subscriptionView)?subscriptionView:'';
+        if(audioOnly===true?(frame||screen||scene||visual):!frame&&!visual)return null;
         // The server supplies the same filtered snapshot used at pickup. A
         // quiet moment never initiates retrieval, tools, web lookups or writes.
         const safe=s=>typeof s==='string'&&!sensitive(s)&&!/data:(?:audio|image)\/|trycloudflare\.com/i.test(s);
@@ -213,9 +226,10 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
           .slice(0,4).map(n=>n.text.slice(0,100))||[];
         const lastCall=safe(seed?.callSummary)?seed.callSummary.slice(0,780):'';
         // Only opt-in free association can start from a verified but empty call.
-        if(!frame&&!recent.length&&!background.length&&!memories.length&&!lastCall&&!(topicIdeas===true&&seed))return null;
+        if(!frame&&!visual&&!recent.length&&!background.length&&!memories.length&&!lastCall&&!(topicIdeas===true&&seed))return null;
         calls++;
         const result=await ask(chatHistory(recent),'',{hybrid:true,proactive:true,language,frame,screen,signal,audioOnly,
+          ...(visual?{subscriptionView:visual}:{}),
           topicIdeas:topicIdeas===true,background,memories,lastCall,time:localTime(now()),
           previousTopic,scene:scene===true,unanswered:unanswered===true,web:{reason:'off'}});
         tokens+=result.tokens||0;
@@ -225,8 +239,13 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       }
       if(!ok()||!safeCallText(question)||question.length>1300||question.trim().startsWith('/'))return '';
       const heard=history.filter(spokenPair);
-      const past=hybrid?'':callMemoryQuery(question,heard);
-      const prior=hybrid?session.slice(-10).filter(callPair):recentCallPairs(session,600);
+      // The local listener does not have a Live session with persistent
+      // instructions. Rebuild its context from this profile on each question,
+      // and use the same private recall path when asked about an older event.
+      const local=hybrid&&companion.localAsr;
+      const past=hybrid&&!local?'':callMemoryQuery(question,heard);
+      const prior=local?recentCallPairs(session,1800):
+        hybrid?session.slice(-10).filter(callPair):recentCallPairs(session,600);
       const turns=[...prior,...heard];
       const ctx=context(data,now(),'chat');
       ctx.previous='';
@@ -244,9 +263,13 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
         if(safeCallText(data.digest?.text))ctx.summary=data.digest.text.slice(-1100).toWellFormed();
         ctx.signal=signal;
       }
-      ctx.web=!past&&allowVoiceWeb()&&!frame?webPlan({...data},question,false):{reason:'off'};
+      if(companion.localAsr||companion.callSource==='subscription'){
+        ctx.signal=signal;
+        if(safeCallText(subscriptionView))ctx.subscriptionView=subscriptionView;
+      }
+      ctx.web=!past&&!subscriptionView&&allowVoiceWeb()&&!frame?webPlan({...data},question,false):{reason:'off'};
       if(hybrid){
-        Object.assign(ctx,{hybrid:true,language,signal,frame,screen:!!frame&&screen,summary:data.digest?.text?.slice(-1000)});
+        Object.assign(ctx,{hybrid:true,language,signal,frame,screen:!!(frame||ctx.subscriptionView)&&screen,summary:data.digest?.text?.slice(-1000)});
         if(opener&&!sensitive(opener))ctx.opener=opener.slice(0,100);
       }
       calls++;
@@ -499,7 +522,8 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       ...memory.stats(session,data?.digest),retrieval:recall.mode,hits:lastHits,turns:data?.turns?.length??0,proactive:!!data?.enabled,waiting:!!data?.waiting,pushed:data?.pushed??0,pushLimit:outreach.limit,
       browsePreference:data?.browseEnabled!==false,browseEnabled:!!data&&browsing(data),browsed:data?.browsed??0,browseLimit:outreach.lookups,
       ...(bili&&data?{biliEnabled:biliOptions(data).enabled,biliSharing:biliOptions(data).sharing,biliReplies:biliOptions(data).replies,biliComments:biliOptions(data).comments,biliCount:data.biliLog?.length||0}:{}),
-      chatModel:companion.model,callAvailable:!!voice,...callPreferences(),...callOptions(data,ttsVoices),autoRecord:recordingMode(data?.autoRecord),
+      chatSource:companion.chatSource,callSource:companion.callSource,auxSource:companion.auxSource,localAsr:companion.localAsr,
+      chatModel:chatLabel(companion),callAvailable:!!voice,...callPreferences(),...callOptions(data,ttsVoices),autoRecord:recordingMode(data?.autoRecord),
       ...rvcState(),
       ...speech,qqVoice:qqVoiceOn(),qqVoiceCaption:withCaption(),qqVoiceReady:voiceReady(speech),qqVoiceIssue,qqVoicePhase:voiceReplies?.phase??'off',
       voiceChoice:effectiveVoice(data,...profiles),hasSilver:!!silverVoice,hasFrost:!!frostVoice,hasSugar:!!sugarVoice,
@@ -551,7 +575,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     else if(name==='webMode'&&['auto','manual','off'].includes(value)){
       webPlan(next,'/联网 '+({auto:'开',manual:'手动',off:'关'})[value],false);
     }else if(name==='searchEngine'&&['Exa','OpenAI'].includes(value)){
-      if(companion.protocol!=='openai'&&value==='OpenAI')return 'invalid';
+      if(!officialChat(companion)&&value==='OpenAI')return 'invalid';
       webPlan(next,'/搜索引擎 '+value,false);
     }else if(name==='voiceChoice'&&(canUseVoice(value,...profiles)||findPersonal(data,value))){
       next.voiceChoice=value;
@@ -589,7 +613,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       data=loaded;
       // A compatible model does not implicitly turn on an external search
       // service. Remember the previous mode when switching providers.
-      const compatible=companion.protocol!=='openai';
+      const compatible=!officialChat(companion);
       if(compatible!==!!data.compatibleSearch){
         const prior=data.webMode??'auto';
         data.webMode=data.alternateWebMode??(compatible?'off':'auto');
@@ -872,6 +896,11 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       return state('online');
     }
     if(!images.length&&/^\/声线/i.test(text)){
+      if(companion.localAsr||companion.callSource==='subscription'){
+        await reply(msg,companion.localAsr?'这条线路用本地识别和配音。在电脑的「通话中心」选中文或日语就能换声线。':
+          'GPT-Live 订阅通话用 Codex 自带的声音。你也可以在通话中心选本地中文或日语配音。',{version,connection});
+        return state('online');
+      }
       const arg=text.slice(3).trim().toLowerCase();
       const choice=voiceKey(arg);
       const selected=effectiveVoice(data,...profiles);
@@ -894,7 +923,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     // QQ puts the quoted message in msgElements on type 103.
     const quoted=msg.msgType===103||msg.refMsgIdx||msg.messageReference||msg.message_reference;
     if(!voice&&!images.length&&!quoted&&voiceCommand(text)){
-      await reply(msg,'这个角色还没配置 OpenAI 通话密钥，请在电脑的「伙伴管理」中设置。',{version,connection});
+      await reply(msg,'在电脑的「伙伴管理 → 模型与密钥」选订阅通话，或填入 OpenAI 通话密钥就能打电话。',{version,connection});
       state('online');return;
     }
     const plain=!!voice&&!images.length&&!msg.attachments?.length&&!quoted;
@@ -925,7 +954,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       text==='/摘要'?showSummaries():
       text==='/连发 测试'||text==='/连发测试'?preview:
       text==='/帮助'||text==='/help'?(companion.legacy?help:help.replace(/^.*?。/,()=>introduction())):
-      text==='/状态'||text==='/status'?companion.name+' 在线 · '+companion.model+'\n本次连接已调用 '+calls+' 次，共 '+tokens+' tokens。\n自然连发'+(multiEnabled(data)?'已开':'已关')+' · 已回复 '+handled+' 轮，共 '+bubbles+' 条。\n'+webSummary(data,searches)+'本次用 Exa 搜了 '+exaCalls+' 次。\n'+describeContext()+'\n记忆检索 · '+recall.mode+'，上次选中 '+lastHits+' 条。\n'+describe(data,now()):
+      text==='/状态'||text==='/status'?companion.name+' 在线 · '+chatLabel(companion)+'\n本次连接已调用 '+calls+' 次，共 '+tokens+' tokens。\n自然连发'+(multiEnabled(data)?'已开':'已关')+' · 已回复 '+handled+' 轮，共 '+bubbles+' 条。\n'+webSummary(data,searches)+'本次用 Exa 搜了 '+exaCalls+' 次。\n'+describeContext()+'\n记忆检索 · '+recall.mode+'，上次选中 '+lastHits+' 条。\n'+describe(data,now()):
       web.local??multiCommand(data,text)??command(data,text,now(),clear);
     if(local===null&&text.startsWith('/回忆')){
       const query=text.slice(3).trim();
@@ -1010,10 +1039,17 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
       if(fault)return state('memoryError');
       const problem=e instanceof ExaError?(
         e.reason==='private'?unsafeSearch:
-        ['limit','cooldown'].includes(e.reason)?(companion.protocol==='openai'?'Exa 这会儿限流了。晚点再查，或者发 /搜索引擎 OpenAI 切回去。':'Exa 暂时限流了，晚点再查吧。'):
+        ['limit','cooldown'].includes(e.reason)?(officialChat(companion)?'Exa 这会儿限流了。晚点再查，或者发 /搜索引擎 OpenAI 切回去。':'Exa 暂时限流了，晚点再查吧。'):
         e.reason==='timeout'?'Exa 这次查得有点久，先不瞎猜。':'这次没能从 Exa 拿到资料，普通聊天照常。'):
+        e.missingChatKey?'聊天还没配密钥。请在「模型与密钥」里填写，或把聊天也切到 ChatGPT 订阅。':
+        e.subscription==='quota'?'ChatGPT 的订阅额度暂时用完了，稍后再试。':
+        e.subscription==='login'?'要先在电脑上的 Codex 登录 ChatGPT，再回来找我。':
+        e.subscription==='missing'?'电脑上没找到 Codex，请先安装并登录 ChatGPT。':
+        e.subscription==='model'?'选的订阅模型暂时不可用，请在「模型与密钥」刷新列表，换一个或选「跟随 Codex」。':
+        e.subscription==='unsupported'?'这个 Codex 版本或账号暂不支持这项功能。':
+        e.subscription?'订阅连接暂时没成功，请在电脑的「模型与密钥」里检查登录。':
         e.http===401?'API 密钥不可用，请更新后再重启。':
-        e.quota?'API 额度不足，请检查 API 账单。':
+        e.http===402||e.quota?'API 额度不足，请检查 API 账单。':
         e.http===429?'请求太快了，稍后再试。':
         searching?(e.name==='TimeoutError'?'这次联网查得太久了，稍后再试试。':
           [400,403].includes(e.http)?'联网工具暂时不可用，请检查 API 项目的搜索权限。普通聊天仍可用。':
@@ -1022,7 +1058,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
         e.http===403?'暂时没有这个模型的访问权限。':
         e.name==='TimeoutError'?'这次思考超时了，能再说一次吗？':'暂时没连上模型，稍后再试。';
       await reply(msg,problem,{connection});
-      state(searching?'webError':'apiError',{http:Number(e.http)||0});return;
+      state(searching?'webError':'apiError',{http:Number(e.http)||0,...(e.subscription?{subscription:e.subscription}:{})});return;
     }
     if(connection!==generation)return;
     const spoken=ctx.qqVoice&&!searching?voiceLine(response,ctx.qqVoiceLanguage):null;

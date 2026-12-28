@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import {existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {basename, isAbsolute, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {projectRoot,silverDragon} from '../src/paths.mjs';
+import {projectRoot,silverDragon,blueWhale} from '../src/paths.mjs';
 
 const allowedRoots = new Set([
   '.gitattributes', '.gitignore', 'README.md', 'LICENSE', 'config.example.json',
@@ -14,8 +14,9 @@ const allowedFolders = new Set([
 ]);
 // Only these reviewed assets may leave the machine. A private replacement
 // with the same filename must not silently end up in the archive.
+const voices = new Map([silverDragon,blueWhale].map(clip=>[clip.asset,clip]));
 const assets = new Map([
-  [silverDragon.asset, silverDragon.sha256],
+  ...Array.from(voices,([name,clip])=>[name,clip.sha256]),
   ['assets/astra.ico', '2bd958be31cd3c9fdb1ce924356b41749a1d91fef29f89e3218cbf86bdec4c66'],
   ['docs/images/panel.png', '2a7fb1326ac638c86da38b521c23019d4c1df4e109230d2ab869bc10660eb17d'],
   ['docs/images/call-desktop.jpg', '74124a9f7023437de6111e9066348345570cc77218f70ff6d1bdc30ace29493a'],
@@ -30,7 +31,7 @@ export function checkPath(path) {
       parts.some(p => !/^[\p{L}\p{N}_-][\p{L}\p{N}_. -]*$/u.test(p) ||
         /^(?:node_modules|local|dist|__pycache__|cache|logs|models|data|recordings)$/i.test(p)) ||
       !(assets.has(path) || path === 'src/memory/engine/BGE-LICENSE.txt' ||
-        path === 'scripts/source-files.json' || /^scripts\/setup\/(?:models\.json|requirements-(?:zh|ja)\.txt)$/.test(path) ||
+        path === 'scripts/source-files.json' || /^scripts\/setup\/(?:models\.json|asr-lock\.json|requirements-(?:zh|ja|breeze)\.txt)$/.test(path) ||
         /^src\/memory\/engine\/package(?:-lock)?\.json$/.test(path) ||
         /\.(?:md|mjs|js|html|css|py|ps1|xaml)$/.test(path))) {
     throw Error('不允许导出的路径 ' + path);
@@ -65,7 +66,7 @@ function readSource(root, path) {
     if (lstatSync(file).isSymbolicLink()) throw Error('请先移除链接或目录联接 ' + path);
   }
   const stat = lstatSync(file);
-  if (!stat.isFile() || (path===silverDragon.asset ? stat.size!==silverDragon.size : stat.size > 1024 * 1024))
+  if (!stat.isFile() || (voices.has(path) ? stat.size!==voices.get(path).size : stat.size > 1024 * 1024))
     throw Error('异常的文件或体积 ' + path);
   const bytes = readFileSync(file);
   if (assets.has(path)) {

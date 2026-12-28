@@ -198,6 +198,80 @@ function face(live=true){
   r.enable(live);
   return {...r,advance:n=>{t+=n;},state:()=>r.sample().expression};
 }
+function auxiliaryFace(){
+  const r=face(false);
+  r.enable(false,undefined,{expression:['neutral','happy','surprised','shy','tender','smug'],
+    gesture:['none','look_away','lean','nod','tilt']});
+  const send=(side,id='',expression='surprised',gesture='lean',ageMs=120)=>
+    r.auxiliary({side,id,ageMs,reaction:expression?{expression,gesture,intensity:'high'}:null});
+  return {...r,send};
+}
+test('auxiliary listening and native speech prefer the model, ignore stale or wrong sides and recover locally',()=>{
+  for(const route of ['deep','native','tts']){
+    const r=auxiliaryFace();
+    r.event(fragment(input,null,'你好可爱'),route);
+    if(route==='tts')r.phase('listening');
+    assert.equal(r.sample().origin,'idle');assert.equal(r.sample().listen,true);
+    r.advance(450);r.send('output');r.send('input','','shy','nod',8000);
+    assert.equal(r.sample().origin,'idle');
+    r.send('input');assert.equal(r.state(),'surprised');assert.equal(r.sample().gesture,'lean');
+    r.advance(4000);r.phase('listening');r.event(fragment(input,'two','你好可爱',1200),route);
+    r.send('input','',null);assert.equal(r.state(),'shy');assert.equal(r.sample().origin,'local');
+    r.advance(4000);r.phase('listening');r.event(fragment(input,'three','你好可爱',2700),route);
+    if(route!=='deep'){r.advance(500);assert.equal(r.sample().origin,'idle');}
+    r.advance(800);assert.equal(r.state(),'shy');
+    r.advance(2200);r.send('input');assert.equal(r.state(),'shy');
+  }
+  const n=auxiliaryFace();
+  n.event(fragment(input,'i','你好可爱'));
+  n.event(fragment(output,'o','晚安',500));
+  n.send('input');assert.equal(n.sample().origin,'idle');
+  n.send('output','','happy','nod');assert.equal(n.state(),'happy');
+  n.clear();n.send('output');assert.equal(n.sample().origin,'idle');
+  const hostOnly=auxiliaryFace();
+  hostOnly.send('input');assert.equal(hostOnly.state(),'surprised');
+  hostOnly.send('output','','happy','nod');assert.equal(hostOnly.state(),'happy');
+});
+test('auxiliary TTS cues wait for playback, never hold speech, and cannot animate another clip',()=>{
+  const r=auxiliaryFace();
+  r.send('output','early');assert.equal(r.sample().origin,'idle');
+  r.start({id:'early',zh:'晚安'});assert.equal(r.sample().origin,'reply');assert.equal(r.state(),'surprised');
+  r.phase('listening');r.start({id:'late',zh:'晚安'});
+  assert.equal(r.sample().talking,true);assert.equal(r.sample().origin,'idle');
+  r.advance(140);r.send('output','early');r.send('input');assert.equal(r.sample().origin,'idle');
+  r.send('output','late','happy','nod');assert.equal(r.state(),'happy');
+  r.phase('listening');r.send('output','late');assert.equal(r.sample().origin,'idle');
+  r.start({id:'no-result',zh:'晚安'});r.advance(800);assert.equal(r.state(),'tender');
+  r.advance(1600);r.send('output','no-result');assert.equal(r.state(),'tender');
+  r.phase('listening');r.start({id:'failed',zh:'晚安'});r.send('output','failed',null);
+  assert.equal(r.state(),'tender');assert.equal(r.sample().origin,'local');
+  r.phase('listening');r.send('output','next');r.start({id:'next',aux:false,zh:'晚安'});
+  assert.equal(r.sample().origin,'local');assert.equal(r.state(),'tender');
+  r.phase('listening');r.start({id:'cancelled',zh:'晚安'});r.phase('stop');r.send('output','cancelled');
+  assert.equal(r.sample().origin,'idle');
+});
+test('only an active auxiliary session consumes its own encrypted reaction feed, independently of audio',async()=>{
+  const client=script('live-client.js'),code=client.slice(client.indexOf('async function pollReactions('),client.indexOf('for(let i=0;i<95;i++)'));
+  const control='fixture',relayKey=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+  const info={side:'input',id:'',reaction:{expression:'smug',gesture:'tilt',intensity:'medium'},ageMs:240};
+  const iv=randomBytes(12);
+  const box=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:Buffer.from('reaction:3')},relayKey,Buffer.from(JSON.stringify(info)));
+  for(const mode of ['active','ended','disabled','reconnected']){
+    const ac=new AbortController(),requests=[],got=[];
+    const env={control,crypto,relayKey,TextDecoder,serial:5,mode:()=>mode==='ended'?'ended':'active',
+      aad:x=>Buffer.from(x),bytes64:x=>Buffer.from(x,'base64'),
+      actor:{replyCues:mode!=='disabled',auxiliary:m=>got.push(m)},
+      async post(path,{after,control:auth},limit,signal){
+        requests.push([path,after,auth,signal===ac.signal]);
+        if(mode==='reconnected')env.serial++;
+        if(requests.length>1){ac.abort();return {};}
+        return {seq:3,packet:{iv:iv.toString('base64'),box:Buffer.from(box).toString('base64')}};
+      }};
+    await runInNewContext(code+'\npollReactions',env)(5,ac.signal);
+    assert.deepEqual(JSON.parse(JSON.stringify(got)),mode==='active'?[info]:[]);
+    assert.deepEqual(requests,(mode==='active'?[0,3]:mode==='reconnected'?[0]:[]).map(after=>['reactions',after,control,true]));
+  }
+});
 test('decisions match the transcript by direction and ID even when reordered or coalesced',()=>{
   const r=face();
   r.event(fragment(input,'a','刚才'));

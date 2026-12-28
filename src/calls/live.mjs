@@ -5,7 +5,11 @@ import {localRoot} from '../paths.mjs';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {once} from 'node:events';
 import {connectLive} from './live-model.mjs';
+import {connectSubscription,subscriptionSight} from '../subscription/voice.mjs';
+import {asrAvailable,startAsr,localSession,maxPcm} from './local-asr.mjs';
 import {loadAvatar} from './avatar.mjs';
+import {createAuxReactions} from './aux-reaction.mjs';
+import {reactionFeed} from './reply-cues.mjs';
 import {activeRules,enabledSpecials,renderProfile} from '../../web/call/avatar-options.js';
 import {isStockVoice,voiceName} from './voice-settings.mjs';
 import {canSpeak,openSpeech} from './live-speech.mjs';
@@ -15,7 +19,7 @@ import {canConvert,openConverter} from './live-vc-worker.mjs';
 import {conversionSession,liveSubtitles} from './live-vc.mjs';
 import {tunnel,verifyOrigin} from './live-tunnel.mjs';
 import {desktopPort as defaultDesktopPort,validFixedRoute} from './phone-tunnel.mjs';
-import {defaultDuration,defaultInviteMs,defaults,acceptsCallOption,topicPolicy} from './call-options.mjs';
+import {defaultDuration,defaultInviteMs,defaults,acceptsCallOption,topicPolicy,sightPolicy} from './call-options.mjs';
 import {invitationLine} from './call-skill.mjs';
 
 const secret=()=>randomBytes(24).toString('hex');
@@ -46,6 +50,7 @@ const files=new Map([
   ['/', ['live.html','text/html; charset=utf-8']],
   ['/phone.css',['live.css','text/css; charset=utf-8']],
   ['/phone.js',['live-client.js','text/javascript; charset=utf-8']],
+  ['/local-mic.js',['local-mic.js','text/javascript; charset=utf-8']],
   ['/avatar.css',['live-avatar.css','text/css; charset=utf-8']],
   ['/wide.css',['live-wide.css','text/css; charset=utf-8']],
   ['/captions.js',['live-captions.js','text/javascript; charset=utf-8']],
@@ -115,10 +120,15 @@ export const callMode=value=>value==='deep'?'deep':'live';
 export const cameraMode=value=>value===undefined||value==='on'?'on':value==='invite'?'invite':'off';
 export const cameraOn=(mode,video)=>mode==='on'||(mode==='invite'&&video===true);
 
-export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefault=()=>'off',onCommit=()=>{},onStatus=()=>{},delegate,translate,
-  companionName,provider=connectLive,expose=tunnel,verify=verifyOrigin,phoneRoute=()=>null,now=Date.now,artwork=loadArtwork,avatar=loadAvatar,desktopPort=desktopCallPort,
+export function createCalls({key,subscription=false,readContext,callDefaults=()=>({}),recordingDefault=()=>'off',onCommit=()=>{},onStatus=()=>{},delegate,translate,
+  localAsr=false,localService='',recognizer=startAsr,canRecognize=model=>asrAvailable(undefined,model),describe,judge,
+  companionName,provider=subscription?connectSubscription:connectLive,expose=tunnel,verify=verifyOrigin,phoneRoute=()=>null,now=Date.now,artwork=loadArtwork,avatar=loadAvatar,desktopPort=desktopCallPort,
   available=canSpeak,speech=openSpeech,residentSpeech,converterAvailable=canConvert,converter=openConverter,makeConversation=conversation,prewarm=false,
   inviteLifetime,maxDuration,callTuning=()=>defaults,conversionSettings=()=>undefined,previewVoice=()=>undefined,heartbeat=38000}){
+  const relay=subscription||localAsr;
+  const canReact=avatar=>relay&&typeof judge==='function'&&!!avatar&&avatar.settings?.intensity!==0;
+  if(localAsr&&!subscription&&(!['api','deepseek','custom'].includes(localService)||typeof describe!=='function'))
+    throw Error('Local ASR requires a configured speech and vision route');
   let current=null,lastAttempt=-Infinity;
   const active=c=>c===current&&!c.abort.signal.aborted;
   function suggestedRecording(){
@@ -129,17 +139,21 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
   function snapshot(){
     let prefs;
     try{prefs=callTuning()??defaults;}catch{prefs=defaults;}
+    const option=name=>acceptsCallOption(name,prefs[name])?prefs[name]:defaults[name];
     const duration=maxDuration??(acceptsCallOption('callMinutes',prefs.callMinutes)?prefs.callMinutes*minutes:callMs);
     const waitMs=inviteLifetime??(acceptsCallOption('inviteMinutes',prefs.inviteMinutes)?prefs.inviteMinutes*minutes:invitationMs);
     let rvc;
     try{rvc=conversionSettings();}catch{rvc=null;}
     return {duration,waitMs,topics:topicPolicy(prefs,duration),checked:new Map(),
+      ...(relay?{sightTiming:sightPolicy(prefs)}:{}),
       rvc:rvc?{...rvc}:rvc,
-      captionModel:acceptsCallOption('captionModel',prefs.captionModel)?prefs.captionModel:defaults.captionModel,
-      defaultSound:acceptsCallOption('callSound',prefs.callSound)?prefs.callSound:defaults.callSound,
-      voices:{zh:prefs.ttsZh??'iro',ja:prefs.ttsJa??'iro'}};
+      captionModel:option('captionModel'),
+      ...(localAsr?{asrModel:option('asrModel'),senseLanguage:option('senseLanguage'),asrPauseMs:option('asrPauseMs')}:{}),
+      defaultSound:relay&&prefs.callSound==='vc'?'native':option('callSound'),
+      voices:{zh:prefs.ttsZh??defaults.ttsZh,ja:prefs.ttsJa??defaults.ttsJa}};
   }
   function supports(c,language){
+    if(relay&&language==='vc')return false;
     // Warm-up polling should not read and hash a WAV every second. The
     // worker revalidates the chosen file whenever it is actually opened.
     if(!c.checked.has(language))c.checked.set(language,
@@ -168,8 +182,8 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
   function settings(c){
     try{
       const prefs=callDefaults();
-      return {realtime:callMode(prefs.callMode)==='live',autoCamera:c.desktop?c.video:cameraOn(cameraMode(prefs.cameraMode),c.video)};
-    }catch{return {realtime:true,autoCamera:c.desktop&&c.video};}
+      return {realtime:!localAsr&&(subscription||callMode(prefs.callMode)==='live'),autoCamera:c.desktop?c.video:cameraOn(cameraMode(prefs.cameraMode),c.video)};
+    }catch{return {realtime:!localAsr,autoCamera:c.desktop&&c.video};}
   }
   function status(c,phase){
     if(c!==current)return;
@@ -192,6 +206,8 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     c.voice?.close();c.box=null;
     residentSpeech?.call(false);
     c.socket?.close();
+    c.listener?.close();
+    c.listener=null;
     c.transport?.stop();
     if(c.page&&!c.page.destroyed)c.page.end('{}');
     if(c.server){
@@ -228,6 +244,17 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
         c.warm=true;c.graphReady=audio?.accelerated===true;
       }).catch(()=>{if(active(c)&&c.voice===worker)c.warmFailed=true;});
     }catch{c.warmFailed=true;}
+  }
+  function warmListener(c){
+    // Once a real page has selected a TTS voice, overlap CPU startup with
+    // GPU warm-up. Never open a microphone or start a subscription turn here.
+    if(!c.listener){
+      if(!canRecognize(c.asrModel))throw Error('asr unavailable');
+      const listener=c.listener=recognizer({signal:c.abort.signal,model:c.asrModel,senseLanguage:c.senseLanguage});
+      listener.ready.catch(()=>{if(active(c)&&c.listener===listener)c.listenFailed=true;});
+    }
+    if(c.listenFailed||c.listener.closed)throw Error('asr unavailable');
+    return c.listener;
   }
   function detachConverter(c){
     const relay=c.conversion;
@@ -276,6 +303,9 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     return end(res,200,{ready:true,pub:c.box.publicKey,...conversionInfo(c.nativeVoice)});
   }
   function suggest(c,language){
+    if(localAsr&&(!['ja','zh'].includes(language)||!supports(c,language))){
+      language=supports(c,'zh')?'zh':'ja';
+    }
     c.preferred=language;
     if(prewarm&&language&&language!=='native'&&supports(c,language))prepare(c,language);
   }
@@ -291,16 +321,33 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       if(!file)return end(res,404);
       return end(res,200,file.bytes,file.type,page?c.origin:undefined,page&&c.desktop,c.files.has('/cubism-core.js'));
     }
-    if(req.method!=='POST'||req.headers.origin!==c.origin||!['/api/check','/api/watch','/api/art','/api/avatar','/api/session','/api/ping','/api/end','/api/cancel','/api/warm','/api/conversion','/api/next','/api/action','/api/frame'].includes(path))
+    const subControl=relay&&(path==='/api/view'||path==='/api/frame'||
+      (localAsr?path==='/api/listen':path==='/api/topic'));
+    const watchingReactions=path==='/api/reactions'&&!!c.faces;
+    if(req.method!=='POST'||req.headers.origin!==c.origin||!subControl&&!watchingReactions&&!['/api/check','/api/watch','/api/art','/api/avatar','/api/session','/api/ping','/api/end','/api/cancel','/api/warm','/api/conversion','/api/next','/api/action','/api/frame'].includes(path))
       return end(res,403);
-    if(['/api/frame','/api/action','/api/next'].includes(path)&&(!c.hybrid||!c.socket||!c.control))return end(res,403);
-    const data=await read(req,path==='/api/session'?64000:path==='/api/frame'?221500:750);
+    if(subControl?(!c.socket||!c.control||!c.box):
+      ['/api/frame','/api/action','/api/next'].includes(path)&&(!c.hybrid||!c.socket||!c.control))return end(res,403);
+    const data=await read(req,path==='/api/session'?64000:path==='/api/frame'?221500:
+      path==='/api/listen'?4*Math.ceil((maxPcm+16)/3)+600:750);
     if(!data||expired(c))return end(res,400);
+    if(subControl){
+      if(!active(c)||!equal(c.control,data.control)||!['connecting','active'].includes(c.phase))return end(res,403);
+      if(path==='/api/view'&&data.screen===true&&!c.desktop)return end(res,403);
+      if(path==='/api/listen'){
+        const accepted=await c.socket.hear(data,c.box);
+        return end(res,c.socket.closed?503:200,{accepted,...(c.socket.closed?{code:'asr'}:{})});
+      }
+      const accepted=path==='/api/view'?(localAsr?c.hybrid.control({...data,action:'camera'}):c.socket.sight.setView(data)):path==='/api/frame'?
+        await c.socket.sight.frame(data,c.box):await c.socket.topic(data).catch(()=>false);
+      return end(res,200,{accepted:accepted===true});
+    }
     if(path==='/api/conversion')return enableConverter(c,res,data);
-    if(['/api/frame','/api/action','/api/next'].includes(path)){
-      if(!equal(c.control,data.control)||!c.hybrid||!c.box)return end(res,403);
+    if(watchingReactions||['/api/frame','/api/action','/api/next'].includes(path)){
+      const feed=watchingReactions?c.faces:c.hybrid;
+      if(!equal(c.control,data.control)||!feed||!c.box||!c.socket)return end(res,403);
       if(path==='/api/action'){
-        if(data.action==='camera'&&data.screen===true&&!c.desktop)return end(res,403);
+        if(data.action==='camera'&&(localAsr||data.screen===true&&!c.desktop))return end(res,403);
         return end(res,200,{accepted:c.hybrid.control(data)});
       }
       if(path==='/api/frame')return end(res,200,{accepted:await c.hybrid.image(data,c.box)});
@@ -308,11 +355,11 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       const cancel=new AbortController();
       const disconnect=()=>cancel.abort();
       res.once('close',disconnect);
-      const snap=await c.hybrid.poll(data.after,cancel.signal);
+      const snap=await feed.poll(data.after,cancel.signal);
       res.off('close',disconnect);
       if(!active(c)||!snap||res.destroyed)return end(res,200,{});
-      const packet=await c.box.seal(snap.value,'reply:'+snap.seq);
-      if(!active(c)||snap.seq!==c.hybrid.version)return end(res,200,{});
+      const packet=await c.box.seal(snap.value,(watchingReactions?'reaction:':'reply:')+snap.seq);
+      if(!active(c)||snap.seq!==feed.version)return end(res,200,{});
       return end(res,200,{seq:snap.seq,packet});
     }
     if(path==='/api/end'||path==='/api/ping'){
@@ -350,18 +397,26 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       return setTimeout(()=>{if(active(c))stop();},120).unref();
     }
     if(path==='/api/check')return end(res,200,{...(companionName?{companionName}:{}),remaining:c.deadline-now(),duration:c.duration,topics:c.topics,video:c.video,...(c.desktop?{desktop:true}:{}),
-      ...(c.avatar?{avatar:{decisions:c.avatar.decisions===true,...(c.avatar.settings?{
-        kind:c.avatar.kind??'langcore',custom:c.avatar.custom===true,settings:renderProfile(c.avatar.settings),specials:enabledSpecials(c.avatar.settings)}: {})}}:{}),
+      ...(subscription?{subscription:true}:{}),...(relay?{sightTiming:c.sightTiming}:{}),
+      ...(localAsr?{localAsr:true,localService:subscription?'subscription':localService,
+        asrReady:canRecognize(c.asrModel),asrPauseMs:c.asrPauseMs}:{}),
+      ...(c.avatar?{avatar:{decisions:!relay&&c.avatar.decisions===true,...(canReact(c.avatar)?{replyCues:true}:{}),...(c.avatar.settings?{
+        kind:c.avatar.kind??'langcore',custom:c.avatar.custom===true,...(c.avatar.id==='whale'?{id:'whale'}:{}),
+        settings:renderProfile(c.avatar.settings),specials:enabledSpecials(c.avatar.settings)}: {})}}:{}),
       autoRecord:suggestedRecording(),autoCamera:settings(c).autoCamera,
       hybrid:supports(c,'ja'),chinese:supports(c,'zh'),...(supports(c,'vc')?conversionInfo(previewVoice()):{}),
       preferred:c.preferred,revision:c.warmRevision});
     if(path==='/api/warm'){
       const {language='ja',revision=0}=data;
+      if(localAsr&&!['ja','zh'].includes(language))return end(res,400);
       if(!['ja','zh','vc','native'].includes(language)||!Number.isSafeInteger(revision)||revision<0||revision>1000000)
         return end(res,400);
       if(revision<c.warmRevision||(revision>0&&revision===c.warmRevision&&language!==c.voiceLanguage))
         return end(res,409,{code:'stale'});
       if(language!=='native'&&!supports(c,language))return end(res,503,{code:'voice'});
+      if(localAsr){
+        try{warmListener(c);}catch{return end(res,503,{code:'asr'});}
+      }
       c.warmRevision=revision;
       prepare(c,language);
       if(language==='native')return end(res,200,{ready:true});
@@ -372,9 +427,15 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     }
     if(path==='/api/art')return end(res,c.art?200:204,c.art||'','image/jpeg');
     if(path==='/api/avatar')return c.avatar?end(res,200,c.avatar.model,'application/octet-stream'):end(res,404);
-    if(!valid(data.control)||!validOffer(data.sdp)||equal(data.token,data.control))return end(res,400);
+    // The desktop profile, never the browser, chooses the audio transport.
+    if(!valid(data.control)||equal(data.token,data.control))return end(res,400);
+    if(localAsr){
+      if(data.localAsr!==true||data.sdp!==undefined||data.conversion||!['zh','ja'].includes(data.mode))return end(res,400);
+      if(!canRecognize(c.asrModel))return end(res,503,{code:'asr'});
+    }else if(data.localAsr||!validOffer(data.sdp))return end(res,400);
 
     const converted=data.mode==='native'&&data.conversion===true;
+    if(relay&&(converted||/^m=video /m.test(data.sdp)||typeof data.pub!=='string'||data.pub.length!==88))return end(res,400);
     const language=converted?'vc':localLanguages.get(data.mode);
     if(!language&&data.mode!==undefined&&data.mode!=='native')return end(res,400);
     const {realtime:direct,autoCamera}=settings(c);
@@ -390,9 +451,11 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
     // Local animation works even without the optional metered triggers.
     const avatarMode=c.avatar&&['full','reduced'].includes(data.avatarMode)?data.avatarMode:null;
     const customAvatar=!!avatarMode&&c.avatar?.custom===true;
-    const reactions=c.avatar?.decisions===true&&data.reactions===true;
+    const reactions=!relay&&c.avatar?.decisions===true&&data.reactions===true;
     const specials=avatarMode==='full'&&reactions?enabledSpecials(c.avatar.settings):[];
     const cueRules=reactions?activeRules(c.avatar.settings,avatarMode):undefined;
+    const choices=canReact(c.avatar)&&data.replyCues===true?createAuxReactions(c.avatar.settings,avatarMode):undefined;
+    if(choices)c.faces=reactionFeed({choices,judge,signal:c.abort.signal,now});
     c.avatar=null;
     try{
       const context=await readContext();
@@ -405,23 +468,37 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       // Native-only playback has no subtitle receiver and makes no requests.
       if(converted||(!language&&supports(c,'vc')))
         c.subtitles=liveSubtitles({signal:c.abort.signal,translate:translateCaption,duration:c.duration});
-      if(language){
+      if(language||subscription){
         c.box=await exchange(data.pub);
         if(!active(c)||res.destroyed)throw new Error('cancelled');
+      }
+      const sight=localAsr?subscriptionSight({append:async()=>{},describe,signal:c.abort.signal,now,sightTiming:c.sightTiming}):null;
+      if(language){
         if(converted){
           c.vcPub=data.pub;
           attachConverter(c);
-        }else c.hybrid=direct?liveConversation({language,voice:c.voice,signal:c.abort.signal,translate:translateCaption,remember,reactions,duration:c.duration}):
+        }else c.hybrid=direct?liveConversation({language,voice:c.voice,signal:c.abort.signal,translate:translateCaption,remember,reactions,faces:c.faces,duration:c.duration}):
           makeConversation({language,voice:c.voice,signal:c.abort.signal,delegate,remember,
+            ...(localAsr?{sight,settleMs:40,faces:c.faces}:{}),
             duration:c.duration,topics:c.topics,topicContext:context});
       }
-      c.socket=await provider({key,sdp:data.sdp,context,remember,signal:c.abort.signal,delegate,hybrid:c.hybrid,
+      const onClosed=({graceful,turns})=>{
+        if(active(c))stop(graceful?'ended':'failed');
+        if(!c.discard&&c.lastBeat&&remember&&graceful&&turns?.length)onCommit(turns,context);
+      };
+      if(localAsr){
+        try{
+          const engine=warmListener(c);
+          await engine.ready;
+          if(!active(c))return;
+          if(engine.closed)throw Error('asr unavailable');
+          c.socket=localSession({recognizer:engine,hybrid:c.hybrid,sight,remember,signal:c.abort.signal,onClosed,now});
+          c.listener=null; // session owns cleanup after pickup
+        }catch{throw Object.assign(Error('asr unavailable'),{localAsr:true});}
+      }else c.socket=await provider({key:subscription?undefined:key,sdp:data.sdp,context,remember,signal:c.abort.signal,delegate,hybrid:c.hybrid,
+        ...(subscription?{sightTiming:c.sightTiming,describe,faces:c.faces}:{}),
         topicQuietMs:c.topics.quietMs,topicIdeas:c.topics.ideas,avatarMode,customAvatar,reactions,specials,cueRules,
-        getConversion:()=>c.conversion,nativeSubtitles:c.subtitles,
-        onClosed:({graceful,turns})=>{
-          if(active(c))stop(graceful?'ended':'failed');
-          if(!c.discard&&c.lastBeat&&remember&&graceful&&turns?.length)onCommit(turns,context);
-        }});
+        getConversion:()=>c.conversion,nativeSubtitles:c.subtitles,onClosed});
       if(!active(c)||res.destroyed){
         c.socket.close();
         if(active(c))stop('ended');
@@ -434,19 +511,21 @@ export function createCalls({key,readContext,callDefaults=()=>({}),recordingDefa
       const requested=recordingMode(data.autoRecord);
       const confirmed=requested!=='off'&&suggestedRecording()===requested;
       // A changed setting may cancel an automatic start, never upgrade a voice answer.
-      const camera=data.autoCamera===true&&autoCamera&&/^m=video /m.test(data.sdp)&&settings(c).autoCamera;
+      const camera=data.autoCamera===true&&autoCamera&&(relay||/^m=video /m.test(data.sdp))&&settings(c).autoCamera;
       // If RVC failed during Live setup, the answer still carries the
       // negotiated WebRTC track. Let the browser keep this native call.
-      end(res,201,{sdp:c.socket.sdp,remaining:c.duration,...(language&&c.box?{pub:c.box.publicKey,realtime:converted||direct}:{}),
+      end(res,201,{...(localAsr?{localAsr:true}:{sdp:c.socket.sdp}),remaining:c.duration,...((language||subscription)&&c.box?{pub:c.box.publicKey,realtime:converted||direct}:{}),
         ...(c.socket.localGain?{localGain:c.socket.localGain}:{}),
         ...(reactions?{reactions:c.socket.reactions===true}:{}),
+        ...(choices?{replyCues:choices.ids}:{}),
         ...(reactions&&c.socket.reactions&&c.socket.cueIds?{cueIds:c.socket.cueIds}:{}),
         ...(converted&&c.conversion?conversionInfo(context.nativeVoice):{}),
         ...(camera?{autoCamera:true}:{}),
         ...(confirmed?{autoRecord:requested}:{})});
     }catch(e){
       if(!active(c))return;
-      end(res,502,{code:[401,403].includes(e.http)?'access':e.http===429?'quota':'connection'});
+      const detail=subscription&&['login','missing','unsupported','quota','timeout','context'].includes(e?.subscription)?'subscription-'+e.subscription:'';
+      end(res,502,{code:e?.localAsr?'asr':detail||([401,403].includes(e.http)?'access':e.http===429?'quota':'connection')});
       setTimeout(()=>{if(active(c))stop('failed');},350).unref();
     }
   }

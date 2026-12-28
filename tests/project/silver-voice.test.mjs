@@ -5,7 +5,7 @@ import {copyFileSync,existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeF
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {checkPath,collect} from '../../scripts/source.mjs';
-import {projectRoot,silverDragon} from '../../src/paths.mjs';
+import {projectRoot,silverDragon,blueWhale} from '../../src/paths.mjs';
 import {readVoicePaths,referenceFor,referenceCatalog} from '../../src/calls/voice-paths.mjs';
 import {openReferenceLibrary} from '../../src/calls/voice-import.mjs';
 import {acceptsCallOption,callOptions,replaceRemovedVoices} from '../../src/calls/call-options.mjs';
@@ -87,19 +87,46 @@ test('移出、重新安装和恢复内置声线不会修改项目的参考音',
   assert.equal(reopened.menu(shared).voices[0].language,'ja');
   assert.equal(createHash('sha256').update(readFileSync(asset)).digest('hex'),silverDragon.sha256);
 });
-test('仅允许导出已核准的银龙原音，拒绝额外音频和同尺寸替换',t=>{
+test('默认使用中文大肥鱼和日语银龙，已选声线保持独立',t=>{
+  const root=sandbox(t);
+  installFiles(root);
+  const paths=readVoicePaths(root);
+  for(const rel of ['VoxCPM/.venv/Scripts','VoxCPM/src/voxcpm','models/VoxCPM2'])
+    mkdirSync(join(paths.ttsHome,rel),{recursive:true});
+  for(const rel of ['VoxCPM/.venv/Scripts/python.exe','VoxCPM/src/voxcpm/__init__.py','models/VoxCPM2/config.json'])
+    writeFileSync(join(paths.ttsHome,rel),'stub');
+  const shared=referenceCatalog(paths),lib=openReferenceLibrary(root);
+  const menu=lib.menu(shared),whale=menu.voices.find(v=>v.id==='whale');
+  assert.equal(whale.name,'大肥鱼');
+  assert.equal(whale.language,'zh');
+  const other={id:'custom',language:'zh'},voices=[other,...menu.voices];
+  assert.equal(callOptions({},voices).ttsZh,'whale');
+  assert.equal(callOptions({},voices).ttsJa,'iro');
+  assert.equal(callOptions({ttsZh:other.id},voices).ttsZh,other.id);
+  assert.deepEqual(replaceRemovedVoices({ttsZh:'offline'},voices),{});
+  assert.deepEqual(replaceRemovedVoices({},[other]),{ttsZh:'custom'});
+  assert.equal(lib.edit({voiceId:'whale',operation:'remove',action:'apply',revision:menu.voiceRevision},shared).result,'ok');
+  const hidden=lib.menu(shared);
+  assert.equal(hidden.voices.some(v=>v.id==='whale'),false);
+  assert.equal(callOptions({},hidden.voices).ttsZh,'');
+  assert.equal(lib.edit({voiceId:'whale',operation:'restore',action:'apply',revision:hidden.voiceRevision},shared).result,'ok');
+  assert.equal(callOptions({},lib.menu(shared).voices).ttsZh,'whale');
+});
+test('仅允许导出已核准的银龙和大肥鱼原音，拒绝额外音频和同尺寸替换',t=>{
   const root=sandbox(t),manifest='scripts/source-files.json';
   for(const name of ['assets/voices/other.wav','assets/voices/iro.mp3','assets/iro.wav','assets/voices/IRO.WAV'])
     assert.throws(()=>checkPath(name));
   mkdirSync(join(root,'assets/voices'),{recursive:true});
   mkdirSync(join(root,'scripts'));
-  writeFileSync(join(root,manifest),JSON.stringify([manifest,silverDragon.asset]));
-  const bytes=readFileSync(asset);
-  assert.equal(bytes.length,silverDragon.size);
-  const target=join(root,silverDragon.asset);
-  writeFileSync(target,bytes);
-  assert(collect(root).get(silverDragon.asset).equals(bytes));
-  bytes[bytes.length-2]^=1;
-  writeFileSync(target,bytes);
-  assert.throws(()=>collect(root),/改动后的资源/);
+  for(const preset of [silverDragon,blueWhale]){
+    writeFileSync(join(root,manifest),JSON.stringify([manifest,preset.asset]));
+    const bytes=readFileSync(join(projectRoot,preset.asset));
+    assert.equal(bytes.length,preset.size);
+    const target=join(root,preset.asset);
+    writeFileSync(target,bytes);
+    assert(collect(root).get(preset.asset).equals(bytes));
+    bytes[bytes.length-2]^=1;
+    writeFileSync(target,bytes);
+    assert.throws(()=>collect(root),/改动后的资源/);
+  }
 });

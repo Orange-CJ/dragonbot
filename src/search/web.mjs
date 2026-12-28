@@ -1,4 +1,4 @@
-import {companion} from '../companion.mjs';
+import {companion,officialChat} from '../companion.mjs';
 import {looksSecret} from '../memory/memory.mjs';
 
 // Only callers in an authenticated owner chat may reach the web request.
@@ -6,9 +6,11 @@ import {looksSecret} from '../memory/memory.mjs';
 export const maxWebCalls=2;
 const modes={auto:'按需',manual:'手动',off:'已关闭'};
 export const webMode=data=>Object.hasOwn(modes,data?.webMode)?data.webMode:'auto';
-export function searchEngine(data){return companion.protocol!=='openai'||data?.searchEngine==='exa'?'exa':'openai';}
+export function searchEngine(data){return !officialChat(companion)||data?.searchEngine==='exa'?'exa':'openai';}
 export function engineName(data){return searchEngine(data)==='exa'?'Exa':'OpenAI';}
 export function engineSummary(data){
+  if(companion.chatSource==='subscription')return '当前使用 ChatGPT 订阅，联网搜索由 Exa 提供。发 /联网 关 可以关闭搜索。';
+  if(companion.protocol==='deepseek')return '当前使用 DeepSeek，联网搜索由 Exa 提供。发 /联网 关 可以关闭搜索。';
   if(companion.protocol!=='openai')return '当前使用兼容接口，联网搜索由 Exa 提供。发 /联网 关 可以关闭搜索。';
   return '搜索引擎 · '+engineName(data)+'，聊天仍用 OpenAI。'+
     (searchEngine(data)==='exa'?'平时只回正文，想看链接就说「出处呢？」。免密钥搜索有共享限额。':'联网回答会附上原文链接。')+
@@ -17,7 +19,7 @@ export function engineSummary(data){
 export function engineCommand(data,text){
   const match=/^\/(?:搜索引擎|引擎)\s*(exa|openai|状态)?$/i.exec(text);
   if(!match)return null;
-  if(companion.protocol!=='openai')return engineSummary(data);
+  if(!officialChat(companion))return engineSummary(data);
   if(match[1]&&match[1]!=='状态')data.searchEngine=match[1].toLowerCase();
   return engineSummary(data);
 }

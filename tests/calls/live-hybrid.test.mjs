@@ -101,6 +101,32 @@ test('opted-in deep calls keep all played answers while delegation stays short',
   assert.equal(await last,null);assert.equal(await c.poll(-1),null);
   assert.equal(s.closed,1);assert.equal(c.resume().length,12);
 });
+test('a failed turn returns to idle, and its expiry cannot clear a newer reply',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  let answers=0;
+  const {c,next}=setup(t,{sight:{speech(){}},delegate:async()=>{
+    if(++answers===1)throw Object.assign(new Error('fixture'),{http:503});
+    if(answers===2)throw Object.assign(new Error('fixture'),{code:'call_format'});
+    return text;
+  }});
+  c.start();confirm(c,(await next('speak')).id);
+  const send=async(n,words)=>{
+    c.listen(fragment(n,words));
+    t.mock.timers.tick(10);await flush();
+    return (await c.poll(-1)).value;
+  };
+  assert.deepEqual(await send(1,'红色还是蓝色？'),{type:'error',kind:'api-service'});
+  t.mock.timers.tick(5000);
+  assert.equal((await c.poll(-1)).value.type,'idle');
+  assert.deepEqual(await send(2,'你看见了吗？'),{type:'error',kind:'reply-format'});
+  const retry=await send(3,'嗯。');
+  assert.equal(retry.type,'speak');
+  t.mock.timers.tick(5000);
+  assert.equal((await c.poll(-1)).value.id,retry.id);
+  confirm(c,retry.id);
+  assert.deepEqual(c.resume(),[{user:'嗯。',assistant:text.out}]);
+});
+
 test('a later fragment aborts generation and cancellation discards late synthesizer output',async t=>{
   let resolve,signal,calls=0;
   const pending=new Promise(r=>{resolve=r});

@@ -68,8 +68,8 @@ body{--cc-line:26px;--cc-rows:3;--cc-pad:6px;--cc-height:calc(var(--cc-line)*var
 #captions:has(#captionLatest:not([hidden])){--cc-bottom:transparent}
 #captionText{min-height:100%;display:flex;flex-direction:column;justify-content:center;padding:0 8px 0 13px}
 #captionText:empty:after{content:"开口说话，字幕就会出现";color:var(--dim);font-size:14px;text-align:center}
-#captionText p{display:grid;grid-template-columns:2.4em minmax(0,1fr);column-gap:8px;align-items:baseline;flex:none}
-#captionText b{font-size:.85em;line-height:1.25;font-weight:600;text-align:right;color:#c7beff}
+#captionText p{display:grid;grid-template-columns:3.5em minmax(0,1fr);column-gap:8px;align-items:baseline;flex:none}
+#captionText b{font-size:.85em;line-height:1.25;font-weight:600;text-align:right;color:#c7beff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #captionText [data-speaker=user] b{color:#92e4d5}
 #captionText span{white-space:pre-wrap;overflow-wrap:anywhere}
 #captionText time{display:none;color:var(--dim);font-size:12px;line-height:1.25;font-variant-numeric:tabular-nums}
@@ -81,7 +81,7 @@ body{--cc-line:26px;--cc-rows:3;--cc-pad:6px;--cc-height:calc(var(--cc-line)*var
 #captionLatest{background:#c5bdff22;color:#e6e6ff}
 #captionLatest[data-new]:after{position:absolute;right:4px;top:3px;content:"";width:6px;height:6px;border-radius:50%;background:#a1f4e7}
 @media(min-width:760px) and (min-height:581px){
-  body[data-device=desktop] #captionText p{grid-template-columns:2.6em minmax(0,1fr) auto;column-gap:13px}
+  body[data-device=desktop] #captionText p{grid-template-columns:3.5em minmax(0,1fr) auto;column-gap:13px}
   body[data-device=desktop] #captionText time{display:block}
   body[data-device=desktop] #captionText{padding-inline:17px 12px}
 }

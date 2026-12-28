@@ -13,20 +13,37 @@ import {createCalls} from '../../src/calls/live.mjs';
 import {createVoiceReplies} from '../../src/chat/voice-reply.mjs';
 
 const voices=[{id:'iro'},{id:'alto'},{id:'luna'}];
-const prefs={callMinutes:37,inviteMinutes:13,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,topicIdeas:true,callSound:'ja',captionModel:'gpt-6.1-terra',ttsZh:'alto',ttsJa:'luna'};
+const prefs={callMinutes:37,inviteMinutes:13,sightActive:2.4,sightIdle:21.7,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,topicIdeas:true,callSound:'ja',captionModel:'gpt-6.1-terra',asrModel:'qwen3-asr-0.6b-int8',senseLanguage:'auto',asrPauseMs:780,ttsZh:'alto',ttsJa:'luna'};
 function sandbox(t){
   const folder=mkdtempSync(join(tmpdir(),'astra-calls-'));
   t.after(()=>rmSync(folder,{recursive:true,force:true}));
   return folder;
 }
-test('Call times accept all whole values in their range, with no implicit text or numeric conversions',()=>{
+test('Call times accept whole values and only sight intervals allow tenths, with no implicit conversions',()=>{
   assert.deepEqual(callOptions(),defaults);
   assert.deepEqual(callOptions({...prefs,ttsZh:'removed'},voices),{...prefs,ttsZh:'iro'});
   assert.deepEqual(callRanges,{callMinutes:{min:1,max:60},inviteMinutes:{min:1,max:1440},topicQuiet:{min:3,max:60},
+    asrPauseMs:{min:100,max:5000,unit:'毫秒'},
+    sightActive:{min:1,max:300,decimals:1},sightIdle:{min:1,max:300,decimals:1},
     topicInterval:{min:15,max:300},topicCooldown:{min:0,max:600}});
-  for(const [name,{min,max}] of Object.entries(callRanges)){
+  assert.equal(defaults.sightActive,2.5);assert.equal(defaults.sightIdle,6);
+  assert.equal(defaults.asrModel,'sensevoice');
+  assert.equal(defaults.asrPauseMs,600);
+  assert.equal(defaults.senseLanguage,'zh');
+  for(const lang of ['zh','auto'])assert(acceptsCallOption('senseLanguage',lang));
+  for(const lang of ['ZH','fr','ja',null,'',0,['auto'],{}]){
+    assert(!acceptsCallOption('senseLanguage',lang));
+    assert.equal(callOptions({senseLanguage:lang}).senseLanguage,'zh');
+  }
+  assert(acceptsCallOption('asrModel','sensevoice'));
+  for(const wrong of ['../qwen','qwen3-asr-1.7b',null,true,['sensevoice'],{id:'sensevoice'}]){
+    assert(!acceptsCallOption('asrModel',wrong));
+    assert.equal(callOptions({asrModel:wrong}).asrModel,'sensevoice');
+  }
+  for(const [name,{min,max,decimals}] of Object.entries(callRanges)){
     for(let value=min;value<=max;value++)assert(acceptsCallOption(name,value));
-    for(const value of [min-1,max+1,min+0.5,NaN,Infinity,-1,9999,[],true,null,undefined,{},String(defaults[name]),[defaults[name]]]){
+    if(decimals)for(let i=min*10;i<=max*10;i++)assert(acceptsCallOption(name,i/10));
+    for(const value of [min-1,max+1,min+(decimals?0.05:0.5),NaN,Infinity,-1,9999,[],true,null,undefined,{},String(defaults[name]),[defaults[name]]]){
       assert.equal(acceptsCallOption(name,value),false);
       assert.equal(callOptions({[name]:value})[name],defaults[name]);
     }
@@ -67,7 +84,7 @@ test('Call settings persist by owner, survive cold starts, and stay out of promp
   const root=sandbox(t),key=randomBytes(32);
   let hooks,last,fail=false;
   const start=owner=>{
-    const bot=createDialogue({owner,ttsVoices:voices,voiceFactory:input=>{hooks=input;return {stop(){}};},
+    const bot=createDialogue({owner,ttsVoices:[...voices,{id:'whale',language:'zh'}],voiceFactory:input=>{hooks=input;return {stop(){}};},
       report:(_,data)=>{last=data;},send:()=>assert.fail('no QQ'),ask:()=>assert.fail('no API'),
       openStorage:id=>{
         const db=openVault(root,key,'fixture',id);
@@ -105,7 +122,7 @@ test('A single-language reference cannot cross over when restoring or changing t
   assert.deepEqual(callOptions(current,catalog),{...defaults,...current});
   assert(!acceptsCallOption('ttsZh','sora',catalog));
   assert(!acceptsCallOption('ttsJa','yun',catalog));
-  assert.deepEqual(callOptions({ttsJa:'yun',ttsZh:'sora'},catalog),defaults);
+  assert.deepEqual(callOptions({ttsJa:'yun',ttsZh:'sora'},catalog),{...defaults,ttsZh:'iro'});
 });
 
 test('Catalog entries require individual hashes and cannot select arbitrary local files',t=>{
@@ -171,12 +188,13 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
       };
     };
     const post=await next('ja');
-    saved={...defaults,callMinutes:5};
+    saved={...defaults,callMinutes:5,ttsZh:'iro'}; // Both languages pinned to one legacy voice.
     const data=await post('check',{callMinutes:60,topicCooldown:0,stopOnHide:true});
     assert(!Object.hasOwn(data,'stopOnHide'));
     assert.equal(data.duration,37*60000);
     assert.equal(data.remaining,13*60000);
     assert.deepEqual(data.topics,topicPolicy(prefs,data.duration));
+    assert.equal(Object.hasOwn(data,'sightTiming'),false);
     assert.doesNotMatch(JSON.stringify(data),/alto|luna|sha256|ttsZh|ttsJa/);
     assert.equal(tunnelMs,desktop?undefined:data.duration);
     await post('warm',{language:'zh',revision:1,voiceId:'luna'});
@@ -187,6 +205,11 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
     assert.equal(answer.remaining,data.duration);
     assert.equal(answer.realtime,mode==='live');
     assert.equal(connections[0].topicQuietMs,7000);
+    assert.equal(Object.hasOwn(connections[0],'sightTiming'),false);
+    for(const key of ['asrPauseMs','senseLanguage']){
+      assert(!Object.hasOwn(data,key));
+      assert(!Object.hasOwn(connections[0],key));
+    }
     assert.equal(connections[0].topicIdeas,true);
     assert.deepEqual(usedTopics,mode==='live'?undefined:data.topics);
     assert.equal(connections[0].context,seed);

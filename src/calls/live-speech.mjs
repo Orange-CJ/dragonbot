@@ -1,50 +1,22 @@
 import {spawn} from 'node:child_process';
-import {existsSync} from 'node:fs';
-import {dirname,join} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {dirname} from 'node:path';
 import {createInterface} from 'node:readline';
-import {voicePaths,referenceFor,hasIrodoriFiles} from './voice-paths.mjs';
+import {voicePaths,referenceFor,hasEngine,speechRunner} from './voice-paths.mjs';
+export {hasEngine,breezeHome,modelAvailability} from './voice-paths.mjs';
 import {modelsByLanguage,modelFor} from './tts-models.mjs';
+import {defaults} from './call-options.mjs';
 
 const ROOT=voicePaths.ttsHome||'';
-const entries=Object.fromEntries(['voxcpm','irodori','breeze'].map(model=>
-  [model,fileURLToPath(new URL('../../voice/live-'+model+'.py',import.meta.url))]));
-
-export function breezeHome(paths=voicePaths,local=process.env.LOCALAPPDATA){
-  if(paths.breezeHome)return paths.breezeHome;
-  const portable=join(paths.ttsHome||'','BreezeTTS-2');
-  return paths.ttsHome&&existsSync(portable)?portable:local?join(local,'Programs','BreezeTTS-2'):portable;
-}
-function runner(model,paths){
-  const home=model==='breeze'?breezeHome(paths):paths.ttsHome;
-  const project=model==='breeze'?home:join(home,model==='irodori'?'Irodori-TTS':'VoxCPM');
-  return {entry:entries[model],exe:join(project,'.venv','Scripts','python.exe'),home};
-}
-export function hasEngine(model,paths=voicePaths){
-  if(!paths.ttsHome||!Object.hasOwn(entries,model))return false;
-  const {entry,exe,home}=runner(model,paths);
-  if(!existsSync(entry)||!existsSync(exe))return false;
-  if(model==='irodori')return hasIrodoriFiles(home);
-  if(model==='voxcpm')return ['VoxCPM/src/voxcpm','models/VoxCPM2/config.json'].every(p=>existsSync(join(home,p)));
-  const weights=join(home,'models','Breeze-TTS-2');
-  return ['breeze_infer/runtime.py','breeze_infer/templates.py','models/fast_streaming.py']
-    .every(p=>existsSync(join(home,'engine',p)))&&
-    ['config.json','tokenizer.json','model.safetensors.index.json','model-00001-of-00002.safetensors',
-      'model-00002-of-00002.safetensors','audio_tokenizer/model.safetensors','audio_tokenizer/config.json']
-    .every(p=>existsSync(join(weights,p)));
-}
-export function modelAvailability(paths=voicePaths){
-  return Object.fromEntries(Object.keys(entries).map(name=>[name,hasEngine(name,paths)]));
-}
 export function hasModel(language){
   return Object.hasOwn(modelsByLanguage,language)&&modelsByLanguage[language].some(name=>hasEngine(name));
 }
 export function speechRoute(reference,language,paths=voicePaths){
   const model=modelFor(reference,language);
   if(!model||!hasEngine(model,paths)||(model==='breeze'&&!reference.refText?.trim()))return null;
-  return {model,...runner(model,paths)};
+  return {model,...speechRunner(model,paths)};
 }
-export function canSpeak(language='ja',voiceId='iro'){
+const defaultVoice=language=>language==='zh'?defaults.ttsZh:defaults.ttsJa;
+export function canSpeak(language='ja',voiceId=defaultVoice(language)){
   return !!speechRoute(referenceFor(voiceId),language);
 }
 function workerEnv(reference){
@@ -55,7 +27,7 @@ function workerEnv(reference){
   }
   return {...env,HF_HUB_OFFLINE:'1',HF_HUB_DISABLE_TELEMETRY:'1',PYTHONUTF8:'1',
     ...(reference.imported||reference.legacy?{ASTRA_REFERENCE_DIR:dirname(reference.file)}:{}),
-    ...(reference.bundled?{ASTRA_BUNDLED_IRO:'1'}:{}),
+    ...(reference.bundled?{ASTRA_BUNDLED_REFERENCE:'1'}:{}),
     ASTRA_REFERENCE_ID:reference.id,ASTRA_REFERENCE_SHA256:reference.sha256};
 }
 const audio=m=>m&&['wav','mp3'].includes(m.fmt)&&Number.isFinite(m.duration)&&m.duration>=200&&m.duration<25000&&
@@ -64,7 +36,7 @@ const shape=m=>({sound:m.sound,fmt:m.fmt,duration:m.duration,accelerated:m.accel
 
 // Each process owns one engine and one reference. No HTTP server, dynamic paths or
 // persistent audio files. One running inference and at most one pending job.
-export function openSpeech({signal,accelerated=true,language='ja',voiceId='iro',waveGreeting=false}={}){
+export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaultVoice(language),waveGreeting=false}={}){
   const reference=referenceFor(voiceId);
   const route=speechRoute(reference,language);
   if(!route||signal?.aborted)throw new Error('voice missing');

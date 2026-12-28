@@ -8,7 +8,7 @@ window.AstraCaptions=function(){
   const shell=el('captions'),scroll=el('captionScroll'),list=el('captionText');
   const latest=el('captionLatest'),expand=el('captionExpand');
   const seen=new Set(),segments=new Map();
-  let following=true,tail=null,previous=null,reading=null;
+  let following=true,tail=null,previous=null,reading=null,local=null;
   const bottom=()=>scroll.scrollHeight-scroll.clientHeight-scroll.scrollTop<=3;
   function follow(on){
     following=on;
@@ -69,7 +69,7 @@ window.AstraCaptions=function(){
   function startRow(who,kind){
     const p=document.createElement('p'),label=document.createElement('b');
     const words=document.createElement('span'),time=document.createElement('time');
-    label.textContent=who;time.textContent=el('clockText').textContent;
+    label.textContent=who;label.title=who;time.textContent=el('clockText').textContent;
     p.dataset.speaker=who==='你'?'user':'astra';
     p.append(label,words,time);
     previous=tail;
@@ -124,10 +124,18 @@ window.AstraCaptions=function(){
   }
   // The speech gate can acknowledge a partial utterance that was already
   // painted over WebRTC. Its 'heard' field may only contain the last 110 chars.
-  function confirm(text,end,interrupted){
+  function confirm(text,end,interrupted,utterance){
     if(shell.hidden)return;
     text=clean(text).trim();
     if(!text)return;
+    // Local ASR sends a revised question, even when the new clause took
+    // seconds to say. Only the same turn can replace an earlier caption.
+    if(Number.isSafeInteger(utterance)&&utterance>0){
+      if(local&&utterance<local.id)return;
+      if(local?.id!==utterance)local={id:utterance,row:startRow('你','local')};
+      if(end<local.row.end||end===local.row.end&&text===local.row.text)return;
+      return write(local.row,text,end);
+    }
     if(!interrupted&&tail?.who==='你'&&tail.kind==='live'&&end-tail.end<=1700){
       const before=tail.text.trimEnd();
       if(before.endsWith(text)){tail.end=Math.max(tail.end,end);return;}
@@ -168,7 +176,7 @@ window.AstraCaptions=function(){
     return line(tail);
   }
   function resetStream(){
-    tail=previous=null;seen.clear();segments.clear();
+    tail=previous=local=null;seen.clear();segments.clear();
   }
   function visible(on){
     if(shell.hidden===!on)return;

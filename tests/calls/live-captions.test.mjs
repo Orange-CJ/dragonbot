@@ -61,6 +61,23 @@ test('moving captions between the bottom and sidebar preserves the sentence bein
   latest.onclick();reflow(20);
   assert(latest.hidden);assert.equal(scroll.scrollTop,780);
 });
+test('a paused local utterance revises its row even after a long gap, but a new turn may repeat it',()=>{
+  const {cc,rows}=page();
+  const first='呃，那个什么。',whole=first+'我想测试一下延迟。';
+  cc.confirm(first,19000,false,1);
+  cc.confirm(whole,21300,false,1);
+  cc.confirm(whole,21300,false,1);
+  cc.confirm(first,19000,false,1);
+  assert.deepEqual(rows().map(r=>r[1]),[whole]);
+  assert.equal(cc.liveText(),'你　'+whole);
+  cc.confirm(whole,21800,true,2);
+  cc.confirm(whole,21300,false,1);
+  assert.deepEqual(rows().map(r=>r[1]),[whole,whole]);
+  cc.clear();cc.visible(true);
+  cc.confirm(first,1000,false,1);
+  cc.confirm(first+'后续内容'.repeat(60),5500,false,1);
+  assert.deepEqual(rows().map(r=>r[1]),[first+'后续内容'.repeat(60)]);
+});
 test('live fragments keep the beginning of a long turn, deduplicate events and correct delayed punctuation',()=>{
   const {cc,send,rows}=page();
   const initial='之前说到'.repeat(38);

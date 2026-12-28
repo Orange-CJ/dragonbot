@@ -17,7 +17,7 @@ class FakeBot extends EventEmitter{
     if(botId==='blocked')throw Object.assign(Error('denied'),{code:'GATEWAY_FATAL_CLOSE'});
     this.emit('ready');
     this.emit('message',{},{
-      kind:'c2c',author:{id:'owner'},content:second()?'岛上下雪了':'你好呀',messageId:botId,
+      kind:'c2c',author:{id:'owner'},content:botId==='subscriber'?'去海边吗':second()?'岛上下雪了':'你好呀',messageId:botId,
       replyTarget:{scope:'c2c',targetId:'owner',msgId:botId}
     });
   }
@@ -28,6 +28,7 @@ class FakeBot extends EventEmitter{
   stop(){}
 }
 globalThis.fetch=async(url,opts)=>{
+  if(botId==='subscriber')throw Error('unexpected API');
   const {headers,body}=opts,packet=JSON.parse(body);
   if(second()){
     if(url!=='http://localhost:11434/v1/chat/completions'||headers.Authorization!=='Bearer alternate'||
@@ -40,11 +41,23 @@ globalThis.fetch=async(url,opts)=>{
   return Response.json({status:'completed',output:[{type:'message',content:[{text:JSON.stringify({out:'主账号回信'})}]}]});
 };
 globalThis.testBot=FakeBot;
+globalThis.testSubscription=async (packet,options)=>{
+  if(options.model!=='fixture-chat')throw Error('wrong subscription model');
+  if(options.effort!=='high'||options.window!==360000)throw Error('wrong subscription effort or budget');
+  const text=JSON.stringify(packet);
+  if(botId!=='subscriber'||!text.includes('去海边吗')||!text.includes('小雨')||/小满|岛上下雪了|你好呀|primary|alternate/.test(text))
+    throw Error('wrong subscription request');
+  return {status:'completed',output:[{type:'message',content:[{text:JSON.stringify({out:'一起去看海。'})}]}]};
+};
 globalThis.testScan=({onSuccess})=>{
   onSuccess(['first','second'].map(appId=>({appId,appSecret:'mock',userOpenid:'owner'})));
   return ()=>{};
 };
 registerHooks({resolve(specifier,context,next){
+  if(specifier.endsWith('subscription/codex.mjs'))return {
+    shortCircuit:true,url:'data:text/javascript,export async function checkSubscription(){return {models:[{id:"fixture-chat",window:272000,maxWindow:872000}]}};export async function closeSubscriptions(){}'};
+  if(specifier.endsWith('subscription/text.mjs'))return {
+    shortCircuit:true,url:'data:text/javascript,export const subscriptionText=globalThis.testSubscription;export function describeFrame(){throw Error("unexpected frame")}'};
   if(specifier.startsWith('@tencent-connect/'))writeFileSync(join(root,process.pid+'.sdk'),'loaded');
   if(specifier==='@tencent-connect/qqbot-nodejs')return {
     shortCircuit:true,url:'data:text/javascript,export const QQBot=globalThis.testBot,MediaFileType={}'};

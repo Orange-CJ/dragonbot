@@ -2,10 +2,23 @@
 # provider over a private pipe. They are never displayed, logged or passed as arguments.
 $script:profileSync=$false
 $script:profileDraft=$null
-$script:profileLookup=$null
-$script:catalogDue=$null
-$script:chatCount=0
-$script:profileModels=@()
+$script:catalogs=@{}
+$script:routes=@{}
+$script:routeDrafts=@{}
+$script:pickRole='chat'
+$script:roleNames=@{chat='聊天';voice='通话';aux='通话辅助'}
+$script:providerNames=@{openai='OpenAI API';subscription='OpenAI 订阅';deepseek='DeepSeek API';custom='其他 API'}
+$script:fields=@{
+    chat=@{source=$uiCompanionChatSource;box=$uiCompanionModel;edit=$uiCompanionChatEdit;tip=$uiCompanionChatTip;choice=$uiCompanionChatChoice;effort=$uiCompanionChatEffort;auto=$uiCompanionChatAuto}
+    voice=@{source=$uiCompanionCallSource;box=$uiCompanionVoiceModel;edit=$uiCompanionVoiceEdit;tip=$uiCompanionVoiceModelTip;choice=$uiCompanionVoiceChoice;effort=$uiCompanionVoiceEffort;auto=$uiCompanionVoiceAuto}
+    aux=@{source=$uiCompanionAuxSource;box=$uiCompanionAuxModel;edit=$uiCompanionAuxEdit;tip=$uiCompanionAuxTip;choice=$uiCompanionAuxChoice;effort=$uiCompanionAuxEffort;auto=$uiCompanionAuxAuto}
+}
+$script:loginFields=@{
+    openai=@{block=$uiCompanionOpenCredentials;box=$uiCompanionOpenKey;tip=$uiCompanionOpenTip;clear=$uiCompanionOpenClear;key='openaiKey'}
+    deepseek=@{block=$uiCompanionDeepCredentials;box=$uiCompanionDeepKey;tip=$uiCompanionDeepTip;clear=$uiCompanionDeepClear;key='deepseekKey'}
+    custom=@{block=$uiCompanionCustomCredentials;box=$uiCompanionCustomKey;tip=$uiCompanionCustomTip;clear=$uiCompanionCustomClear;key='customKey'}
+}
+$script:voiceLive='gpt-live-1.2'
 $script:profileAvatars=@()
 function Set-CompanionMessage([string]$text,[bool]$problem=$false){
     $uiCompanionMessage.Text=$text
@@ -20,16 +33,19 @@ function Confirm-OtherWork {
     if(!(Test-PeerBusy)){return $true}
     return [Windows.MessageBox]::Show($window,'其他伙伴还有通话或任务正在进行。退出会一起中断，确定退出吗？','伙伴管理','YesNo','Question','No') -eq 'Yes'
 }
-function Stop-CompanionLookup {
-    $script:catalogDue=$null
-    $proc=$script:profileLookup.process
-    $script:profileLookup=$null
-    if($proc){
-        try{if(!$proc.HasExited){$proc.Kill()}}catch{}
-        $proc.Dispose()
+function Stop-CompanionLookup([string]$only=''){
+    foreach($route in @($script:catalogs.Keys)){
+        if($only -and $route -ne $only){continue}
+        $catalog=$script:catalogs[$route]
+        $job=$catalog.job
+        $catalog.job=$null
+        $catalog.due=$null
+        if($job -and !$job.task.IsCompleted){$catalog.loaded=$false}
+        if($job.process){
+            try{if(!$job.process.HasExited){$job.process.Kill()}}catch{}
+            $job.process.Dispose()
+        }
     }
-    $uiCompanionFetch.IsEnabled=$true
-    $uiCompanionFetch.Content=if($uiCompanionProtocol.SelectedItem.Tag -eq 'openai'){'刷新列表'}else{'读取模型'}
 }
 function Start-CompanionHelper($request){
     $exe=Find-Runtime
@@ -44,7 +60,7 @@ function Start-CompanionHelper($request){
     $opts.RedirectStandardOutput=$true
     $opts.RedirectStandardError=$true
     $opts.StandardOutputEncoding=$utf8
-    foreach($key in 'NODE_OPTIONS','NODE_DEBUG','OPENAI_API_KEY'){$opts.EnvironmentVariables.Remove($key)}
+    foreach($key in 'NODE_OPTIONS','NODE_DEBUG','OPENAI_API_KEY','CODEX_API_KEY','DEEPSEEK_API_KEY'){$opts.EnvironmentVariables.Remove($key)}
     $opts.EnvironmentVariables['ASTRA_QQ_LOCAL']=$localRoot
     $proc=[Diagnostics.Process]::Start($opts)
     try{
@@ -69,32 +85,153 @@ function Invoke-LocalCompanionCheck($request){
         $job.process.Dispose()
     }
 }
-function Complete-CompanionLookup {
-    if($script:catalogDue -and [datetime]::UtcNow -ge $script:catalogDue){
-        $script:catalogDue=$null
-        Request-CompanionModels $true
-    }
-    $job=$script:profileLookup
-    if(!$job){return}
-    if(!$job.task.IsCompleted -and [datetime]::UtcNow -lt $job.until){return}
+$script:effortNames=@{none='关闭';minimal='极低';low='低';medium='中';high='高';xhigh='很高';max='最高';ultra='超高';persistent='持续推理'}
+function Set-ReasoningLevels($box,$levels,[string]$chosen,[string]$automatic=''){
+    $before=$script:profileSync
+    $script:profileSync=$true
     try{
-        if(!$job.task.IsCompleted -or !$job.task.Result){throw 'timeout'}
-        $result=$job.task.Result|ConvertFrom-Json
-        if($result.error -eq 'auth'){
-            $uiCompanionCatalogHint.Text='请检查密钥和列表权限，也可以直接填写模型 ID。'
-        }elseif(!$result.ids){
-            $uiCompanionCatalogHint.Text='未读到模型，请检查接口或直接填写模型 ID。'
-        }else{
-            $script:profileModels=@($result.ids)
-            $script:chatCount=[int]$result.chatCount
-            $uiCompanionCatalogHint.Text=if($script:chatCount -and $script:chatCount -lt $script:profileModels.Count){
-                "共 $($script:profileModels.Count) 个模型，优先显示 $($script:chatCount) 个聊天候选。可直接填写模型 ID。"
-            }else{"共 $($script:profileModels.Count) 个模型。请选择支持聊天的模型，或直接填写 ID。"}
-            if($job.expand){Show-CompanionModels}
-            elseif($uiCompanionModelChoices.Visibility -eq 'Visible'){Update-CompanionModels}
+        $box.Items.Clear()
+        if($automatic){
+            [void]$box.Items.Add([pscustomobject]@{Id='';Label=$automatic;Hint='沿用当前任务的默认推理强度。'})
+        }elseif(!$levels){
+            # Keep a saved level available while the client is offline.
+            $levels=@('low','medium','high')
+            if($chosen -and $chosen -notin $levels){$levels+=$chosen}
         }
-    }catch{$uiCompanionCatalogHint.Text='读取列表超时或失败，仍可直接填写模型 ID。'}
-    finally{Stop-CompanionLookup}
+        foreach($id in $levels){
+            if(!$script:effortNames.ContainsKey($id)){continue}
+            $label=$script:effortNames[$id]+' · '+$id
+            # A pipeline can wrap strings in PSObject. WPF matches the actual
+            # CLR type in SelectedValuePath, so store a plain string every time.
+            [void]$box.Items.Add([pscustomobject]@{Id="$id";Label=$script:effortNames[$id];Hint=$label})
+        }
+        if($chosen -and $chosen -notin $levels){
+            [void]$box.Items.Add([pscustomobject]@{Id=$chosen;Label='请重选';Hint='当前模型不支持这个档位，请重新选择。';Unavailable=$true})
+        }
+        $box.SelectedValue=$chosen
+        if($box.SelectedIndex -lt 0){$box.SelectedIndex=0}
+    }finally{$script:profileSync=$before}
+}
+function Get-ApiEfforts([string]$model){
+    $standard=@('low','medium','high')
+    $full=$standard+@('xhigh','max')
+    if($model -match '^gpt-(6-luna|6\.1-terra|6-sol|5\.6-luna)(-|$)'){return @('none')+$full}
+    if($model -match '^gpt-6([.-]|$)'){return $full}
+    if($model -match '^gpt-5\.[2-5](-|$)'){return @('none')+$standard+@('xhigh')}
+    if($model -match '^gpt-5\.1(-|$)'){return @('none')+$standard}
+    if($model -match '^gpt-5(-|$)'){return @('minimal')+$standard}
+    if($model -notmatch '^(gpt-4|chatgpt-|gpt-3)'){return $standard}
+}
+function Get-ModelDrafts($entry){
+    return @{
+        openai=@{chat=$entry.model;voice=$entry.apiVoiceModel;aux=$entry.apiAuxModel;window=$entry.window
+            chatLevel=$entry.apiChatEffort;voiceLevel=$entry.apiVoiceEffort;auxLevel=$entry.apiCallEffort}
+        subscription=@{chat=$entry.subscriptionChatModel;voice=$entry.subscriptionVoiceModel;aux=$entry.subscriptionCallModel;window=$entry.subscriptionWindow
+            chatLevel=$entry.subscriptionChatEffort;voiceLevel=$entry.subscriptionVoiceEffort;auxLevel=$entry.subscriptionCallEffort}
+        deepseek=@{chat=$entry.deepseekChatModel;voice=$entry.deepseekVoiceModel;aux=$entry.deepseekAuxModel;window=$entry.deepseekWindow
+            chatLevel=$entry.deepseekChatEffort;voiceLevel=$entry.deepseekVoiceEffort;auxLevel=$entry.deepseekAuxEffort}
+        custom=@{chat=$entry.customModel;voice=$entry.customVoiceModel;aux=$entry.customAuxModel;window=$entry.customWindow}
+    }
+}
+function Get-RoleModel([string]$role){
+    $field=$script:fields[$role]
+    if($script:routes[$role] -in @('subscription','deepseek')){return [string]$field.choice.SelectedItem.Id}
+    return $field.box.Text.Trim()
+}
+function Test-LiveModel {
+    $id=Get-RoleModel voice
+    return (($script:routes.voice -eq 'openai' -and $id -ceq $script:voiceLive) -or
+        ($script:routes.voice -eq 'subscription' -and $id -eq '@live'))
+}
+# A source change affects exactly one row. Cache its draft, including the
+# chat window, so switching back before Save never loses work.
+function Save-RouteDraft([string]$role){
+    $route=$script:routes[$role]
+    if(!$route){return}
+    $draft=$script:routeDrafts[$route]
+    $draft[$role]=Get-RoleModel $role
+    if($script:fields[$role].effort.Visibility -eq 'Visible'){
+        $draft[$role+'Level']=[string]$script:fields[$role].effort.SelectedItem.Id
+    }
+    if($role -eq 'chat'){$draft.window=$uiCompanionWindow.Text.Trim()}
+}
+function Set-RoleEffort([string]$role,[string]$chosen){
+    $field=$script:fields[$role]
+    $id=Get-RoleModel $role
+    $hide=($script:routes[$role] -eq 'custom' -or ($role -eq 'voice' -and (Test-LiveModel)))
+    $field.auto.Visibility=if($hide){'Visible'}else{'Collapsed'}
+    $field.effort.Visibility=if($hide){'Collapsed'}else{'Visible'}
+    switch($script:routes[$role]){
+        'openai' {
+            $levels=if($role -eq 'aux' -and !$id){@('low','medium','high','xhigh','max')}else{Get-ApiEfforts $id}
+            Set-ReasoningLevels $field.effort $levels $chosen '自动'
+        }
+        'subscription' {Set-ReasoningLevels $field.effort $field.choice.SelectedItem.Info.efforts $chosen}
+        'deepseek' {Set-ReasoningLevels $field.effort @('none','low','high','max') $chosen}
+    }
+}
+function Set-ModelChoices([string]$role){
+    $route=$script:routes[$role]
+    $draft=$script:routeDrafts[$route]
+    $catalog=$script:catalogs[$route]
+    $default=$catalog.rows|Where-Object {$_.id -ceq $catalog.defaultModel}|Select-Object -First 1
+    $fixed=$route -in @('deepseek','subscription')
+    $field=$script:fields[$role]
+    $field.choice.Visibility=if($fixed){'Visible'}else{'Collapsed'}
+    $field.edit.Visibility=if($fixed){'Collapsed'}else{'Visible'}
+    $box=$field.choice
+    $box.Items.Clear()
+    $selected=[string]$draft[$role]
+    if(!$fixed){
+        Set-MemoryField $field.box $selected
+    }else{
+        if($route -eq 'subscription'){
+            $defaultId=''
+            if($role -eq 'voice'){
+                [void]$box.Items.Add([pscustomobject]@{Id='@live';Label='GPT-Live 订阅';Hint='原生实时语音，使用订阅的实时语音模型。'})
+                $defaultId='@default'
+            }
+            $hint=if($catalog.defaultModel){'Codex 默认 · '+$catalog.defaultModel}else{'跟随本机 Codex 默认模型'}
+            [void]$box.Items.Add([pscustomobject]@{Id=$defaultId;Label='跟随 Codex';Hint=$hint;Info=$default})
+        }
+        foreach($item in $catalog.rows){
+            if(!$item.id){continue}
+            $label=if($item.images -eq $false -and $route -eq 'subscription'){$item.label+'（仅文字）'}else{$item.label}
+            [void]$box.Items.Add([pscustomobject]@{Id=[string]$item.id;Label=$label;Hint=$item.id;Info=$item})
+        }
+        $box.SelectedValue=$selected
+        if($box.SelectedIndex -lt 0 -and $selected){
+            $box.SelectedIndex=$box.Items.Add([pscustomobject]@{Id=$selected;Label=$selected+'（列表外）';Hint='保留原来的选择'})
+        }
+        if($box.SelectedIndex -lt 0){$box.SelectedIndex=0}
+    }
+    Set-RoleEffort $role $draft[$role+'Level']
+    if($role -eq 'chat'){
+        $length=if($draft.window){[string]$draft.window}else{''}
+        Set-MemoryField $uiCompanionWindow $length
+    }
+}
+function Get-ChatCapacity {
+    if($script:routes.chat -eq 'deepseek'){return 1048576}
+    if($script:routes.chat -eq 'subscription' -and $uiCompanionChatChoice.SelectedItem.Info.maxWindow){
+        return $uiCompanionChatChoice.SelectedItem.Info.maxWindow
+    }
+    return 2000000
+}
+function Update-ModelBudget {
+    $length=$uiCompanionWindow.Text.Trim()
+    $max=Get-ChatCapacity
+    $normal=if($script:routes.chat -eq 'deepseek'){1048576}
+        elseif($script:routes.chat -eq 'subscription'){$uiCompanionChatChoice.SelectedItem.Info.window}
+        elseif($script:routes.chat -eq 'custom' -or $uiCompanionModel.Text.Trim() -ne 'gpt-6.3-astra'){32768}
+    $uiCompanionWindowTip.Visibility=if($length){'Collapsed'}else{'Visible'}
+    $uiCompanionWindowTip.Text=if($normal){'自动 · {0:N0}' -f $normal}else{'自动'}
+    $uiCompanionWindowAuto.IsEnabled=[bool]$length
+    $uiCompanionWindowHint.Foreground='#666784'
+    $uiCompanionWindowHint.Text='可填 8,192 至 {0:N0} tokens，留空使用自动预算。' -f $max
+    if($length -and ($length -notmatch '^[0-9]{4,7}$' -or [int]$length -lt 8192 -or [int]$length -gt $max)){
+        $uiCompanionWindowHint.Foreground='#AA4051'
+    }
 }
 function Get-CompanionEndpoint {
     $value=$uiCompanionEndpoint.Text.Trim().TrimEnd('/')
@@ -104,41 +241,52 @@ function Get-CompanionEndpoint {
         ($uri.Scheme -ne 'http' -or $uri.Host -notin @('localhost','127.0.0.1','[::1]')))){throw 'endpoint'}
     return $value
 }
-function Get-CompanionSecret([bool]$custom){
-    if($custom){
-        if($uiCompanionCustomClear.IsChecked){return ''}
-        if($uiCompanionCustomKey.Password){return $uiCompanionCustomKey.Password.Trim()}
-        # A saved key may only return to the exact address it was saved for.
-        if($script:profileDraft.endpoint -ceq $uiCompanionEndpoint.Text.Trim().TrimEnd('/')){
-            return [string]$script:profileDraft.customKey
-        }
-        return ''
-    }
-    if($uiCompanionOpenClear.IsChecked){return ''}
-    if($uiCompanionOpenKey.Password){return $uiCompanionOpenKey.Password.Trim()}
-    return [string]$script:profileDraft.openaiKey
+function Get-ProviderSecret([string]$route){
+    $field=$script:loginFields[$route]
+    if(!$field -or $field.clear.IsChecked){return ''}
+    if($field.box.Password){return $field.box.Password.Trim()}
+    if($route -eq 'custom' -and $script:profileDraft.endpoint -cne $uiCompanionEndpoint.Text.Trim().TrimEnd('/')){return ''}
+    return [string]$script:profileDraft.($field.key)
+}
+function Get-RolePresets {
+    if($script:routes[$script:pickRole] -eq 'custom'){return @()}
+    if($script:pickRole -eq 'voice'){return @($script:voiceLive)}
+    if($script:pickRole -eq 'aux'){return @('gpt-6-luna','gpt-6.1-terra','gpt-6.3-astra')}
+    return @()
 }
 function Update-CompanionModels {
     $term=$uiCompanionSearch.Text.Trim()
     $uiCompanionSearchHint.Visibility=if($term){'Collapsed'}else{'Visible'}
-    $count=$script:profileModels.Count
-    $group=$script:chatCount -gt 0 -and $script:chatCount -lt $count
+    $catalog=$script:catalogs[$script:routes[$script:pickRole]]
+    $count=$catalog.ids.Count
+    $group=$catalog.chatCount -gt 0 -and $catalog.chatCount -lt $count
     $uiCompanionAllModels.Visibility=if($group){'Visible'}else{'Collapsed'}
     $uiCompanionAllModels.IsEnabled=!$term
-    if($group -and !$uiCompanionAllModels.IsChecked -and !$term){$count=$script:chatCount}
+    if($group -and !$uiCompanionAllModels.IsChecked -and !$term){$count=$catalog.chatCount}
     $uiCompanionModels.Items.Clear()
-    for($i=0;$i -lt $count;$i++){
-        $model=$script:profileModels[$i]
+    $items=@(Get-RolePresets)
+    if($count){$items+=@($catalog.ids[0..($count-1)])}
+    $used=@{}
+    foreach($model in $items){
+        if(!$model -or $used.ContainsKey($model)){continue}
         if(!$term -or $model.IndexOf($term,[StringComparison]::OrdinalIgnoreCase) -ge 0){
             [void]$uiCompanionModels.Items.Add($model)
+            $used[$model]=$true
         }
     }
     $uiCompanionNoModels.Visibility=if($uiCompanionModels.Items.Count){'Collapsed'}else{'Visible'}
 }
+function Close-ModelChoices {
+    $uiCompanionModelChoices.Visibility='Collapsed'
+    Set-MemoryField $uiCompanionSearch ''
+    $uiCompanionModels.Items.Clear()
+}
 function Show-CompanionModels {
-    if(!$script:profileModels.Count){
-        Request-CompanionModels
-        return
+    $route=$script:routes[$script:pickRole]
+    if($route -notin @('openai','custom')){return}
+    if(!$script:catalogs[$route].ids.Count){
+        Request-CompanionModels $false $route $true
+        if(!@(Get-RolePresets).Count){return}
     }
     $uiCompanionModelChoices.Visibility='Collapsed'
     Set-MemoryField $uiCompanionSearch ''
@@ -149,36 +297,143 @@ function Show-CompanionModels {
     $uiCompanionModelChoices.BringIntoView()
     [void]$uiCompanionSearch.Focus()
 }
-function Request-CompanionModels([bool]$automatic=$false){
-    $script:catalogDue=$null
+function Get-ActiveProviders {
+    foreach($route in 'openai','subscription','deepseek','custom'){
+        if($route -in $script:routes.Values){$route}
+    }
+}
+function Reset-ProviderModels([string]$route){
+    Stop-CompanionLookup $route
+    if($script:routes[$script:pickRole] -eq $route){Close-ModelChoices}
+    $catalog=@{rows=@();ids=@();chatCount=0;loaded=$false;defaultModel='';label='';problem='';job=$null;due=$null}
+    if($route -eq 'deepseek'){
+        $catalog.rows=@(
+            @{id='deepseek-flash';label='DeepSeek Flash';images=$true;window=1048576}
+            @{id='deepseek-v4-pro';label='DeepSeek V4 Pro';images=$false;window=1048576})
+    }
+    $script:catalogs[$route]=$catalog
+}
+function Update-CatalogStatus {
+    $working=$false
+    $problems=@()
+    $details=@()
+    foreach($route in Get-ActiveProviders){
+        $catalog=$script:catalogs[$route]
+        $name=$script:providerNames[$route]
+        if($catalog.job){$working=$true;$details+="$name 读取中…"}
+        elseif($catalog.problem){$problems+="$name · $($catalog.problem)"}
+        elseif($catalog.label){$details+="$name · $($catalog.label)"}
+        elseif($route -eq 'subscription'){$details+='使用本机登录的 Codex'}
+        elseif($route -eq 'deepseek'){$details+='DeepSeek 提供 Flash 和 Pro'}
+        elseif($route -eq 'custom'){$details+='填写地址后可刷新其他 API'}
+        else{$details+='可直接填写模型 ID'}
+    }
+    $uiCompanionFetch.Content=if($working){'读取中…'}else{'刷新模型'}
+    $uiCompanionFetch.IsEnabled=!$working
+    $uiCompanionCatalogHint.Foreground=if($problems.Count){'#A94455'}else{'#666784'}
+    $uiCompanionCatalogHint.Text=if($problems.Count){$problems -join '。'}
+        elseif($details.Count -gt 1 -and !$working){
+            $ready=@(Get-ActiveProviders|Where-Object {$script:catalogs[$_].loaded}).Count
+            if($ready -eq $details.Count){"已读取 $ready 个服务的模型列表"}else{'各行独立选择，同一服务共用密钥。'}
+        }else{$details -join '  /  '}
+    $uiCompanionCatalogHint.ToolTip=($problems+$details) -join [Environment]::NewLine
+}
+function Request-CompanionModels([bool]$automatic=$false,[string]$only='',[bool]$expand=$false){
     if(!$script:profileDraft -or $script:bookFault -or !$uiCompanionApi.IsChecked){return}
-    if($script:profileLookup){
-        if(!$automatic){$script:profileLookup.expand=$true}
-        return
+    foreach($route in Get-ActiveProviders){
+        if($only -and $only -ne $route){continue}
+        $catalog=$script:catalogs[$route]
+        $catalog.due=$null
+        if($catalog.job){
+            if($expand){$catalog.job.expand=$script:pickRole}
+            continue
+        }
+        if($automatic -and ($catalog.loaded -or $route -eq 'custom')){continue}
+        $catalog.problem=''
+        if($route -eq 'subscription'){
+            $request=@{action='subscription'}
+        }else{
+            $protocol=$route
+            $url=''
+            if($route -eq 'custom'){
+                $protocol=$uiCompanionCustomProtocol.SelectedItem.Tag
+                try{$url=Get-CompanionEndpoint}catch{$catalog.problem='请先在下方填写接口地址';continue}
+            }
+            $credential=Get-ProviderSecret $route
+            if(!$credential -and $route -eq 'openai' -and $uiCompanionUseEnv.IsChecked){$credential=[Environment]::GetEnvironmentVariable('OPENAI_API_KEY','User')}
+            if(!$credential -and $route -eq 'deepseek' -and $uiCompanionUseDeepLocal.IsChecked){$credential=Get-LocalDeepSeekKey}
+            if($route -ne 'custom' -and !$credential){
+                if(!$automatic){$catalog.problem='请先填写密钥'}
+                continue
+            }
+            if($route -eq 'deepseek' -and $credential -match '^sk-(proj|svcacct|admin)-'){
+                $catalog.problem='请检查密钥是否来自 DeepSeek';continue
+            }
+            if($automatic -and $script:loginFields[$route].box.SecurePassword.Length -and $credential -cnotmatch '^sk-[A-Za-z0-9_-]{20,}$'){continue}
+            $request=@{action='models';protocol=$protocol;endpoint=$url;credential=$credential}
+        }
+        try{
+            $catalog.job=Start-CompanionHelper $request
+            $catalog.job.owner=$script:profilePanel
+            if($expand){$catalog.job.expand=$script:pickRole}
+        }catch{$catalog.problem='读取失败，已保留原选项'}
     }
-    $protocol=[string]$uiCompanionProtocol.SelectedItem.Tag
-    $custom=$protocol -ne 'openai'
-    if($automatic -and ($custom -or $script:profileModels.Count)){return}
-    $url=''
-    if($custom){
-        try{$url=Get-CompanionEndpoint}catch{Set-CompanionMessage '请输入服务地址。远程地址用 HTTPS，本机可用 http://127.0.0.1:端口/v1。' $true;return}
+    Update-CatalogStatus
+}
+function Complete-CompanionLookup {
+    foreach($route in @($script:catalogs.Keys)){
+        $catalog=$script:catalogs[$route]
+        if($catalog.due -and [datetime]::UtcNow -ge $catalog.due){Request-CompanionModels $true $route}
+        $job=$catalog.job
+        if(!$job -or (!$job.task.IsCompleted -and [datetime]::UtcNow -lt $job.until)){continue}
+        try{
+            if($job.owner -ne $script:profilePanel -or $route -notin $script:routes.Values){continue}
+            if(!$job.task.IsCompleted -or !$job.task.Result){throw 'timeout'}
+            $result=$job.task.Result|ConvertFrom-Json
+            if($result.error -eq 'auth'){$catalog.problem='密钥或权限有误';continue}
+            if($route -in @('subscription','deepseek')){
+                if($route -eq 'subscription' -and (!$result.ok -or !$result.models)){
+                    $catalog.problem=switch($result.reason){
+                        'missing'{'未找到 Codex，请安装并登录'}
+                        'login'{'请用 ChatGPT 账号登录 Codex'}
+                        default{'未能读取模型，已保留原选项'}
+                    }
+                    continue
+                }
+                if(!$result.models){throw 'models'}
+                $sync=$script:profileSync
+                try{
+                    $script:profileSync=$true
+                    $catalog.rows=@($result.models)
+                    $catalog.defaultModel=[string]$result.defaultModel
+                    foreach($role in 'chat','voice','aux'){
+                        if($script:routes[$role] -ne $route){continue}
+                        Save-RouteDraft $role
+                        Set-ModelChoices $role
+                    }
+                    Update-ProfileHints
+                }finally{$script:profileSync=$sync}
+                $catalog.label=if($route -eq 'subscription'){
+                    $status=if($result.realtime){'支持实时语音'}else{'未检测到实时语音权限'}
+                    $status+$(if($result.defaultModel){' · 默认 '+$result.defaultModel})
+                }else{[string]$catalog.rows.Count+' 个模型'}
+            }else{
+                if(!$result.ids){throw 'models'}
+                $catalog.ids=@($result.ids)
+                $catalog.chatCount=[int]$result.chatCount
+                $catalog.label=[string]$catalog.ids.Count+' 个模型'
+                if($script:routes[$script:pickRole] -eq $route){
+                    if($uiCompanionModelChoices.Visibility -eq 'Visible'){Update-CompanionModels}
+                    elseif($job.expand -eq $script:pickRole){Show-CompanionModels}
+                }
+            }
+            $catalog.loaded=$true
+        }catch{$catalog.problem='暂时无法读取，已保留原选项'}
+        finally{
+            Stop-CompanionLookup $route
+            Update-CatalogStatus
+        }
     }
-    $credential=Get-CompanionSecret $custom
-    if(!$custom -and !$credential -and $uiCompanionUseEnv.IsChecked){$credential=[Environment]::GetEnvironmentVariable('OPENAI_API_KEY','User')}
-    if(!$custom -and !$credential){
-        $uiCompanionCatalogHint.Text='填入 OpenAI 密钥后自动加载，也可以直接填写模型 ID。'
-        return
-    }
-    # Do not submit individual keystrokes, partial pasted text or another
-    # service's credential. A deliberate refresh is available for any key format.
-    if($automatic -and $uiCompanionOpenKey.SecurePassword.Length -and $credential -cnotmatch '^sk-[A-Za-z0-9_-]{20,}$'){return}
-    try{
-        $script:profileLookup=Start-CompanionHelper @{action='models';protocol=$protocol;endpoint=$url;credential=$credential}
-        $script:profileLookup.expand=!$automatic
-        $uiCompanionFetch.IsEnabled=$false
-        $uiCompanionFetch.Content='读取中…'
-        $uiCompanionCatalogHint.Text='正在读取模型列表，可以继续填写。'
-    }catch{$uiCompanionCatalogHint.Text='暂时无法读取模型，可以直接填写模型 ID。'}
 }
 function Update-CompanionAvatars([string]$chosen){
     $before=$script:profileSync
@@ -192,26 +447,51 @@ function Update-CompanionAvatars([string]$chosen){
                 if($model.id -and $model.label){$entries+=[pscustomobject]@{Id=$model.id;Label=$model.label}}
             }
         }catch{}
-        if($chosen -and $chosen -notin $entries.Id){$entries+=[pscustomobject]@{Id=$chosen;Label='原形象暂不可用'}}
+        if($chosen -and $chosen -notin $entries.Id){
+            $label=if($chosen -eq 'whale'){'蓝鲸女仆 · 请安装组件 11'}else{'原形象暂不可用'}
+            $entries+=[pscustomobject]@{Id=$chosen;Label=$label}
+        }
         foreach($entry in $entries){[void]$uiCompanionAvatar.Items.Add($entry)}
         $uiCompanionAvatar.SelectedValue=$chosen
         if($uiCompanionAvatar.SelectedIndex -lt 0){$uiCompanionAvatar.SelectedIndex=0}
     }finally{$script:profileSync=$before}
 }
+function Show-ProviderFields {
+    $uiCompanionCustomBlock.Visibility=if('custom' -in $script:routes.Values){'Visible'}else{'Collapsed'}
+    foreach($route in $script:loginFields.Keys){
+        $field=$script:loginFields[$route]
+        $field.block.Visibility=if($route -in $script:routes.Values){'Visible'}else{'Collapsed'}
+    }
+    $uiCompanionPrivacy.Text=if($script:routes.Values -notcontains 'subscription' -or (Get-ActiveProviders).Count -gt 1){
+        '每个服务只用自己的密钥，由 Windows 加密保存。所选服务会收到对应任务所需的对话、相关记忆或画面。'
+    }else{'使用本机 Codex 登录的 ChatGPT 账号。订阅额度用完不会自动切换到 API。'}
+    Update-CatalogStatus
+}
+function Set-CompanionRoute([string]$role,[string]$route){
+    $before=$script:profileSync
+    try{
+        $script:profileSync=$true
+        $old=$script:routes[$role]
+        if($old){Save-RouteDraft $role}
+        Close-ModelChoices
+        $script:routes[$role]=$route
+        if($old -and $old -notin $script:routes.Values){Stop-CompanionLookup $old}
+        $script:fields[$role].source.SelectedValue=$route
+        Set-ModelChoices $role
+    }finally{$script:profileSync=$before}
+}
 function Set-CompanionSection([bool]$api){
-    $uiCompanionApi.IsChecked=$api
-    $uiCompanionIdentity.IsChecked=!$api
+    $script:settingSection=$true
+    try{
+        $uiCompanionApi.IsChecked=$api
+        $uiCompanionIdentity.IsChecked=!$api
+    }finally{$script:settingSection=$false}
     $uiCompanionIdentityForm.Visibility=if($api){'Collapsed'}else{'Visible'}
     $uiCompanionApiForm.Visibility=if($api){'Visible'}else{'Collapsed'}
     $uiCompanionScroll.ScrollToTop()
     if($api){Request-CompanionModels $true}
-    else{
-        if($script:profileLookup){$uiCompanionCatalogHint.Text='可直接填写模型 ID。'}
-        Stop-CompanionLookup
-        $uiCompanionModelChoices.Visibility='Collapsed'
-    }
+    else{Stop-CompanionLookup;Close-ModelChoices}
 }
-
 function Update-ProfileHints {
     $entry=$script:profileDraft
     if(!$entry){return}
@@ -219,32 +499,53 @@ function Update-ProfileHints {
     $uiCompanionEditTarget.Text=if(!$who){'新伙伴'}elseif($script:profileNew){'新建 · '+$who}else{$who}
     $uiCompanionEditTarget.ToolTip=$uiCompanionEditTarget.Text
     $default=$entry.id -eq 'astra' -and $uiCompanionName.Text -ceq 'Astra'
-    $custom=$uiCompanionProtocol.SelectedItem.Tag -ne 'openai'
+    $uiCompanionGreetingTip.Text=Get-DefaultCompanionGreeting $entry $who
+    $uiCompanionGreetingTip.Visibility=if($uiCompanionGreeting.Text){'Collapsed'}else{'Visible'}
+    $uiCompanionChatTip.Text='填写模型 ID'
+    $uiCompanionVoiceModelTip.Text=if($script:routes.voice -eq 'custom' -and $script:routes.chat -eq 'custom'){'跟随聊天模型'}else{'填写模型 ID'}
+    $uiCompanionAuxTip.Text=if($script:routes.aux -eq 'custom'){
+        if($script:routes.chat -eq 'custom'){'跟随聊天模型'}else{'填写模型 ID'}
+    }else{'自动'}
+    foreach($field in $script:fields.Values){
+        $field.tip.Visibility=if($field.box.Text){'Collapsed'}else{'Visible'}
+        $field.box.ToolTip=$field.box.Text
+        $field.choice.ToolTip=$field.choice.SelectedItem.Hint
+    }
+    $hint=if(!(Test-LiveModel)){
+        '通话用本地识别和配音，通话模型负责回复，辅助模型负责看图、表情动作和通话整理。'
+    }elseif($script:routes.voice -eq 'subscription'){
+        'GPT-Live 订阅实时回答，辅助模型负责看图、表情动作、翻译、委托和通话整理。'
+    }else{'GPT-Live 直接听和看，辅助模型负责翻译、委托和通话整理。'}
+    if(($script:routes.chat -eq 'deepseek' -and (Get-RoleModel chat) -eq 'deepseek-v4-pro') -or
+       ($script:routes.aux -eq 'deepseek' -and (Get-RoleModel aux) -eq 'deepseek-v4-pro')){
+        $hint+=' 图片交给 DeepSeek 时使用 Flash。'
+    }
+    if($script:routes.aux -eq 'subscription' -and $uiCompanionAuxChoice.SelectedItem.Info.images -eq $false){
+        $hint+=' 当前辅助模型仅支持文字。'
+    }
+    $uiCompanionRoleHint.Text=$hint
+    Update-ModelBudget
     $uiCompanionFile.Visibility=if($entry.id -eq 'astra'){'Visible'}else{'Collapsed'}
     $uiCompanionVoiceFile.Visibility=$uiCompanionFile.Visibility
     $uiCompanionPersonaTip.Text=if($default){'留空时使用原来的「人格设定.md」。在这里输入可以单独覆盖，不会改动原文件。'}else{'写下她的身份、性格和说话习惯。留空时使用通用的伙伴设定。'}
     $uiCompanionVoiceTip.Text=if($default -and !$uiCompanionPersona.Text.Trim()){'留空时沿用「语音人格.md」。'}else{'留空时沿用聊天人格。可补充语速和说话习惯。'}
     $uiCompanionPersonaTip.Visibility=if($uiCompanionPersona.Text){'Collapsed'}else{'Visible'}
     $uiCompanionVoiceTip.Visibility=if($uiCompanionVoiceStyle.Text){'Collapsed'}else{'Visible'}
-    $uiCompanionWindowTip.Visibility=if($uiCompanionWindow.Text){'Collapsed'}else{'Visible'}
-    $uiCompanionEndpointBlock.Visibility=if($custom){'Visible'}else{'Collapsed'}
-    $uiCompanionCustomBlock.Visibility=$uiCompanionEndpointBlock.Visibility
     $uiCompanionEndpointTip.Visibility=if($uiCompanionEndpoint.Text){'Collapsed'}else{'Visible'}
-    $uiCompanionOpenLabel.Text=if($custom){'OpenAI API Key · 仅用于通话'}else{'OpenAI API Key'}
-    $uiCompanionOpenClear.Visibility=if($entry.openaiKey){'Visible'}else{'Collapsed'}
-    $uiCompanionCustomClear.Visibility=if($entry.customKey){'Visible'}else{'Collapsed'}
-    $uiCompanionOpenKey.IsEnabled=!$uiCompanionOpenClear.IsChecked
-    $uiCompanionCustomKey.IsEnabled=!$uiCompanionCustomClear.IsChecked
-    $uiCompanionOpenTip.Visibility=if($uiCompanionOpenKey.SecurePassword.Length){'Collapsed'}else{'Visible'}
-    $uiCompanionCustomTip.Visibility=if($uiCompanionCustomKey.SecurePassword.Length){'Collapsed'}else{'Visible'}
-    $uiCompanionOpenTip.Text=if($uiCompanionOpenClear.IsChecked){'保存后清除本角色的密钥'}
-        elseif($entry.openaiKey){'已加密保存 · 输入新密钥即可更换'}
-        elseif($uiCompanionUseEnv.IsChecked -and [Environment]::GetEnvironmentVariable('OPENAI_API_KEY','User')){'当前使用 Windows 环境变量'}
-        elseif($custom){'选填，不需要通话可留空'}else{'请输入 OpenAI API Key'}
-    $uiCompanionCustomTip.Text=if($uiCompanionCustomClear.IsChecked){'保存后清除兼容接口密钥'}
-        elseif($entry.customKey -and $entry.endpoint -ceq $uiCompanionEndpoint.Text.Trim().TrimEnd('/')){'已加密保存 · 输入新密钥即可更换'}
-        elseif($entry.customKey){'地址已更改，请重新填写或留空'}
-        else{'本地服务无需密钥时请留空'}
+    foreach($route in $script:loginFields.Keys){
+        $field=$script:loginFields[$route]
+        $saved=$entry.($field.key)
+        $field.clear.Visibility=if($saved){'Visible'}else{'Collapsed'}
+        $field.box.IsEnabled=!$field.clear.IsChecked
+        $field.tip.Visibility=if($field.box.SecurePassword.Length){'Collapsed'}else{'Visible'}
+        $field.tip.Text=if($field.clear.IsChecked){'保存后清除这位伙伴的专用密钥'}
+            elseif($route -eq 'custom' -and $saved -and $entry.endpoint -cne $uiCompanionEndpoint.Text.Trim().TrimEnd('/')){'地址已更改，原密钥不会发往新地址'}
+            elseif($saved){'已加密保存 · 输入新密钥即可更换'}
+            elseif($route -eq 'openai' -and $uiCompanionUseEnv.IsChecked -and [Environment]::GetEnvironmentVariable('OPENAI_API_KEY','User')){'正在使用 OPENAI_API_KEY'}
+            elseif($route -eq 'deepseek' -and $uiCompanionUseDeepLocal.IsChecked -and $script:hasDeepKey){'使用本机 DeepSeek 密钥 · 可单独填写'}
+            elseif($route -eq 'custom'){'本地服务无需密钥时可留空'}
+            else{'粘贴当前服务的 API Key'}
+    }
     $uiCompanionSave.IsEnabled=!$script:bookFault -and ($script:profileDirty -or $script:profileNew)
     $uiCompanionSave.Content=if(!$uiCompanionEnabled.IsChecked){'保存并暂停'}else{'保存并应用'}
     $uiCompanionCancel.Content=if($script:profileNew){'取消'}else{'还原'}
@@ -252,14 +553,25 @@ function Update-ProfileHints {
     $uiCompanionUse.Visibility=if($script:profileNew){'Collapsed'}else{'Visible'}
     $uiCompanionUse.Content=if($entry.id -eq $script:activeId){'返回面板'}else{'切换到她'}
 }
-function Set-CompanionDirty {
+function Test-GreetingOnlyEdit {
+    $draft=$script:profileDraft
+    return (!$script:profileNew -and !$script:routeDirty -and
+        $uiCompanionGreeting.Text -cne $draft.greeting -and
+        $uiCompanionName.Text -ceq $draft.name -and $uiCompanionEnabled.IsChecked -eq $draft.enabled -and
+        [string]$uiCompanionAvatar.SelectedValue -ceq $draft.avatar -and
+        (Get-MemoryDraft $uiCompanionPersona.Text) -ceq (Get-MemoryDraft $draft.personality) -and
+        (Get-MemoryDraft $uiCompanionVoiceStyle.Text) -ceq (Get-MemoryDraft $draft.voiceStyle))
+}
+function Set-CompanionDirty([bool]$routeChanged=$false){
     if($script:profileSync -or !$script:profileDraft){return}
+    if($routeChanged){$script:routeDirty=$true}
     if(!$script:profileDirty){
         $script:profileDirty=$true
         Write-State $script:state
     }
     Update-ProfileHints
     if($script:profileNew){Set-CompanionMessage '保存后即可使用。想在 QQ 私聊，稍后在「概览」绑定。'}
+    elseif(Test-GreetingOnlyEdit){Set-CompanionMessage '问候语只在面板上显示。清空后保存可恢复默认。'}
     else{Set-CompanionMessage '保存后只重启这位伙伴，其他伙伴继续运行。'}
 }
 function Clear-CompanionEditor {
@@ -270,10 +582,11 @@ function Clear-CompanionEditor {
         $script:profileDraft=$null
         $script:profileDirty=$false
         $script:profileNew=$false
-        Reset-ProviderModels
-        $uiCompanionOpenKey.Clear()
-        $uiCompanionCustomKey.Clear()
-        foreach($field in @($uiCompanionName,$uiCompanionPersona,$uiCompanionVoiceStyle,$uiCompanionModel,$uiCompanionEndpoint,$uiCompanionWindow)){
+        $script:routeDrafts=@{};$script:routes=@{};$script:catalogs=@{}
+        Close-ModelChoices
+        foreach($field in $script:loginFields.Values){$field.box.Clear()}
+        foreach($field in $script:fields.Values){$field.choice.Items.Clear();Set-MemoryField $field.box ''}
+        foreach($field in @($uiCompanionName,$uiCompanionGreeting,$uiCompanionPersona,$uiCompanionVoiceStyle,$uiCompanionEndpoint,$uiCompanionWindow)){
             Set-MemoryField $field ''
         }
         $uiCompanionList.Items.Clear()
@@ -282,46 +595,139 @@ function Clear-CompanionEditor {
         Write-State $script:state
     }finally{$script:profileSync=$false}
 }
-function Open-CompanionEditor([string]$id,[bool]$api=$false){
+function Open-CompanionEditor([string]$id,[bool]$api=$false,[bool]$whale=$false){
     Stop-CompanionLookup
     $script:profileSync=$true
     try{
         $script:profileNew=!$id
-        $entry=if($id){Get-Companion $id}else{New-CompanionRecord ([Guid]::NewGuid().ToString('N')) ''}
+        $entry=if($id){Get-Companion $id}elseif($whale){New-WhaleCompanionRecord}else{New-CompanionRecord ([Guid]::NewGuid().ToString('N')) ''}
         if(!$entry){throw 'profile missing'}
         $script:profilePanel=$entry.id
         $script:profileDraft=$entry
         $script:profileDirty=$false
+        $script:routeDirty=$false
         Update-CompanionList
-        $uiCompanionOpenKey.Clear()
-        $uiCompanionCustomKey.Clear()
-        $uiCompanionOpenClear.IsChecked=$false
-        $uiCompanionCustomClear.IsChecked=$false
+        foreach($field in $script:loginFields.Values){$field.box.Clear();$field.clear.IsChecked=$false}
         $uiCompanionUseEnv.IsChecked=[bool]$entry.useEnv
+        $uiCompanionUseDeepLocal.IsChecked=[bool]$entry.useDeepLocal
+        $script:hasDeepKey=[IO.File]::Exists((Join-Path $dir 'deepseek.dpapi')) -or [bool][Environment]::GetEnvironmentVariable('DEEPSEEK_API_KEY','User')
         $uiCompanionEnabled.IsChecked=[bool]$entry.enabled
-        $uiCompanionProtocol.SelectedValue=$entry.protocol
-        Reset-ProviderModels
+        $script:routeDrafts=Get-ModelDrafts $entry
+        $script:routes=@{}
+        $script:catalogs=@{}
+        $script:pickRole='chat'
+        foreach($provider in $script:providerNames.Keys){Reset-ProviderModels $provider}
+        $services=@{chat=$entry.chatSource;voice=$entry.callSource;aux=(Get-AuxSource $entry)}
+        $uiCompanionCustomProtocol.SelectedValue=$entry.customProtocol
         Set-MemoryField $uiCompanionName $entry.name
+        Set-MemoryField $uiCompanionGreeting $entry.greeting
         Set-MemoryField $uiCompanionPersona $entry.personality
         Set-MemoryField $uiCompanionVoiceStyle $entry.voiceStyle
         Set-MemoryField $uiCompanionEndpoint $entry.endpoint
-        Set-MemoryField $uiCompanionModel $entry.model
-        $length=if($entry.window){[string]$entry.window}else{''}
-        Set-MemoryField $uiCompanionWindow $length
+        foreach($role in 'chat','voice','aux'){
+            $route=if($services[$role] -eq 'api'){'openai'}else{$services[$role]}
+            Set-CompanionRoute $role $route
+        }
+        Show-ProviderFields
         Update-CompanionAvatars $entry.avatar
         Set-CompanionSection $api
         Update-ProfileHints
         if($script:bookFault){Set-CompanionMessage '无法解密伙伴配置。已停止保存，请用原 Windows 账户打开。' $true}
-        elseif($script:profileNew){Set-CompanionMessage '每位伙伴都有独立记忆。QQ 可选，通话需要 OpenAI 密钥。'}
+        elseif($whale){Set-CompanionMessage '预选 DeepSeek Flash，暂时没有密钥可以关掉「启用」再保存。形象请在「安装环境」选 11。'}
+        elseif($script:profileNew){Set-CompanionMessage '每位伙伴都有独立记忆。QQ 可选，在「模型与密钥」选择服务。'}
         else{Set-CompanionMessage '切换面板不会中断其他伙伴。每位伙伴都可以单独绑定 QQ。'}
         Write-State $script:state
     }finally{$script:profileSync=$false}
 }
 function Confirm-ProviderSwitch($entry){
     $was=$script:profileDraft
-    if($entry.protocol -eq 'openai' -or ($was.endpoint -ceq $entry.endpoint -and $was.protocol -ne 'openai')){return $true}
+    $roles=@()
+    if($entry.chatSource -eq 'custom' -and ($was.chatSource -ne 'custom' -or $was.endpoint -cne $entry.endpoint)){$roles+='聊天'}
+    if($entry.callSource -eq 'custom' -and ($was.callSource -ne 'custom' -or $was.endpoint -cne $entry.endpoint)){$roles+='通话'}
+    if($entry.auxSource -eq 'custom' -and ((Get-AuxSource $was) -ne 'custom' -or $was.endpoint -cne $entry.endpoint)){$roles+='通话辅助'}
+    if(!$roles.Count){return $true}
     $address=$entry.endpoint
-    return [Windows.MessageBox]::Show($window,"确认使用 $address 处理这位伙伴的聊天吗？对话、相关记忆、图片和需要处理的通话内容可能发往该服务。OpenAI 密钥不会发往兼容接口。兼容模式的联网搜索默认关闭，可另行开启 Exa。",'确认兼容接口','YesNo','Question','No') -eq 'Yes'
+    return [Windows.MessageBox]::Show($window,"确认使用 $address 处理$($roles -join '、')吗？相关对话、记忆、图片或转写可能发往该服务。其他服务的密钥不会发往此地址。",'确认兼容接口','YesNo','Question','No') -eq 'Yes'
+}
+function Set-RouteError([string]$text,$control){
+    Set-CompanionSection $true
+    if($control){$control.BringIntoView()}
+    Set-CompanionMessage $text $true
+    return $false
+}
+function Save-RouteSettings($next){
+    $properties=@{
+        openai=@{chat='model';voice='apiVoiceModel';aux='apiAuxModel';window='window';chatLevel='apiChatEffort';voiceLevel='apiVoiceEffort';auxLevel='apiCallEffort'}
+        subscription=@{chat='subscriptionChatModel';voice='subscriptionVoiceModel';aux='subscriptionCallModel';window='subscriptionWindow';chatLevel='subscriptionChatEffort';voiceLevel='subscriptionVoiceEffort';auxLevel='subscriptionCallEffort'}
+        deepseek=@{chat='deepseekChatModel';voice='deepseekVoiceModel';aux='deepseekAuxModel';window='deepseekWindow';chatLevel='deepseekChatEffort';voiceLevel='deepseekVoiceEffort';auxLevel='deepseekAuxEffort'}
+        custom=@{chat='customModel';voice='customVoiceModel';aux='customAuxModel';window='customWindow'}
+    }
+    $next.localAsr=!(Test-LiveModel)
+    $sources=@{chat='chatSource';voice='callSource';aux='auxSource'}
+    foreach($role in 'chat','voice','aux'){
+        Save-RouteDraft $role
+        $route=$script:routes[$role]
+        $draft=$script:routeDrafts[$route]
+        $field=$script:fields[$role]
+        $props=$properties[$route]
+        if(!$props){return Set-RouteError '请选择接入方式。' $field.source}
+        $next.($sources[$role])=if($route -eq 'openai'){'api'}else{$route}
+        if($field.effort.Visibility -eq 'Visible'){
+            if(!$field.effort.SelectedItem -or $field.effort.SelectedItem.Unavailable){
+                return Set-RouteError '所选模型不支持当前推理档位，请重新选择。' $field.effort
+            }
+            $next.($props[$role+'Level'])=$draft[$role+'Level']
+        }
+        if($route -in @('openai','custom')){
+            if($draft[$role] -and $draft[$role] -notmatch '^[\p{L}\p{N}_.:@/+~-]+$'){
+                return Set-RouteError '请填入有效的模型 ID。' $field.box
+            }
+            $optional=($role -eq 'aux' -and $route -eq 'openai') -or
+                ($role -ne 'chat' -and $route -eq 'custom' -and $script:routes.chat -eq 'custom')
+            if(!$optional -and !$draft[$role]){
+                return Set-RouteError ('请选择或填写'+$script:roleNames[$role]+'模型。') $field.box
+            }
+            if($route -eq 'openai' -and $draft[$role] -match '^gpt-live' -and ($role -ne 'voice' -or $next.localAsr)){
+                return Set-RouteError '实时语音仅用于通话，请在通话一行选择 gpt-live-1.2。' $field.box
+            }
+        }
+        $next.($props[$role])=[string]$draft[$role]
+        if($role -eq 'chat'){
+            $limit=Get-ChatCapacity
+            if($draft.window -and ($draft.window -notmatch '^[0-9]{4,7}$' -or [int]$draft.window -lt 8192 -or [int]$draft.window -gt $limit)){
+                return Set-RouteError ("聊天预算可留空，或填入 8,192 至 {0:N0} 的整数。" -f $limit) $uiCompanionWindow
+            }
+            $next.($props.window)=[int]$draft.window
+        }
+    }
+    foreach($route in Get-ActiveProviders){
+        if($route -eq 'subscription'){continue}
+        $secret=Get-ProviderSecret $route
+        $field=$script:loginFields[$route]
+        if($secret -and $secret -cnotmatch '^[\x21-\x7E]{1,4096}$'){return Set-RouteError '请检查密钥，不能包含空格或换行。' $field.box}
+        $next.($field.key)=$secret
+        if($route -eq 'openai'){
+            $next.useEnv=[bool]$uiCompanionUseEnv.IsChecked
+            # Allow a chat-only profile without Live credentials, and a call-only
+            # profile without chat credentials. Never borrow a different key.
+            if($next.enabled -and !(Get-OpenAIKeyFor $next) -and
+               (($next.callSource -eq 'api' -and $next.chatSource -eq 'api') -or
+                ($next.callSource -ne 'api' -and $next.auxSource -eq 'api'))){
+                return Set-RouteError '请填写 OpenAI 密钥或为通话和辅助选择其他服务。' $uiCompanionOpenKey
+            }
+        }elseif($route -eq 'deepseek'){
+            $next.useDeepLocal=[bool]$uiCompanionUseDeepLocal.IsChecked
+            $resolved=Get-DeepSeekKeyFor $next
+            if($next.enabled -and !$resolved){return Set-RouteError '请填写 DeepSeek 密钥或启用本机密钥。' $uiCompanionDeepKey}
+            if($resolved -match '^sk-(proj|svcacct|admin)-'){return Set-RouteError '请检查密钥是否来自 DeepSeek。' $uiCompanionDeepKey}
+        }else{
+            try{$next.endpoint=Get-CompanionEndpoint}catch{
+                return Set-RouteError '请填写 HTTPS 地址，本机可用 http://127.0.0.1:端口/v1。' $uiCompanionEndpoint
+            }
+            $next.customProtocol=[string]$uiCompanionCustomProtocol.SelectedItem.Tag
+        }
+    }
+    return $true
 }
 function Save-CompanionEditor {
     $was=$script:profileDraft
@@ -336,46 +742,35 @@ function Save-CompanionEditor {
         Set-CompanionMessage '请填写不重复的名字，不能用「你」。' $true
         return
     }
-    $next=New-CompanionRecord $was.id $name
+    $next=$was.PSObject.Copy()
+    $next.greeting=$uiCompanionGreeting.Text.Trim()
+    if(Test-GreetingOnlyEdit){
+        # This field belongs to the panel. Leave the active worker and its state alone.
+        try{Save-CompanionBook @(foreach($entry in $script:book){if($entry.id -eq $next.id){$next}else{$entry}})}
+        catch{Set-CompanionMessage '问候语保存失败，原设置已保留。' $true;return}
+        $script:profileDraft=$next
+        $script:profileDirty=$false
+        if($next.id -eq $script:activeId -and ($script:state -eq 'local' -or ($script:state -eq 'online' -and !$script:stats.waiting))){
+            $uiGreeting.Text=Get-CompanionGreeting $next
+        }
+        $script:profileSync=$true
+        try{Set-MemoryField $uiCompanionGreeting $next.greeting}
+        finally{$script:profileSync=$false}
+        Update-ProfileHints
+        Set-CompanionMessage '面板问候语已保存。'
+        Write-State $script:state
+        return
+    }
+    $next.name=$name
     $next.enabled=[bool]$uiCompanionEnabled.IsChecked
     $next.avatar=[string]$uiCompanionAvatar.SelectedValue
     $next.personality=(Get-MemoryDraft $uiCompanionPersona.Text).Trim()
     $next.voiceStyle=(Get-MemoryDraft $uiCompanionVoiceStyle.Text).Trim()
-    $next.protocol=[string]$uiCompanionProtocol.SelectedItem.Tag
-    $next.model=$uiCompanionModel.Text.Trim()
-    $next.useEnv=[bool]$uiCompanionUseEnv.IsChecked
-    $next.openaiKey=Get-CompanionSecret $false
-    if($next.protocol -ne 'openai'){
-        try{$next.endpoint=Get-CompanionEndpoint}catch{
-            Set-CompanionSection $true
-            Set-CompanionMessage '请填写兼容接口的 HTTPS 地址。本机模型可用 http://127.0.0.1:端口/v1。' $true;return
-        }
-        $next.customKey=Get-CompanionSecret $true
-    }elseif($next.enabled -and !(Get-OpenAIKeyFor $next)){
-        Set-CompanionSection $true
-        Set-CompanionMessage '请填写 OpenAI API Key，或使用配置好的环境变量。' $true;return
-    }
-    if(($next.openaiKey -and $next.openaiKey -cnotmatch '^[\x21-\x7E]{1,4096}$') -or
-       ($next.customKey -and $next.customKey -cnotmatch '^[\x21-\x7E]{1,4096}$')){
-        Set-CompanionSection $true
-        Set-CompanionMessage '请检查密钥，不能包含空格或换行。' $true;return
-    }
-    if(!$next.model -or $next.model -notmatch '^[\p{L}\p{N}_.:@/+~-]+$'){
-        Set-CompanionSection $true
-        Set-CompanionMessage '请填入有效的聊天模型 ID。' $true;return
-    }
-    $length=$uiCompanionWindow.Text.Trim()
-    if($length){
-        if($length -notmatch '^\d{4,7}$' -or [int]$length -lt 8192 -or [int]$length -gt 2000000){
-            Set-CompanionSection $true
-            Set-CompanionMessage '上下文窗口可留空，或填入 8192 至 2000000 的整数。' $true;return
-        }
-        $next.window=[int]$length
-    }
+    if(($script:routeDirty -or $script:profileNew -or ($next.enabled -and !$was.enabled)) -and !(Save-RouteSettings $next)){return}
     try{
         $test=Invoke-LocalCompanionCheck @{action='validate';profile=(Get-CompanionPublicSettings $next)}
         if(!$test.ok){throw 'invalid'}
-        if($next.protocol -ne 'openai'){$next.endpoint=$test.endpoint}
+        if('custom' -in $script:routes.Values){$next.endpoint=$test.endpoint}
     }catch{Set-CompanionMessage '检查名字、人格、模型和接口地址。请不要把密钥写进这些字段。' $true;return}
     if(!(Confirm-ProviderSwitch $next)){return}
     # A task can start while the provider confirmation dialog is open.
@@ -403,32 +798,22 @@ function Open-ActivePersona([bool]$voice){
         }
     }
 }
-function Reset-ProviderModels {
-    Stop-CompanionLookup
-    $script:profileModels=@()
-    $script:chatCount=0
-    $uiCompanionModelChoices.Visibility='Collapsed'
-    Set-MemoryField $uiCompanionSearch ''
-    $uiCompanionModels.Items.Clear()
-    $uiCompanionCatalogHint.Text=if($uiCompanionProtocol.SelectedItem.Tag -eq 'openai'){'填入密钥后自动加载，也可直接填写模型 ID。'}
-        else{'可直接填写模型 ID，或点「读取模型」查询此服务。'}
-}
 $uiSetupCompanion.Add_Click({
     Show-View 'Companions'
     if($script:tab -eq 'Companions'){
         Set-CompanionSection ($script:state -ne 'paused')
         if($script:state -eq 'noKey'){
-            Set-CompanionMessage '可以在这里填入 OpenAI 密钥，也可以在上方换成兼容接口。'
-            [void]$uiCompanionOpenKey.Focus()
-            $uiCompanionOpenKey.BringIntoView()
+            Set-CompanionMessage '请选择接入方式，再设置这位伙伴使用的模型。'
+            [void]$uiCompanionChatSource.Focus()
+            $uiCompanionScroll.ScrollToTop()
         }
     }
 })
 $uiCompanionHub.Add_Click({
     if($script:tab -eq 'Companions'){Show-View 'Home'}else{Show-View 'Companions'}
 })
-$uiCompanionIdentity.Add_Click({Set-CompanionSection $false})
-$uiCompanionApi.Add_Click({Set-CompanionSection $true})
+$uiCompanionIdentity.Add_Checked({if(!$script:settingSection){Set-CompanionSection $false}})
+$uiCompanionApi.Add_Checked({if(!$script:settingSection){Set-CompanionSection $true}})
 $uiCompanionList.Add_SelectionChanged({
     if($script:profileSync -or !$uiCompanionList.SelectedItem){return}
     $chosen=$uiCompanionList.SelectedItem.Id
@@ -437,6 +822,11 @@ $uiCompanionList.Add_SelectionChanged({
     else{Update-CompanionList}
 })
 $uiCompanionNew.Add_Click({if(Confirm-CompanionDiscard){Open-CompanionEditor ''}})
+$uiCompanionWhale.Add_Click({
+    if(!(Confirm-CompanionDiscard)){return}
+    try{Open-CompanionEditor '' $false $true}
+    catch{Set-CompanionMessage '无法读取大肥鱼预设，请检查 prompts 目录下的两份大肥鱼设定。' $true}
+})
 $uiCompanionCancel.Add_Click({
     if($script:profileNew){Open-CompanionEditor $script:activeId}
     else{Open-CompanionEditor $script:profilePanel $uiCompanionApi.IsChecked}
@@ -447,56 +837,97 @@ $uiCompanionFile.Add_Click({Open-AstraDocument '人格设定.md'})
 $uiCompanionVoiceFile.Add_Click({Open-AstraDocument '语音人格.md'})
 $uiCompanionReloadAvatar.Add_Click({Update-CompanionAvatars ([string]$uiCompanionAvatar.SelectedValue)})
 $uiCompanionAvatar.Add_SelectionChanged({Set-CompanionDirty})
-$uiCompanionProtocol.Add_SelectionChanged({
-    if($script:profileSync -or !$script:profileDraft){return}
-    Reset-ProviderModels
-    if($uiCompanionProtocol.SelectedItem.Tag -eq 'openai'){
-        if(!$uiCompanionModel.Text){$uiCompanionModel.Text='gpt-6.3-astra'}
-        Request-CompanionModels $true
-    }elseif($uiCompanionModel.Text -eq 'gpt-6.3-astra'){
-        $uiCompanionModel.Clear()
+function Change-RoleProvider($sender){
+    if($script:profileSync -or !$script:profileDraft -or !$sender.SelectedItem){return}
+    foreach($role in 'chat','voice','aux'){
+        if($script:fields[$role].source -ne $sender){continue}
+        $route=[string]$sender.SelectedItem.Tag
+        Set-CompanionRoute $role $route
+        Show-ProviderFields
+        Request-CompanionModels $true $route
+        Set-CompanionDirty $true
+        break
     }
-    Set-CompanionDirty
+}
+function Update-RoleSelection($sender){
+    if($script:profileSync -or !$script:profileDraft){return}
+    foreach($role in 'chat','voice','aux'){
+        $field=$script:fields[$role]
+        if($sender -eq $field.choice -or $sender -eq $field.box){
+            Set-RoleEffort $role $field.effort.SelectedItem.Id
+            Set-CompanionDirty $true
+            return
+        }
+    }
+}
+foreach($field in $script:fields.Values){
+    $field.source.Add_SelectionChanged({param($sender,$e) Change-RoleProvider $sender})
+    $field.choice.Add_SelectionChanged({param($sender,$e) Update-RoleSelection $sender})
+    $field.box.Add_TextChanged({param($sender,$e) Update-RoleSelection $sender})
+    $field.effort.Add_SelectionChanged({Set-CompanionDirty $true})
+}
+$uiCompanionWindowAuto.Add_Click({$uiCompanionWindow.Clear()})
+$uiCompanionCustomProtocol.Add_SelectionChanged({
+    if($script:profileSync){return}
+    Reset-ProviderModels custom
+    Update-CatalogStatus
+    Set-CompanionDirty $true
 })
 $uiCompanionEndpoint.Add_TextChanged({
     if($script:profileSync){return}
-    Reset-ProviderModels
+    Reset-ProviderModels custom
+    Update-CatalogStatus
     if($uiCompanionCustomKey.SecurePassword.Length){
         $uiCompanionCustomKey.Clear()
         Set-CompanionMessage '地址已改变，请重新填写兼容接口密钥。'
     }
-    Set-CompanionDirty
+    Set-CompanionDirty $true
 })
-foreach($field in @($uiCompanionName,$uiCompanionPersona,$uiCompanionVoiceStyle,$uiCompanionModel,$uiCompanionWindow)){
+foreach($field in @($uiCompanionName,$uiCompanionGreeting,$uiCompanionPersona,$uiCompanionVoiceStyle)){
     $field.Add_TextChanged({Set-CompanionDirty})
 }
-function Update-CatalogCredential($field){
-    if($script:profileSync){return}
-    Set-CompanionDirty
-    $official=$uiCompanionProtocol.SelectedItem.Tag -eq 'openai'
-    if($official -ne ($field -in @($uiCompanionOpenKey,$uiCompanionUseEnv,$uiCompanionOpenClear))){return}
-    Reset-ProviderModels
-    if($official -and $uiCompanionApi.IsChecked){$script:catalogDue=[datetime]::UtcNow.AddMilliseconds(850)}
+$uiCompanionWindow.Add_TextChanged({Set-CompanionDirty $true})
+function Update-CatalogCredential($sender){
+    if($script:profileSync -or !$script:profileDraft){return}
+    Set-CompanionDirty $true
+    foreach($route in $script:loginFields.Keys){
+        $field=$script:loginFields[$route]
+        if($sender -ne $field.box -and $sender -ne $field.clear -and
+           !($route -eq 'openai' -and $sender -eq $uiCompanionUseEnv) -and
+           !($route -eq 'deepseek' -and $sender -eq $uiCompanionUseDeepLocal)){continue}
+        Reset-ProviderModels $route
+        Update-CatalogStatus
+        if($route -in @('openai','deepseek') -and $route -in $script:routes.Values -and $uiCompanionApi.IsChecked){
+            $script:catalogs[$route].due=[datetime]::UtcNow.AddMilliseconds(850)
+        }
+        break
+    }
 }
-foreach($field in @($uiCompanionCustomKey,$uiCompanionOpenKey)){
-    $field.Add_PasswordChanged({param($sender,$e) Update-CatalogCredential $sender})
+foreach($field in $script:loginFields.Values){
+    $field.box.Add_PasswordChanged({param($sender,$e) Update-CatalogCredential $sender})
 }
 $uiCompanionEnabled.Add_Checked({Set-CompanionDirty})
 $uiCompanionEnabled.Add_Unchecked({Set-CompanionDirty})
-foreach($field in @($uiCompanionUseEnv,$uiCompanionOpenClear,$uiCompanionCustomClear)){
+foreach($field in @($uiCompanionUseEnv,$uiCompanionUseDeepLocal,$uiCompanionOpenClear,$uiCompanionCustomClear,$uiCompanionDeepClear)){
     $field.Add_Checked({param($sender,$e) Update-CatalogCredential $sender})
     $field.Add_Unchecked({param($sender,$e) Update-CatalogCredential $sender})
 }
 $uiCompanionSearch.Add_TextChanged({if($uiCompanionModelChoices.Visibility -eq 'Visible'){Update-CompanionModels}})
 $uiCompanionAllModels.Add_Click({Update-CompanionModels})
 $uiCompanionFetch.Add_Click({Request-CompanionModels})
-$uiCompanionPick.Add_Click({
-    if($uiCompanionModelChoices.Visibility -eq 'Visible'){$uiCompanionModelChoices.Visibility='Collapsed'}
-    else{Show-CompanionModels}
-})
+foreach($pick in @($uiCompanionPick,$uiCompanionVoicePick,$uiCompanionAuxPick)){
+    $pick.Add_Click({
+        param($sender,$e)
+        $role=if($sender -eq $uiCompanionVoicePick){'voice'}elseif($sender -eq $uiCompanionAuxPick){'aux'}else{'chat'}
+        if($uiCompanionModelChoices.Visibility -eq 'Visible' -and $role -eq $script:pickRole){$uiCompanionModelChoices.Visibility='Collapsed'}
+        else{$script:pickRole=$role;Show-CompanionModels}
+    })
+}
 $uiCompanionModels.Add_SelectionChanged({
     if($uiCompanionModels.SelectedItem){
-        $uiCompanionModel.Text=[string]$uiCompanionModels.SelectedItem
+        $field=$script:fields[$script:pickRole]
+        $field.box.Text=[string]$uiCompanionModels.SelectedItem
         $uiCompanionModelChoices.Visibility='Collapsed'
+        $field.box.BringIntoView()
     }
 })

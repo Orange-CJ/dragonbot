@@ -59,7 +59,8 @@ main{width:var(--frame);margin:auto;display:grid;grid-template-columns:minmax(0,
 .choice,.editor{border-radius:21px;background:white;border:1px solid #e7e6f0;box-shadow:0 4px 16px #31316105}
 .choice{padding:22px 27px;justify-content:space-between;gap:7px 15px;flex-wrap:wrap}
 .choice>div:first-child{min-width:0;flex:1}
-.eyebrow{color:var(--muted);gap:12px;font-size:13px}
+.eyebrow{color:var(--muted);gap:4px 12px;flex-wrap:wrap;font-size:13px}
+#whaleCredit a{color:var(--violet)}
 #badge{border-radius:12px;padding:1px 9px;color:#6451ae;background:var(--pale);font-size:12px}
 #meta{color:#71738e;flex:0 0 100%;font-size:13px}
 select{width:100%;max-width:100%;text-overflow:ellipsis;border:1px solid #dcdde8;border-radius:11px;background:#fff;padding:9px 12px}

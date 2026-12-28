@@ -1,4 +1,5 @@
 import {modelFor} from './tts-models.mjs';
+import {asrManifest,senseAsr,defaultSenseLanguage,validSenseLanguage} from './local-asr.mjs';
 import {defaultModel} from '../companion.mjs';
 
 // Only explicit choices use a dedicated OpenAI transport. Existing profiles
@@ -10,11 +11,21 @@ const translators=Object.freeze({
 });
 export const officialTranslator=id=>typeof id==='string'&&Object.hasOwn(translators,id);
 export function automaticTranslator(profile){
+  if(profile.auxSource&&profile.auxSource!=='api')return null;
+  if(profile.auxModel)return profile.auxModel;
+  if(profile.auxSource==='api'&&profile.chatSource!=='api')return 'gpt-6-luna';
+  if(profile.chatSource==='subscription')return null;
   return profile.protocol==='openai'&&[defaultModel,'gpt-6-luna'].includes(profile.model)?'gpt-6-luna':null;
 }
 export function captionMenu(profile){
+  const source=profile.auxSource??profile.callSource;
+  if(!profile.legacyCaption&&(source==='subscription'||profile.auxModel)){
+    const name=source==='subscription'?profile.subscriptionCallModel||'ChatGPT 订阅':profile.auxModel;
+    return [{id:'auto',name,hint:'跟随通话辅助模型，可在「伙伴管理 → 模型与密钥」更改。'}];
+  }
   const id=automaticTranslator(profile);
-  const hint=id?'当前使用 GPT-6 Luna，出字幕快，费用较低。':'跟随聊天模型，仅参考最近两轮和本轮对话。';
+  const hint=profile.chatSource==='subscription'?'跟随聊天模型，使用 ChatGPT 订阅。':
+    id?'当前使用 GPT-6 Luna，出字幕快，费用较低。':'跟随聊天模型，仅参考最近两轮和本轮对话。';
   return [{id:'auto',name:'自动',hint},...Object.entries(translators).map(([id,info])=>({id,...info}))];
 }
 
@@ -22,13 +33,18 @@ export function captionMenu(profile){
 export const callRanges=Object.freeze({
   callMinutes:Object.freeze({min:1,max:60}),
   inviteMinutes:Object.freeze({min:1,max:1440}),
+  asrPauseMs:Object.freeze({min:100,max:5000,unit:'毫秒'}),
+  sightActive:Object.freeze({min:1,max:300,decimals:1}),
+  sightIdle:Object.freeze({min:1,max:300,decimals:1}),
   topicQuiet:Object.freeze({min:3,max:60}),
   topicInterval:Object.freeze({min:15,max:300}),
   topicCooldown:Object.freeze({min:0,max:600})
 });
 export const defaults=Object.freeze({
   callMinutes:15,inviteMinutes:5,topicsEnabled:true,topicIdeas:false,topicQuiet:6,topicInterval:30,topicCooldown:30,
-  callSound:'ja',captionModel:'auto',ttsZh:'iro',ttsJa:'iro'
+  sightActive:2.5,sightIdle:6,
+  callSound:'ja',captionModel:'auto',ttsZh:'whale',ttsJa:'iro',
+  asrModel:senseAsr,senseLanguage:defaultSenseLanguage,asrPauseMs:600
 });
 export const defaultInviteMs=defaults.inviteMinutes*60000;
 export const maxInviteMs=callRanges.inviteMinutes.max*60000;
@@ -46,15 +62,23 @@ export function supportsVoiceLanguage(voice,language){
 export function acceptsCallOption(name,value,voices=[]){
   if(typeof name!=='string')return false;
   if(Object.hasOwn(callRanges,name)){
-    const {min,max}=callRanges[name];
-    return Number.isSafeInteger(value)&&value>=min&&value<=max;
+    const {min,max,decimals=0}=callRanges[name];
+    return Number.isFinite(value)&&value>=min&&value<=max&&Number.isSafeInteger(value*10**decimals);
   }
   if(name==='captionModel')return value==='auto'||officialTranslator(value);
+  if(name==='asrModel')return !!asrManifest(value);
+  if(name==='senseLanguage')return validSenseLanguage(value);
   if(name==='callSound')return ['ja','zh','native','vc'].includes(value);
   if(name==='topicsEnabled'||name==='topicIdeas')return typeof value==='boolean';
   if(name==='ttsZh'||name==='ttsJa')
     return voices.some(v=>v.id===value&&supportsVoiceLanguage(v,name==='ttsJa'?'ja':'zh'));
   return false;
+}
+// Snapshot the two intervals with the invitation. The audio-only relay
+// adapter uses stills. The realtime API keeps its existing video track.
+export function sightPolicy(prefs){
+  const ms=key=>Math.round((acceptsCallOption(key,prefs?.[key])?prefs[key]:defaults[key])*1000);
+  return {activeMs:ms('sightActive'),idleMs:ms('sightIdle')};
 }
 export function callOptions(data,voices){
   const prefs={...defaults};
@@ -62,8 +86,9 @@ export function callOptions(data,voices){
     if(acceptsCallOption(name,data?.[name],voices))prefs[name]=data[name];
     else if(name==='ttsJa'||name==='ttsZh'){
       if(data?.[name]==='')prefs[name]='';
-      else if(voices?.some(v=>v.id===defaults[name])&&!acceptsCallOption(name,defaults[name],voices)){
-        // A custom legacy "iro" may be bilingual. The bundled one is Japanese.
+      else if(voices&&(name==='ttsZh'||voices.some(v=>v.id===defaults[name]))&&
+              !acceptsCallOption(name,defaults[name],voices)){
+        // The preset may be hidden, restricted or missing its engine.
         const lang=name==='ttsJa'?'ja':'zh';
         prefs[name]=voices.find(v=>supportsVoiceLanguage(v,lang))?.id??'';
       }
@@ -90,7 +115,8 @@ export function replaceRemovedVoices(data,voices,removed,queued){
         // A new companion may start after the default speaker was restricted.
         // An absent WAV, unlike a listed but incompatible voice, may return.
         const listed=voices.find(v=>v.id===prior);
-        if(listed?supportsVoiceLanguage(listed,language):prior!==removed)continue;
+        const initialChinese=field==='ttsZh'&&data[field]==null&&!listed&&first;
+        if(!initialChinese&&(listed?supportsVoiceLanguage(listed,language):prior!==removed))continue;
       }
       const next=deferred&&acceptsCallOption(key,change.to,voices)?change.to:first;
       if(prior!==next)patch[field]=next;

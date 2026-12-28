@@ -75,7 +75,7 @@ for(const desktop of [false,true])test((desktop?'desktop':'phone')+' visibility 
   let closed=0,stopped=0,resumed=0,played=0;
   const changes=[],mic={readyState:'live',enabled:true};
   const preview={readyState:2,async play(){played++;}};
-  const view={window,document,desktop,redeemed:true,mode:()=>'active',finish:()=>closed++,tick(){},screenOn(){},
+  const view={window,document,desktop,localAsr:false,redeemed:true,mode:()=>'active',finish:()=>closed++,tick(){},screenOn(){},
     $:()=>preview,muted:false,camBusy:'',sharing:true,camTrack:{readyState:'live',enabled:true,muted:false},
     stopCamera:()=>stopped++,joinWithVideo:true,pendingRecording:'video',
     ctx:{state:'running',async resume(){resumed++;}},localStream:{getAudioTracks:()=>[mic]},

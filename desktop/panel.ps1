@@ -14,6 +14,10 @@ $script:voiceOnce=$env:ASTRA_VOICE_ONCE
 Remove-Item -LiteralPath Env:ASTRA_VOICE_ONCE -ErrorAction SilentlyContinue
 $script:liveOnce=($env:ASTRA_LIVE_INVITE_ONCE -eq 'yes')
 Remove-Item -LiteralPath Env:ASTRA_LIVE_INVITE_ONCE -ErrorAction SilentlyContinue
+# Opening a companion's call center must never create a call or invitation.
+$initialCompanionId=$env:ASTRA_CALL_CENTER_ONCE
+Remove-Item -LiteralPath Env:ASTRA_CALL_CENTER_ONCE -ErrorAction SilentlyContinue
+if($initialCompanionId){$ShowCalls=$true}
 $script:callPhase='idle'
 $script:inviteUntil=0
 $script:callDesktop=$false
@@ -150,13 +154,16 @@ function Write-State([string]$phase) {
     try {
         $childPid=if($script:worker -and !$script:worker.HasExited){$script:worker.Id}else{0}
         $record=@{phase=$phase;pid=$PID;bridgePid=$childPid;busy=[bool]($script:pendingUpdate -or $script:phoneAction -or $script:memoryDirty -or $script:memoryFlight -or $script:profileDirty -or $script:importPanel -or $script:audition -or $script:nativeRequest -or (Test-PeerBusy));updated=[DateTime]::UtcNow.ToString('o');counts=$script:stats;callPhase=$script:callPhase;callDesktop=$script:callDesktop;callDelivery=$script:callDelivery;biliPhase=$script:biliPhase;biliSigned=$script:biliSigned;panel=$window.IsVisible;tray=$tray.Visible}
+        # Keep the preview URL, model path and companion identity out of status.
+        if($script:centerPreview){$record.avatarPreview=$script:centerPreview.phase}
         [IO.File]::WriteAllText($info,($record | ConvertTo-Json -Compress),$utf8)
     } catch {}
 }
 $script:statNames='handled','bubbles','multiReply','webMode','searches','searchEngine','exaCalls','webCalls','calls','tokens','notes','turns','contextTurns','contextChars','contextWindow','contextTrigger','estimatedHistory','summaryTurns','compressions','lastInput','lastCached','lastWritten','lastTurns','lastMode','allInput','allCached','allWritten','temporary','summaryFailed','retrieval','hits','proactive','waiting','pushed','pushLimit','browsed','browseLimit','browseEnabled','result','code','browsePreference','voiceChoice','callMode','cameraMode','autoRecord','hasSilver','hasFrost','hasSugar','biliEnabled','biliSharing','biliReplies','biliComments','biliCount'
-$script:statNames+=@('qqState','chatModel','callAvailable','callMinutes','inviteMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','callSound','captionModel','ttsZh','ttsJa')
+$script:statNames+=@('qqState','chatModel','callAvailable','callMinutes','inviteMinutes','sightActive','sightIdle','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','callSound','captionModel','ttsZh','ttsJa')
 $script:rvcStatNames=@('rvcModel','rvcIndex','rvcIndexRate','rvcPitch','rvcReady')
 $script:statNames+=$script:rvcStatNames
+$script:statNames+=@('chatSource','callSource','auxSource','localAsr','asrModel','asrPauseMs','senseLanguage')
 $script:statNames+=@('qqVoice','qqVoiceReady','qqVoiceCaption','qqVoiceIssue','qqVoicePhase','qqVoiceLanguage','qqVoiceId','qqTtsJa','qqTtsZh')
 # Keep the usual Windows caption behavior while drawing the header into the title bar.
 $chrome=[Windows.Shell.WindowChrome]::new()
@@ -214,12 +221,10 @@ $script:pendingValue=$null
 $script:queuedPreferences=[ordered]@{}
 $script:feedbackUntil=[datetime]::MinValue
 $script:hasReport=$false
-$script:timeInputs=@($uiCallMinutes,$uiInviteMinutes,$uiTopicQuiet,$uiTopicInterval,$uiTopicCooldown)
+$script:timeInputs=@($uiCallMinutes,$uiInviteMinutes,$uiAsrPauseMs,$uiSightActive,$uiSightIdle,$uiTopicQuiet,$uiTopicInterval,$uiTopicCooldown)
 $script:timeRanges=@{}
-$script:ttsPickers=@($uiTtsZh,$uiTtsJa)
-$script:callPickers=$script:ttsPickers+@($uiCaptionModel)
 $script:rvcPickers=@($uiRvcModel,$uiRvcIndex)
-$script:allCallPickers=$script:callPickers+$script:rvcPickers
+$script:allCallPickers=@($uiCaptionModel,$uiAsrModel,$uiSenseLanguage)+$script:rvcPickers
 $script:rvcInputs=@($uiRvcIndexRate,$uiRvcPitch)
 $script:rvcRanges=@{
     rvcIndexRate=@{min=0;max=100;unit='%'}
@@ -227,7 +232,6 @@ $script:rvcRanges=@{
 }
 $script:numberInputs=$script:timeInputs+$script:rvcInputs
 $script:updatingPickers=$false
-$script:voiceClips=@{}
 $script:sampleKind=''
 $script:preferences=@($uiProactive,$uiMulti,$uiWebAuto,$uiWebManual,$uiWebOff,$uiEngineExa,$uiEngineOpen,$uiBrowse,$uiCameraOn,$uiCameraInvite,$uiCameraOff,$uiRecordOff,$uiRecordAudio,$uiRecordVideo,$uiBiliEnable,$uiBiliShare,$uiBiliReply,$uiBiliPost)
 # "connected" means the selected companion's local worker is usable. The
@@ -305,7 +309,7 @@ function Update-QQControls([bool]$canEdit) {
     $uiCancelBinding.Visibility=if($scanning){'Visible'}else{'Collapsed'}
     $uiRebind.Visibility=if($bound -and $script:connected){'Visible'}else{'Collapsed'}
     $uiRebind.IsEnabled=$canEdit -and !$script:pendingUpdate
-    $uiLocalCallHint.Text=if($script:stats.callAvailable){'在电脑上拨号，或用手机扫码接听'}else{'在「伙伴管理」里添加 OpenAI 密钥后即可拨号'}
+    $uiLocalCallHint.Text=if($script:stats.callAvailable){'在电脑上拨号，或用手机扫码接听'}else{'在「伙伴管理」配置通话模型'}
     $uiLocalCalls.Content=if($script:stats.callAvailable){'打开通话中心'}else{'设置密钥'}
     $hint=switch($qq){
         'online' {'已连接。暂停只停止 QQ 收发，保留绑定、记忆和通话。'}
@@ -346,16 +350,14 @@ function Set-Available {
     foreach($control in $script:preferences){$control.IsEnabled=$canEdit}
     $uiTopicsEnabled.IsEnabled=$canEdit
     $uiMemoryTab.IsEnabled=$script:connected -and $script:hasReport
-    $uiVoiceImport.IsEnabled=$script:connected -and $script:hasReport -and !$script:pendingUpdate
     $uiMemoryImport.IsEnabled=$canEdit
     $uiMemoryExport.IsEnabled=$canEdit
-    $uiEngineOpen.IsEnabled=$canEdit -and (Get-Companion).protocol -eq 'openai'
+    $uiEngineOpen.IsEnabled=$canEdit -and (Get-Companion).chatSource -eq 'api'
     $uiOpenAvatarStudio.IsEnabled=$script:connected
-    $uiEditAvatar.IsEnabled=$script:connected
     $uiTopicIdeas.IsEnabled=$canEdit
-    foreach($picker in $script:callPickers){
-        $picker.IsEnabled=$canEdit -and $picker.Items.Count -gt 0
-    }
+    $uiCaptionModel.IsEnabled=$canEdit -and !$script:fixedCaption -and $uiCaptionModel.Items.Count -gt 0
+    $uiAsrModel.IsEnabled=$canEdit -and $script:localAsrCall -and $uiAsrModel.Items.Count -gt 0
+    $uiSenseLanguage.IsEnabled=$canEdit -and $script:localAsrCall -and (Get-EditorValue 'asrModel') -eq 'sensevoice'
     # Never send edits made against the previous model after a queued switch.
     $canTune=$canEdit -and $uiRvcModel.Items.Count -gt 0 -and
         !$script:queuedPreferences.Contains('rvcModel') -and !$script:queuedPreferences.Contains('rvcIndex')
@@ -367,6 +369,8 @@ function Set-Available {
     $uiRefreshRvcText.Text=if($script:pendingUpdate -and $script:pendingName -eq 'refreshRvc'){'刷新中…'}else{'刷新列表'}
     foreach($box in $script:timeInputs){
         $box.IsEnabled=$canEdit -and $script:timeRanges.ContainsKey($box.Tag) -and
+            ($box.Tag -ne 'asrPauseMs' -or $script:localAsrCall) -and
+            ($box.Tag -notlike 'sight*' -or $script:subscriptionCall -or $script:localAsrCall) -and
             ($box.Tag -notlike 'topic*' -or [bool]$uiTopicsEnabled.IsChecked)
     }
     $uiBrowse.IsEnabled=$canEdit -and $script:stats.proactive -and $script:stats.webMode -eq 'auto'
@@ -374,7 +378,7 @@ function Set-Available {
     $uiQQVoiceCaption.IsEnabled=$canEdit -and [bool]$script:stats.qqVoice
     $uiQQVoiceLanguages.IsEnabled=$canEdit -and !$script:pendingUpdate
     $uiQQVoicePicker.IsEnabled=$uiQQVoiceLanguages.IsEnabled -and ($uiQQVoicePicker.Items.Count -gt 1 -or ($uiQQVoicePicker.Items.Count -and !$uiQQVoicePicker.SelectedItem))
-    $uiQQVoiceImport.IsEnabled=$uiVoiceImport.IsEnabled
+    $uiQQVoiceImport.IsEnabled=$script:connected -and $script:hasReport -and !$script:pendingUpdate
     $uiUsageTab.IsEnabled=$script:connected
     $uiGoLinks.IsEnabled=$script:connected
     $uiReconnect.IsEnabled=$script:state -notin @('loading','connecting') -and !$script:pendingUpdate
@@ -476,6 +480,7 @@ function Send-Preference([string]$name,$value){
         'browsePreference' {$script:stats.browsePreference}
         default {$script:stats[$name]}
     }
+    if($name -in @('sightActive','sightIdle')){$old=[double]$old}
     if($old -eq $value){return}
     try{
         $script:pendingName=$name
@@ -554,8 +559,8 @@ function Set-Display($title,$detail){
     }elseif($phase -in @('qr','refresh','pair','chooseBot')){'待绑定'}elseif($phase -in @('loading','connecting','retry')){'连接中'}else{'需处理'}
     $uiDot.Fill=if($script:connected){'#16AD7B'}elseif($phase -in @('qr','refresh','pair','chooseBot','loading','connecting','retry')){'#C6832B'}else{'#D04A5A'}
     $uiGreeting.Text=switch($phase){
-        'local' {'靠窗的位置，给你留着呢。'}
-        'online' {if($script:stats.waiting){'还等着你接话呢。'}else{'靠窗的位置，给你留着呢。'}}
+        'local' {Get-CompanionGreeting (Get-Companion)}
+        'online' {if($script:stats.waiting){'还等着你接话呢。'}else{Get-CompanionGreeting (Get-Companion)}}
         'answered' {if($script:stats.temporary){'这回只带了近期对话。'}else{'回好啦。还有什么新鲜事？'}}
         'thinking' {'等一下，让我想想。'}
         'searching' {'我去翻翻最近的消息。'}
@@ -713,8 +718,12 @@ function Format-CallSeconds([int]$seconds){
     return "$seconds 秒"
 }
 function Get-EditorValue([string]$name){
+    if($name -eq 'captionModel' -and $script:fixedCaption){return 'auto'}
     if($script:queuedPreferences.Contains($name)){return $script:queuedPreferences[$name]}
     if($script:pendingUpdate -and $script:pendingName -eq $name){return $script:pendingValue}
+    if($name -eq 'asrModel' -and !$script:stats[$name]){return 'sensevoice'}
+    if($name -eq 'senseLanguage' -and !$script:stats[$name]){return 'zh'}
+    if($name -eq 'asrPauseMs' -and $null -eq $script:stats[$name]){return 600}
     return $script:stats[$name]
 }
 function Save-CallNumber($box){
@@ -734,13 +743,22 @@ function Save-CallNumber($box){
         $text=$text.Replace('−','-').Replace('－','-').Replace('＋','+')
     }
     if($text -cmatch '^[+-]?[0-9０-９]+$'){$text=$text.Normalize([Text.NormalizationForm]::FormKC)}
-    $value=0
-    if($text -cnotmatch $digits -or ![int]::TryParse($text,[ref]$value) -or
-       $value -lt $range.min -or $value -gt $range.max){
+    if($range.decimals -eq 1){
+        $text=$text.Normalize([Text.NormalizationForm]::FormKC)
+        $value=[double]0
+        $old=[double]$old
+        $valid=$text -cmatch '^[0-9]+(?:\.[0-9])?$' -and
+            [double]::TryParse($text,[Globalization.NumberStyles]::AllowDecimalPoint,[Globalization.CultureInfo]::InvariantCulture,[ref]$value)
+    }else{
+        $value=0
+        $valid=$text -cmatch $digits -and [int]::TryParse($text,[ref]$value)
+    }
+    if(!$valid -or $value -lt $range.min -or $value -gt $range.max){
         $box.Text=[string]$old
         $unit=if($range.unit){$range.unit}elseif($key -in @('callMinutes','inviteMinutes')){'分钟'}else{'秒'}
         $label=[Windows.Automation.AutomationProperties]::GetName($box)
-        Show-Feedback "「$label」请填 $($range.min) 到 $($range.max) 的整数，已保留 $old $unit" $true
+        $rule=if($range.decimals -eq 1){'，最多一位小数'}else{' 的整数'}
+        Show-Feedback "「$label」请填 $($range.min) 到 $($range.max)$rule，已保留 $old $unit" $true
         return
     }
     $box.Text=[string]$value
@@ -794,22 +812,16 @@ function Set-CallChoices($menu){
             $range=$menu.ranges.$key
             if($null -eq $range.min -or $null -eq $range.max){continue}
             $script:timeRanges[$key]=$range
-            [Windows.Automation.AutomationProperties]::SetHelpText($box,"$($range.min)–$($range.max)")
+            $help="$($range.min)–$($range.max)"
+            if($key -like 'sight*'){$help="$($uiSightScope.Text) $help 秒"}
+            [Windows.Automation.AutomationProperties]::SetHelpText($box,$help)
         }
         $uiCaptionModel.Items.Clear()
         foreach($entry in $menu.captionModels){
             Add-CallChoice $uiCaptionModel $entry.id $entry.name $entry.hint
         }
-        $script:voiceClips=@{}
-        foreach($picker in $script:ttsPickers){
-            $picker.Items.Clear()
-            foreach($clip in $menu.voices){
-                if($clip.id -cnotmatch '^[a-z][a-z0-9_-]{0,30}$' -or $clip.sha256 -notmatch '^[0-9a-f]{64}$'){continue}
-                if($clip.language -and $picker.Tag -ne ('tts'+$clip.language)){continue}
-                $script:voiceClips[$clip.id]=$clip
-                Add-CallChoice $picker $clip.id $clip.name
-            }
-        }
+        Set-AsrChoices
+        Set-CallVoiceCatalog $menu.voices
     }finally{$script:updatingPickers=$false}
     if($script:hasReport){Sync-CallOptions}
     Set-Available
@@ -876,13 +888,15 @@ function Sync-CallOptions([bool]$rvcOnly=$false){
     $camera=if($uiCameraOn.IsChecked){'手机默认开前摄'}elseif($uiCameraInvite.IsChecked){'仅视频邀请开前摄'}else{'手机默认关镜头'}
     $record=if($uiRecordVideo.IsChecked){'自动录视频'}elseif($uiRecordAudio.IsChecked){'自动录音'}else{'不自动录制'}
     $uiLiveDefaults.Text="$camera   ·   $record"
-    $native=Get-NativeName $s.voiceChoice
+    $native=if($script:subscriptionCall){'GPT-Live 订阅'}else{Get-NativeName $s.voiceChoice}
     Sync-NativePicker
-    $zh=if($uiTtsZh.SelectedItem){$uiTtsZh.SelectedItem.Content}else{'未配置'}
-    $ja=if($uiTtsJa.SelectedItem){$uiTtsJa.SelectedItem.Content}else{'未配置'}
+    $zh=Get-CallVoiceName 'ttsZh'
+    $ja=Get-CallVoiceName 'ttsJa'
+    if(!$zh){$zh='未配置'}
+    if(!$ja){$ja='未配置'}
     Sync-QQVoicePicker
     Update-QQVoiceHint
-    $uiLiveVoices.Text="中文  $zh   ·   日语  $ja   ·   原生  $native"
+    $uiLiveVoices.Text=if($script:localAsrCall){"本地识别 + $script:localAsrLabel   ·   中文  $zh   ·   日语  $ja"}else{"中文  $zh   ·   日语  $ja   ·   原生  $native"}
     $uiTopicHint.Text=if($uiTopicsEnabled.IsChecked){'不开镜头也能接着聊，你没接话时她会慢下来。'}else{'默认关闭。通话中可随时打开。'}
     $uiLivePacing.Text=if(!$uiTopicsEnabled.IsChecked){'默认关闭，通话中可随时打开'}else{
         $gap=if($s.topicCooldown){"说完冷却 $(Format-CallSeconds $s.topicCooldown)"}else{'说完不额外等待'}
@@ -895,8 +909,8 @@ function Stop-VoiceSample {
         $script:sample=$null
     }
     Stop-LocalTrial
-    foreach($glyph in @($uiPreviewGlyph,$uiGlyphZh,$uiGlyphJa,$uiCenterGlyph)){$glyph.Data='M2 1 L12 7 L2 13 Z'}
-    foreach($label in @($uiPreviewText,$uiListenZh,$uiListenJa,$uiCenterListenText)){$label.Text='试听'}
+    foreach($glyph in @($uiPreviewGlyph,$uiCenterGlyph)){$glyph.Data='M2 1 L12 7 L2 13 Z'}
+    $uiPreviewText.Text='试听'
     $script:sampleKind=''
     $uiCenterListenText.Text=Get-SampleLabel
     Update-NativeTrial
@@ -915,9 +929,7 @@ function Invoke-VoiceSample([string]$kind) {
         $clip=$script:voiceClips[$script:sampleChoice]
         $path=$clip.file
         if(!$path -or [IO.Path]::GetFileName($path) -cne ($clip.id+'.wav') -or
-           (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $clip.sha256){throw 'Reference changed'}
-        $glyph=if($kind -eq 'ttsZh'){$uiGlyphZh}else{$uiGlyphJa}
-        $label=if($kind -eq 'ttsZh'){$uiListenZh}else{$uiListenJa}
+           (Get-PanelSha256 $path) -ne $clip.sha256){throw 'Reference changed'}
         $recording=Get-Item -LiteralPath $path -ErrorAction Stop
         # The reference clips use both 24 kHz and 48 kHz PCM.
         $reader=[IO.BinaryReader]::new([IO.File]::OpenRead($path))
@@ -933,10 +945,8 @@ function Invoke-VoiceSample([string]$kind) {
         }
         $script:sample.Play()
         $script:sampleUntil=[datetime]::UtcNow.AddSeconds(0.15+$recording.Length/$byteRate)
-        $glyph.Data='M2 1 H14 V13 H2 Z'
-        $label.Text='停止'
-        $uiCenterGlyph.Data=$glyph.Data
-        $uiCenterListenText.Text=$label.Text
+        $uiCenterGlyph.Data='M2 1 H14 V13 H2 Z'
+        $uiCenterListenText.Text='停止'
     }catch{
         Stop-VoiceSample
         Show-Feedback '无法播放本地示例，请检查试听文件和声音输出。' $true
@@ -1086,8 +1096,6 @@ function Receive-PhoneSettings($item){
 function Update-LiveButtons {
     Update-PhoneEditor
     $preview=$script:hasReport -and !$script:pendingUpdate -and $script:callPhase -notin @('connecting','active')
-    $uiSampleZh.IsEnabled=$preview -and $null -ne $uiTtsZh.SelectedItem
-    $uiSampleJa.IsEnabled=$preview -and $null -ne $uiTtsJa.SelectedItem
     if(($script:sample -or $script:audition) -and !$preview){Stop-VoiceSample}
     $busy=$script:callPhase -in @('opening','ready','connecting','active')
     $uiQQVoiceTrial.IsEnabled=$preview -and !$busy -and $script:connected -and $script:stats.qqVoiceReady -and $script:stats.qqVoiceId
@@ -1101,14 +1109,14 @@ function Update-LiveButtons {
     }
     if($script:stats.callAvailable -eq $false -and $script:hasReport){
         foreach($button in @($uiDesktopVoice,$uiDesktopVideo,$uiLiveStart)){$button.IsEnabled=$false}
-        if(!$busy){$uiLiveHint.Text='通话需要 OpenAI 密钥。可以在「伙伴管理」中单独填写，聊天模型保持不变。'}
+        if(!$busy){$uiLiveHint.Text='在「伙伴管理 → 模型与密钥」设置通话模型后即可拨号。'}
     }
     if($script:phoneAction){$uiLiveStart.IsEnabled=$false}
     $uiLiveStart.ToolTip=if($script:phoneAction -in @('test','cancel')){'正在检测固定隧道'}elseif($script:phoneMenu.mode -eq 'fixed'){'用固定域名生成一次性通话码'}else{'生成一次性通话码，用手机相机扫码接听'}
     $uiLiveEnd.Visibility=if($busy){'Visible'}else{'Collapsed'}
     $uiLiveEnd.Content=if($script:callPhase -in @('connecting','active')){'挂断电话'}elseif($script:callDesktop){'取消通话'}else{'取消邀请'}
     Update-NativeControls
-    Sync-CallCenter $busy
+    Sync-CallCenter $busy $preview
 }
 function Update-InviteClock {
     if($script:callPhase -ne 'ready' -or !$script:inviteUntil){return}
@@ -1132,8 +1140,10 @@ function Update-LiveView([string]$phase,$rows=$null,[bool]$desktop=$false,[bool]
     if($phase -in @('opening','idle')){$script:callDelivery='';$script:launchFailed=$false}
     $uiLiveQr.Source=$null
     $uiLiveQr.Visibility='Collapsed'
-    $uiLivePicture.Visibility='Visible'
-    $uiLiveArtHint.Text='通话形象'
+    if(!$script:centerPreview){
+        $uiLivePicture.Visibility='Visible'
+        $uiLiveArtHint.Text='通话形象'
+    }
     $uiLiveFoot.Text='请保持电脑唤醒'
     $uiLiveBadge.Text=if(!$busy){'电脑与手机'}elseif(!$desktop){'手机通话'}elseif($video){'电脑视频'}else{'电脑语音'}
     $uiLiveTitle.Text=switch($phase){
@@ -1153,7 +1163,7 @@ function Update-LiveView([string]$phase,$rows=$null,[bool]$desktop=$false,[bool]
             elseif($video){'选好通话模式，点「开始视频通话」。请允许浏览器使用麦克风和摄像头。'}
             else{'选好通话模式，点「开始语音通话」。请允许浏览器使用麦克风，接通后也能打开镜头。'}
         }
-        'connecting' {'正在建立实时语音连接。接通后就可以说话了。'}
+        'connecting' {if($script:localAsrCall){'正在准备本地识别和配音。接通后就可以说话了。'}else{'正在建立实时语音连接。接通后就可以说话了。'}}
         'active' {if($desktop){'切到后台仍在通话。可在浏览器中关闭镜头、停止共享或挂断。'}else{"可在手机上开关镜头、静音、看字幕或挂断。`n切到后台仍在通话，手机系统可能暂停镜头或录制。"}}
         'expired' {if($desktop){'通话页已过期，请重新选择语音或视频通话。'}else{'这次的链接和二维码已过期，可以重新生成。'}}
         'ended' {if($desktop -and $script:launchFailed){'请检查 Windows 的默认浏览器设置，然后重新拨打。'}else{'想再聊一会儿，选语音或视频通话就好。手机也可以扫码接听。'}}
@@ -1371,7 +1381,7 @@ function Receive-State($item) {
         elseif($script:pendingName -eq 'cameraMode'){Show-Feedback '镜头设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -eq 'autoRecord'){Show-Feedback '录制设置已保存，下次打开通话邀请时生效'}
         elseif($script:pendingName -in $script:rvcStatNames){Show-Feedback '变声设置已保存，下次新建通话时生效'}
-        elseif($script:pendingName -in @('callMinutes','inviteMinutes','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','callSound','captionModel','ttsZh','ttsJa')){Show-Feedback '通话设置已保存，下次拨打时生效'}
+        elseif($script:pendingName -in @('callMinutes','inviteMinutes','sightActive','sightIdle','topicsEnabled','topicIdeas','topicQuiet','topicInterval','topicCooldown','callSound','captionModel','asrModel','asrPauseMs','senseLanguage','ttsZh','ttsJa')){Show-Feedback '通话设置已保存，下次拨打时生效'}
         else{Show-Feedback '设置已保存，下一条消息生效'}
         $script:pendingName=''
         $script:pendingValue=$null
@@ -1419,9 +1429,14 @@ function Receive-State($item) {
             if($item.temporary){Set-Display '已回复 · 临时缩短上下文' '这次只带了近期对话，旧原文仍保存在本机。发 /上下文 查看详情。'}
             else{Set-Display '已回复 · 在线' '发 /上下文 查看用量，发 /摘要 查看整理过的旧对话。'}
         }
-        'apiError' {Set-Display '模型请求未完成' ("请检查网络或 API 账单。状态码 "+$item.http+"（0 表示未取得响应）。")}
+        'apiError' {
+            if($item.subscription -eq 'quota'){Set-Display '订阅额度暂时用完' '请稍后再试，或在「伙伴管理」里切换聊天接口。'}
+            elseif($item.subscription -eq 'model'){Set-Display '订阅模型暂不可用' '到「伙伴管理 → 模型与密钥」刷新模型，换一个或选「跟随 Codex」。'}
+            elseif($item.subscription){Set-Display '订阅请求未完成' '请在「伙伴管理 → 模型与密钥」检查 Codex 登录状态和网络。'}
+            else{Set-Display '模型请求未完成' ("请检查网络或 API 账单。状态码 "+$item.http+"（0 表示未取得响应）。")}
+        }
         'sendError' {Set-Display 'QQ 回复失败' '请尝试发送 /状态 检查连接。若仍然失败，请重新连接。'}
-        'noKey' {Set-Display '还没有配置密钥' '打电话只需配置 OpenAI 密钥，无需绑定 QQ。聊天也可以选本地模型或兼容接口。'}
+        'noKey' {Set-Display '选择连接方式' '可使用 ChatGPT 订阅或 API。打电话无需绑定 QQ，聊天也可以选本地模型。'}
         'invalidProfile' {
             if($script:bookFault){Set-Display '无法读取伙伴配置' '请切回原来的 Windows 账户。为了保留原数据，已暂停所有连接和保存。'}
             else{Set-Display '伙伴配置有误' '请在「伙伴管理」检查模型、地址和人格设置。'}
@@ -1447,7 +1462,12 @@ function Receive-State($item) {
         Send-BiliAction 'login'
     }
     # Apply a local launch choice once through the normal preference path.
-    if($phase -in @('online','local') -and $script:voiceOnce -and $script:activeId -eq 'astra'){
+    if($phase -in @('online','local') -and $initialCompanionId -and $script:activeId -ceq $initialCompanionId -and
+        $script:voiceOnce -cmatch '^ttsZh:([a-z][a-z0-9_-]{0,30})$'){
+        $requestedVoice=$Matches[1]
+        $script:voiceOnce=$null
+        if($requestedVoice -cin $script:ttsChoices.ttsZh.Tag){Send-Preference 'ttsZh' $requestedVoice}
+    }elseif($phase -in @('online','local') -and $script:voiceOnce -and $script:activeId -eq 'astra'){
         $requestedVoice=$script:voiceOnce
         $script:voiceOnce=$null
         if($requestedVoice -cin $script:nativeChoices.Tag -and $requestedVoice -cmatch '^[a-z]+$'){Send-Preference 'voiceChoice' $requestedVoice}
@@ -1471,8 +1491,10 @@ function Clear-BridgeDisplay {
     Clear-NativeEditor
    $script:updatingPickers=$true
    try{
-       $script:voiceClips=@{}
-       foreach($picker in $script:callPickers){$picker.Items.Clear()}
+       Set-CallVoiceCatalog @()
+       $uiCaptionModel.Items.Clear()
+       $uiAsrModel.Items.Clear()
+       $uiSenseLanguage.SelectedIndex=-1
        $uiQQVoicePicker.Items.Clear()
        $uiQQVoiceEmpty.Visibility='Visible'
    }finally{$script:updatingPickers=$false}
@@ -1535,6 +1557,8 @@ function New-BridgeProcess([string]$exe){
   $config.StandardOutputEncoding=$utf8
   $config.CreateNoWindow=$true
   $config.EnvironmentVariables.Remove('OPENAI_API_KEY')
+  $config.EnvironmentVariables.Remove('DEEPSEEK_API_KEY')
+  $config.EnvironmentVariables.Remove('CODEX_API_KEY')
   $config.EnvironmentVariables['ASTRA_QQ_LOCAL']=$localRoot
   $config.EnvironmentVariables.Remove('ASTRA_FFMPEG')
   $ffmpeg=Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -1610,19 +1634,17 @@ $uiPhoneClear.Add_Click({
         Send-PhoneSettings 'clear'
     }
 })
-foreach($button in @($uiOpenAvatarStudio,$uiEditAvatar)){
-    $button.Add_Click({
-        if(!$script:worker -or !$script:connected -or [datetime]::UtcNow -lt $script:avatarRequestUntil){return}
-        try{
-            $script:avatarRequestUntil=[datetime]::UtcNow.AddSeconds(12)
-            $script:worker.StandardInput.WriteLine('{"type":"avatarStudio"}')
-            $script:worker.StandardInput.Flush()
-        }catch{
-            $script:avatarRequestUntil=[datetime]::MinValue
-            Show-Feedback '请等这位伙伴上线后再打开形象设置' $true
-        }
-    })
-}
+$uiOpenAvatarStudio.Add_Click({
+    if(!$script:worker -or !$script:connected -or [datetime]::UtcNow -lt $script:avatarRequestUntil){return}
+    try{
+        $script:avatarRequestUntil=[datetime]::UtcNow.AddSeconds(12)
+        $script:worker.StandardInput.WriteLine('{"type":"avatarStudio"}')
+        $script:worker.StandardInput.Flush()
+    }catch{
+        $script:avatarRequestUntil=[datetime]::MinValue
+        Show-Feedback '请等这位伙伴上线后再打开形象设置' $true
+    }
+})
 $uiBackToCall.Add_Click({Show-View 'Live'})
 $uiJumpToRvc.Add_Click({Show-CallSection $uiRvcSection})
 $uiRefreshRvc.Add_Click({Request-RvcRefresh})
@@ -1672,7 +1694,7 @@ foreach($picker in $script:allCallPickers){
     $picker.Add_SelectionChanged({
         param($sender,$e)
         if($script:updatingPickers -or !$script:hasReport -or !$sender.IsEnabled -or $null -eq $sender.SelectedItem){return}
-        if($sender -ne $uiCaptionModel){Stop-VoiceSample}
+        if($sender -in $script:rvcPickers){Stop-VoiceSample}
         Send-Preference $sender.Tag $sender.SelectedItem.Tag
         if($script:queuedPreferences.Contains($sender.Tag)){Set-Available}
     })
@@ -1688,8 +1710,6 @@ $uiCameraOff.Add_Click({Send-Preference 'cameraMode' 'off'})
 $uiRecordOff.Add_Click({Send-Preference 'autoRecord' 'off'})
 $uiRecordAudio.Add_Click({Send-Preference 'autoRecord' 'audio'})
 $uiRecordVideo.Add_Click({Send-Preference 'autoRecord' 'video'})
-$uiSampleZh.Add_Click({Invoke-VoiceSample 'ttsZh'})
-$uiSampleJa.Add_Click({Invoke-VoiceSample 'ttsJa'})
 $uiHelp.Add_Click({if($script:tab -eq 'Help'){Show-View $script:back}else{Show-View 'Help'}})
 $uiBack.Add_Click({Show-View $script:back})
 $uiGoLinks.Add_Click({Show-View 'Usage';$uiViewport.UpdateLayout();$uiSourceCard.BringIntoView();$uiViewport.ScrollToBottom()})
@@ -1781,7 +1801,7 @@ $uiRepair.Add_Click({Request-Rebind})
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'call-center.ps1'))))
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'native-voice.ps1'))))
 Read-CompanionBook
-Select-InitialCompanion
+Select-InitialCompanion $initialCompanionId
 Fit-WorkArea
 Show-View 'Home'
 Set-Available

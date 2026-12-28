@@ -508,7 +508,7 @@ function liveCues(ideas=false){
   const sent=[];
   let seq=0;
   const channel=()=>({readyState:'open',send:text=>sent.push(JSON.parse(text))});
-  const context={camEpoch:0,sharing:false,videoSource:'',hybrid:false,liveLocal:false,selection:'native',converted:false,
+  const context={camEpoch:0,sharing:false,videoSource:'',subscription:false,localAsr:false,hybrid:false,liveLocal:false,selection:'native',converted:false,
     window:{AstraTopics:opts=>({...opts,ideas})},canChat:()=>true,newControl:()=>++seq,
     events:channel(),performance:{now:()=>100},liveCue:null};
   context.camTrack={readyState:'live',muted:false};

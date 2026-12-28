@@ -2,6 +2,8 @@ import {webcrypto,randomBytes} from 'node:crypto';
 import {sensitive,restorable} from '../memory/memory.mjs';
 import {speechGate} from './live-interruption.mjs';
 import {sessionBudget,topicPolicy} from './call-options.mjs';
+import {maxPcm} from './local-asr.mjs';
+import {setTimeout as wait} from 'node:timers/promises';
 const {subtle}=webcrypto;
 const enc=new TextEncoder();
 const curve={name:'ECDH',namedCurve:'P-256'};
@@ -13,7 +15,8 @@ const validText=(s,max)=>typeof s==='string'&&s.trim().length>0&&s.length<=max&&
 const validTurn=t=>validText(t?.user,1300)&&validText(t?.assistant,1050)&&restorable(t,'call');
 
 // Fresh WebCrypto keys per call. The tunnel relays encrypted captions, local
-// voice and the occasional requested still. Microphone/video tracks use WebRTC.
+// voice and the occasional requested still. The optional offline recognizer
+// receives separately authenticated microphone segments over this channel.
 export async function exchange(peer){
   if(typeof peer!=='string'||!/^[a-zA-Z0-9+/]{87}=$/.test(peer))throw new Error('invalid public key');
   const theirs=await subtle.importKey('raw',Buffer.from(peer,'base64'),curve,false,[]);
@@ -25,6 +28,14 @@ export async function exchange(peer){
       const iv=randomBytes(12);
       const box=await subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(tag)},aes,enc.encode(JSON.stringify(payload)));
       return {iv:iv.toString('base64'),box:Buffer.from(box).toString('base64')};
+    },
+    async openAudio(packet,tag){
+      if(typeof packet?.iv!=='string'||packet.iv.length!==16||typeof packet.box!=='string'||
+         packet.box.length>4*Math.ceil((maxPcm+16)/3))return null;
+      const iv=Buffer.from(packet.iv,'base64');
+      if(iv.length!==12)return null;
+      const pcm=Buffer.from(await subtle.decrypt({name:'AES-GCM',iv,additionalData:enc.encode(tag)},aes,Buffer.from(packet.box,'base64')));
+      return pcm.length>=3200&&pcm.length<=maxPcm&&pcm.length%2===0?pcm:null;
     },
     async openImage(packet,tag){
       if(typeof packet?.iv!=='string'||packet.iv.length!==16||typeof packet.box!=='string'||packet.box.length>220000)return null;
@@ -79,13 +90,13 @@ export function mandarinLine(text){
 }
 
 export function conversation({voice,delegate,signal,language='ja',remember=false,settleMs=620,frameMs=2400,waitMs=9500,now=Date.now,
-  duration,topics=topicPolicy({},duration),topicContext}){
+  duration,topics=topicPolicy({},duration),topicContext,sight,faces}){
   if(!['ja','zh'].includes(language))throw new Error('unsupported language');
   const chinese=language==='zh';
   const history=[],seen=new Set(),feed=voiceFeed(waitMs),gate=speechGate(language);
   const {publish,poll}=feed;
   let begun=false,ended=false;
-  let timer,turn,revision=0,fragments=[],committedEnd=-1,latestEnd=-1;
+  let timer,turn,revision=0,fragments=[],utterance=0,committedEnd=-1,latestEnd=-1;
   let camera=0,screen=false,highest=0,frameJob,capture,staged,received=0,windowAt=Date.now(),turns=0;
   // Only the phone can offer a quiet moment. Never pair an unsolicited line
   // with a fabricated user turn or reuse its camera frame for a real question.
@@ -127,8 +138,8 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       if(ended||revision!==rev||fragments.length)return;
       const zh=chinese?'喂，听得见吗？我在呢。':'喂？……呵呵，等你呢。';
       staged={id:id(),greeting:true,line:chinese?zh:'もしもし。……ふふ、待ってたよ。'};
-      publish({type:'speak',id:staged.id,end:-1,zh,...audio});
-    }).catch(()=>{if(!ended&&revision===rev)publish({type:'error',kind:'voice'});});
+      publish({type:'speak',id:staged.id,end:-1,zh,...audio,...(faces?{aux:false}:{})});
+    }).catch(()=>{if(!ended&&revision===rev)failTurn('voice');});
   }
   function listen(e){
     if(ended||typeof e.delta!=='string'||!e.delta||!Number.isFinite(e.start_ms)||
@@ -150,10 +161,15 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       e.end_ms-capture.end<=1400&&e.start_ms-latestEnd<900);
     discard(samePhrase);
     latestEnd=Math.max(latestEnd,e.end_ms);
+    // Local recognition sends whole phrases. A pause may cancel an answer
+    // without committing the question. Keep its caption until shift().
+    if(sight&&!fragments.length)utterance++;
     fragments.push({at:e.start_ms,text:e.delta.slice(0,1500)});fragments=fragments.slice(-240);
+    sight?.speech('user',e.delta);
     const recent=words();
     if(capture&&(!validText(recent,1300)||recent.startsWith('/')))clearFrame();
-    if(feed.type!=='listening'&&!frameJob)publish({type:'listening',heard:recent.slice(-110),end:latestEnd});
+    if(sight)publish({type:'listening',utterance,heard:recent.slice(-1300).toWellFormed(),delta:e.delta,end:latestEnd});
+    else if(feed.type!=='listening'&&!frameJob)publish({type:'listening',heard:recent.slice(-110),end:latestEnd});
     if(begun)plan();
   }
   function words(){
@@ -183,9 +199,32 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
     });
     return snap.promise;
   }
+  // Subscription vision already owns snapshot cadence, image encryption and
+  // source invalidation. A local answer only gets the description, never a
+  // second screenshot. Allow the browser to react to a newly confirmed phrase.
+  async function visual(job,asked){
+    if(!camera)return {frame:null};
+    if(!sight)return {frame:await requestFrame()};
+    const version=camera;
+    if(asked)await wait(380,undefined,{signal:job.signal});
+    for(let i=0;i<48&&sight.pending&&camera===version;i++)await wait(100,undefined,{signal:job.signal});
+    if(camera!==version||!sight.visible||sight.version!==version)return {};
+    return {subscriptionView:sight.pending?'':sight.scene};
+  }
   function shift(){
     clearFrame();
     committedEnd=Math.max(committedEnd,latestEnd);fragments=[];
+  }
+  function failTurn(kind){
+    // No playback acknowledgement will arrive. Release the draft now so a
+    // short answer is not mistaken for an interruption of an ongoing reply.
+    discard();shift();gate.clear();resetQuiet();
+    publish({type:'error',kind});
+    const failed=feed.version;
+    timer=setTimeout(()=>{
+      if(!ended&&feed.version===failed&&feed.type==='error')publish({type:'idle'});
+    },4500);
+    timer.unref?.();
   }
   function dropTopic(){
     if(!topic)return;
@@ -213,19 +252,21 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
     const slot=topic={id:d.id,timer:setTimeout(dropTopic,14000)};
     const alive=()=>!ended&&topic===slot&&highest===d.version&&!job.signal.aborted;
     void (async()=>{
-      const frame=audioOnly?null:await requestFrame();
-      if(!alive()||(!audioOnly&&!frame))return;
+      const view=audioOnly?{frame:null}:await visual(job,false);
+      if(!alive()||(!audioOnly&&!view.frame&&!view.subscriptionView))return;
       clearFrame();
       const result=await delegate({proactive:true,hybrid:true,language,history:history.slice(-6),scene,unanswered:streak>0,
-        audioOnly,topicIdeas:topics.ideas===true,topicContext:scene?undefined:topicContext,previousTopic,frame,screen,signal:job.signal,alive});
+        audioOnly,topicIdeas:topics.ideas===true,topicContext:scene?undefined:topicContext,previousTopic,...view,screen,signal:job.signal,alive});
       if(!alive()||!validText(result?.out,100)||result.searchQuery)return;
       const line=chinese?mandarinLine(result.out):result.ja;
       if(!validText(line,95)||!(chinese?/[\p{L}\p{N}]/u:/[ぁ-んァ-ヿ]/u).test(line))return;
       const zh=chinese?line:result.out.trim();
       if(recentRemarks.some(r=>r.zh===zh||r.line===line.trim())||streak&&/[?？]/u.test(line+zh))return;
+      const clip=id();
+      faces?.decide('output',line.trim(),clip,job.signal);
       const sound=await voice.speak(line.trim(),result.tone,job.signal);
       if(!alive())return;
-      staged={id:id(),line:line.trim(),topic:slot.id,zh,started:false};
+      staged={id:clip,line:line.trim(),topic:slot.id,zh,started:false};
       publish({type:'speak',id:staged.id,topic:slot.id,end:latestEnd,zh,...sound,...faceTone(result.tone)});
     })().catch(()=>{}).finally(()=>{
       // Poor visibility, a deliberate pass and a failed optional lookup are
@@ -241,29 +282,39 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
     const job=turn=new AbortController();
     const alive=()=>!ended&&revision===rev&&!job.signal.aborted;
     if(Date.now()-windowAt>60000){windowAt=Date.now();received=0;}
-    if(++received>14||++turns>maxTurns){shift();publish({type:'error',kind:'pace'});return;}
+    if(++received>14||++turns>maxTurns){failTurn('pace');return;}
     let stage='thinking';
     try{
       const safe=validText(question,1300)&&!question.startsWith('/');
-      const frame=safe&&camera?await requestFrame():null;
+      if(safe)faces?.decide('input',question,'',job.signal);
+      const view=safe&&camera?await visual(job,true):{frame:null};
       if(!alive())return;
       publish({type:stage});
-      const result=safe?await delegate({question,history:history.slice(-6),hybrid:true,language,signal:job.signal,frame,screen:!!frame&&screen,
+      const result=safe?await delegate({question,history:history.slice(-6),hybrid:true,language,signal:job.signal,...view,screen:!!(view.frame||view.subscriptionView)&&screen,
         ...(unanswered?{opener:unanswered}:{}),alive}):{ja:'その話は、ここだけの秘密にしておこう。',out:'这件事，就当作我们之间的秘密吧。',tone:'soft'};
       if(!alive())return;
       const line=chinese?result?.out:result?.ja;
       if(!validText(line,110)||!(chinese?/[\p{L}\p{N}]/u:/[ぁ-んァ-ヿ]/u).test(line)||
-         !validText(result?.out,240))throw new Error('bad reply');
+         !validText(result?.out,240)){failTurn('reply-format');return;}
       stage='voice';publish({type:'rendering'});
       const spoken=chinese?mandarinLine(line):line.trim();
+      const clip=id();
+      faces?.decide('output',spoken,clip,job.signal);
       const sound=await voice.speak(spoken,result.tone,job.signal);
       if(!alive())return;
       const zh=chinese?spoken:result.out.trim();
-      staged={id:id(),line:spoken,pair:safe?{user:question,assistant:zh}:null,started:false};
+      staged={id:clip,line:spoken,pair:safe?{user:question,assistant:zh}:null,started:false};
       publish({type:'speak',id:staged.id,end:latestEnd,zh,...sound,...faceTone(result.tone)});
-    }catch{
+    }catch(error){
       if(!alive())return;
-      shift();publish({type:'error',kind:stage});
+      if(stage==='voice'){failTurn('voice');return;}
+      if(error?.code==='call_format'){failTurn('reply-format');return;}
+      if(sight&&['login','quota','model','timeout','missing','unsupported','context'].includes(error?.subscription)){
+        failTurn('subscription-'+error.subscription);return;
+      }
+      const apiIssue=error?.name==='TimeoutError'?'timeout':error?.http>=500?'service':
+        ({400:'request',401:'access',402:'balance',403:'access',404:'model',408:'timeout',422:'request',429:error?.quota?'balance':'rate'})[error?.http];
+      failTurn(sight&&apiIssue?'api-'+apiIssue:stage);
     }
   }
   function control(d){
@@ -273,6 +324,7 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       if(!topic||topic.id!==d.id||d.version!==highest)return false;
       dropTopic();return true;
     }
+    if(d.action==='camera'&&sight&&(d.version>=1000000||!sight.setView(d)))return false;
     if(d.action==='camera'&&highest>0&&d.version===highest&&d.on===!!camera)return screen===(d.on&&d.screen===true);
     if(d.action==='camera'&&Number.isSafeInteger(d.version)&&d.version>highest&&d.version<1000000&&typeof d.on==='boolean'){
       dropTopic();resetQuiet();
@@ -283,6 +335,7 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
     }
     if(!staged||d.id!==staged.id)return false;
     if(d.action==='began'){
+      faces?.cancel('input');
       if(topic){
         clearTimeout(topic.timer);
         topic.timer=setTimeout(dropTopic,30000);
@@ -291,6 +344,7 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       staged.started=true;return true;
     }
     if(d.action==='played'||d.action==='skipped'){
+      faces?.cancel('output');
       resetQuiet();
       if(topic){
         if(staged.started&&d.action==='played'){
@@ -305,12 +359,13 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
         }
         clearTimeout(topic.timer);topic=null;
       }else if(d.action==='played'&&staged.pair)unanswered='';
-      if(d.action==='played'&&staged.pair&&validTurn(staged.pair)){
+      if(d.action==='played'&&(!sight||staged.started)&&staged.pair&&validTurn(staged.pair)){
         history.push(staged.pair);
         if(!remember&&history.length>6)history.shift();
       }
       if(!staged.greeting)shift();
       if(d.action==='played')gate.rememberVoice(staged.line);
+      if(sight&&staged.started&&d.action==='played'&&!staged.greeting)sight.speech('assistant',staged.line);
       staged=null;turn=null;
       const follow=gate.atBoundary();
       if(follow)acceptSpeech(follow);

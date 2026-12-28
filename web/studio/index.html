@@ -46,7 +46,9 @@
     <div class="workspace">
       <section class="choice">
         <div>
-          <div class="eyebrow"><span>我的形象</span><span id="badge" hidden>使用中</span></div>
+          <div class="eyebrow"><span>我的形象</span><span id="badge" hidden>使用中</span>
+            <button id="whaleInfo" class="text" hidden>来源与许可</button>
+          </div>
           <label for="models" class="modelName"><select id="models" aria-label="选择形象" disabled><option>载入中</option></select><svg><use href="#arr"/></svg></label>
         </div>
         <button id="import" class="secondary" disabled><svg><use href="#add"/></svg>导入模型</button>
@@ -103,9 +105,17 @@
           </section>
         </div>
       </section>
-      <p class="foot">设置保存在本机。保存后，下一通电脑或手机通话将使用所选形象。</p>
+      <p class="foot" id="scope">设置保存在本机。保存后，下一通电脑或手机通话将使用所选形象。</p>
     </div>
   </main>
+  <dialog id="whaleCredit" aria-labelledby="whaleTitle"><form method="dialog">
+    <h2 id="whaleTitle">蓝鲸女仆 · DeepSeek 娘</h2>
+    <p>原角色「溟月」由 <a href="https://space.bilibili.com/4456176" target="_blank" rel="noreferrer">上善无形</a> 设计，女仆造型由 <a href="https://space.bilibili.com/4168597" target="_blank" rel="noreferrer">ZipZipPipe</a> 二次设计。</p>
+    <p>模型由 <a href="https://github.com/Sonata1015/aigirls-live2d-cnmodels/tree/56cfa05797a4a439d534031e1a4fbc7a56d37493/characters/deepseek" target="_blank" rel="noreferrer">Sonata1015</a> 制作。DragonBot 在本地打包原始贴图与绑定，转换表情数据，加入通话口型和摆尾控制。</p>
+    <p>本形象为非官方同人作品。美术按 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noreferrer">CC BY-NC-SA 4.0</a> 分享。限非商业使用，分享时请保留署名、来源、许可和改动说明，并以相同许可分享改编作品。</p>
+    <p class="small">渲染器 <a href="https://github.com/Misakago/langcore-live2d-studio/tree/eb433788158fd100ab014bb8f872af3085455424" target="_blank" rel="noreferrer">LangCore Live2D Studio</a> · AGPL-3.0-only</p>
+    <div class="buttons"><button class="primary">关闭</button></div>
+  </form></dialog>
   <dialog id="ruleDialog" aria-labelledby="ruleTitle">
     <form id="ruleForm" autocomplete="off">
       <h2 id="ruleTitle"></h2>
@@ -127,7 +137,7 @@
         <label class="field" for="ruleTarget">触发时使用</label>
         <select id="ruleTarget" required></select>
       </div>
-      <p class="small" id="rulePrivacy">开启「随对话做表情」后，名称和条件会随转写交给 OpenAI Decisions 判断。请勿填写隐私信息。</p>
+      <p class="small" id="rulePrivacy">开启「随对话做表情」后，名称和条件会随对话发给当前通话使用的 DeepSeek 或 OpenAI Decisions。请勿填写隐私信息。</p>
       <p id="ruleError" role="alert" hidden></p>
       <div class="buttons">
         <button type="button" class="text" id="deleteCue">删除</button>

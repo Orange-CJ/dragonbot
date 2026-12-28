@@ -4,6 +4,62 @@ import {spawnSync} from 'node:child_process';
 import {projectRoot} from '../../src/paths.mjs';
 import {nativeMenu} from '../../src/calls/native-voice.mjs';
 
+test('call center owns local voice and avatar controls and shares its catalog with QQ',
+  {skip:process.platform!=='win32'},()=>{
+    const test=String.raw`
+$ErrorActionPreference='Stop'
+$menu='${JSON.stringify(nativeMenu({},[]))}'|ConvertFrom-Json
+. ([ScriptBlock]::Create([IO.File]::ReadAllText((Resolve-Path -LiteralPath 'tests/support/native-panel.ps1').Path)))
+foreach($name in 'VoiceSettings','TtsJa','TtsZh','VoiceImport','EditAvatar'){
+    if($window.FindName($name)){throw "duplicate control $name"}
+}
+if(!$uiOpenAvatarStudio -or !$uiNativeSettings -or !$uiRvcSection){throw 'missing controls'}
+function Open-VoiceEditor([string]$id){$script:edited=$id}
+function Invoke-VoiceSample([string]$kind){$script:sampled=$kind}
+$script:tab='Live'
+$script:speechEngines=@{zh=$true;ja=$true}
+$script:stats.ttsZh='yun'
+$script:stats.ttsJa='iro'
+$script:stats.qqVoiceLanguage='ja'
+Set-CallVoiceCatalog @(
+    @{id='iro';name='Iro';language='ja';sha256=('a'*64)}
+    @{id='yun';name='Yun';language='zh';sha256=('b'*64)}
+    @{id='both';name='Both';sha256=('c'*64)}
+    @{id='broken';name='Bad';sha256=''}
+)
+Invoke-Button $uiSoundJa
+Sync-QQVoicePicker
+if(($uiCenterVoice.Items.Tag -join ',') -ne 'iro,both' -or $uiCenterVoice.SelectedValue -ne 'iro'){throw 'Japanese'}
+if($uiQQVoicePicker.SelectedValue -ne '@call' -or $uiQQVoicePicker.SelectedItem.Content -notmatch 'Iro'){throw 'QQ follow'}
+Invoke-Button $uiCenterListen
+Invoke-Button $uiCenterImport
+if($script:sampled -ne 'ttsJa' -or $script:edited -ne 'iro'){throw 'preview/editor target'}
+$uiCenterVoice.SelectedValue='both'
+Sync-QQVoicePicker
+if($script:stats.ttsJa -ne 'both' -or $uiQQVoicePicker.SelectedItem.Content -notmatch 'Both'){throw 'voice change'}
+$uiQQVoicePicker.SelectedValue='iro'
+Invoke-Button $uiSoundZh
+Sync-QQVoicePicker
+if(($uiCenterVoice.Items.Tag -join ',') -ne 'yun,both' -or $uiCenterVoice.SelectedValue -ne 'yun' -or
+    $script:stats.ttsJa -ne 'both' -or $uiQQVoicePicker.SelectedValue -ne 'iro'){throw 'independent choices'}
+$script:callPhase='active'
+Update-LiveButtons
+if($uiCenterListen.IsEnabled -or $uiCenterTrial.IsEnabled){throw 'preview during call'}
+$script:callPhase='idle'
+Set-CallVoiceCatalog @()
+Update-LiveButtons
+if($uiCenterVoice.Items.Count -or $uiCenterListen.IsEnabled -or $uiCenterVoice.IsEnabled -or !$uiCenterImport.IsEnabled){throw 'empty catalog'}
+Invoke-Button $uiCenterImport
+if($script:edited){throw 'stale voice'}
+$window.Close()
+Write-Output 'catalog-ok'
+`;
+    const r=spawnSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-STA','-Command',test],
+      {cwd:projectRoot,windowsHide:true,timeout:25000,encoding:'utf8'});
+    assert.equal(r.status,0,r.stderr);
+    assert.match(r.stdout,/catalog-ok/);
+  });
+
 test('Windows native controls issue only deliberate requests, gate new clips and discard stale audio',
   {skip:process.platform!=='win32'},()=>{
     const menu=nativeMenu({},[{key:'silver',name:'银月',group:'本机预设'}]);

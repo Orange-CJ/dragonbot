@@ -1,5 +1,8 @@
-import {companion,defaultModel,modelId,officialEndpoint,parseCompanion} from '../companion.mjs';
+import {companion,defaultModel,modelId,officialEndpoint,parseCompanion,deepseekEndpoint,deepseekModels,flash} from '../companion.mjs';
 import {roughText} from '../memory/context.mjs';
+import {AsyncLocalStorage} from 'node:async_hooks';
+import {subscriptionText} from '../subscription/text.mjs';
+import {subscriptionBudget} from '../subscription/options.mjs';
 
 function headers(secret){
   if(secret&&(typeof secret!=='string'||!/^[\x21-\x7e]{1,4096}$/.test(secret)))throw Error('credential');
@@ -83,22 +86,64 @@ function localCount(payload){
   const images=portableInput(payload.input).flatMap(m=>Array.isArray(m.content)?m.content:[]).filter(c=>c.type==='input_image').length;
   return {input_tokens:Math.ceil(roughText(text)*1.12)+images*1600};
 }
-export function createProvider(profile,customKey='',fetcher=(...args)=>fetch(...args)){
-  const {protocol,model,endpoint}=profile,official=protocol==='openai',chat=protocol==='chat';
-  const standard=official&&model===defaultModel;
+// A provider is chosen for each job before building any HTTP headers. A
+// concurrent chat request must never inherit the call's model or credentials.
+function roleFor(profile,payload){
+  const name=payload.text?.format?.name;
+  if(profile.localAsr&&name==='astra_phone_reply')
+    return {role:'voice',source:profile.callSource,model:profile.voiceModel,effort:profile.voiceEffort};
+  if(callScope.getStore()!==undefined||name==='live_caption'||name==='describe_frame'||name==='avatar_reaction'){
+    const source=profile.auxSource||'api';
+    if(source==='subscription')
+      return {role:'aux',source,model:profile.subscriptionCallModel,effort:profile.subscriptionCallEffort};
+    return {role:'aux',source,model:profile.auxModel||(profile.protocol==='openai'?profile.model:defaultModel),
+      effort:profile.apiCallEffort??companion.apiCallEffort};
+  }
+  const source=profile.chatSource||'api';
+  return {role:'chat',source,model:source==='subscription'?profile.subscriptionChatModel:profile.model,
+    effort:source==='subscription'?profile.subscriptionChatEffort:profile.apiChatEffort};
+}
+function deepseekBody(payload,model,effort){
+  // Pro treats a developer message as user input. Retain the original
+  // instruction boundary for both models, and omit OpenAI-only cache fields.
+  const input=portableInput(payload.input).map(m=>m.role==='developer'?{...m,role:'system'}:m);
+  if(input.some(m=>Array.isArray(m.content)&&m.content.some(c=>c.type==='input_image')))model=flash;
+  const body={model,input,reasoning:{effort:effort||'none'},stream:false};
+  if(payload.text?.format)body.text={format:payload.text.format};
+  if(payload.max_output_tokens)body.max_output_tokens=payload.max_output_tokens;
+  return body;
+}
+export function createProvider(profile,customKey='',fetcher=(...args)=>fetch(...args),catalog,deepseekKey=''){
+  const subscribed=profile.chatSource==='subscription';
+  const override=subscribed?subscriptionBudget(profile,catalog).override:0;
+  if(subscribed&&!profile.localAsr&&profile.auxSource==='subscription'&&!profile.subscriptionCallModel&&
+    !profile.subscriptionChatModel&&!override&&profile.subscriptionChatEffort==='low'&&profile.subscriptionCallEffort==='low')
+    return subscriptionProvider;
+  // The optional custom adapter can learn that it needs a schema fallback.
+  // That choice must never downgrade the official APIs sharing this worker.
   let simple=false;
-  return async function request(openAIKey,payload,{count=false,timeout=85000,signal}={}){
-    // Provider credentials are never interchangeable, even when one is blank.
+  return async function request(openAIKey,payload,options={}){
+    const {count=false,timeout=85000,signal}=options;
+    const {role,source,model,effort}=roleFor(profile,payload);
+    if(source==='subscription')return subscriptionProvider('',payload,options,model,effort,role==='chat'?override:0);
+    const official=source==='api',deep=source==='deepseek',custom=source==='custom';
+    if(!official&&!deep&&!custom)throw Error('provider');
+    if(official&&role==='chat'&&profile.callSource!=='api'&&!openAIKey)
+      throw Object.assign(Error('missing chat key'),{missingChatKey:true});
+    const chat=custom&&profile.customProtocol==='chat';
     if(!official&&count)return localCount(payload);
     if(!official&&payload.tools?.length)throw Error('unsupported search provider');
+    if(deep&&(!deepseekKey||/^sk-(proj|svcacct|admin)-/.test(deepseekKey)))throw Error('credential');
+    const standard=official&&model===defaultModel;
     const path=chat?'/chat/completions':'/responses'+(count?'/input_tokens':'');
-    const url=(official?officialEndpoint:endpoint)+path;
+    const url=(official?officialEndpoint:deep?deepseekEndpoint:profile.customEndpoint)+path;
     const opts={method:'POST',redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(timeout)]):AbortSignal.timeout(timeout),
-      headers:headers(official?openAIKey:customKey)};
+      headers:headers(official?openAIKey:deep?deepseekKey:customKey)};
     const format=payload.text?.format;
     const send=async minimal=>{
       let body;
-      if(standard||official&&model==='gpt-6-luna'&&payload.model===model&&format?.name==='live_caption')
+      if(deep)body=deepseekBody(payload,model,effort);
+      else if(standard||official&&model==='gpt-6-luna'&&payload.model===model&&format?.name==='live_caption')
         body={model,...(count?{}:{store:false}),reasoning:{effort:'low'},...payload};
       else{
         const {prompt_cache_options,reasoning,model:ignored,...rest}=payload;
@@ -115,10 +160,16 @@ export function createProvider(profile,customKey='',fetcher=(...args)=>fetch(...
           }
         }
       }
+      // Explicit captions use a dedicated OpenAI transport. Other assistant
+      // tasks keep their existing route, even alongside a simultaneous QQ turn.
+      if(official){
+        if(role==='voice'||role==='aux'&&profile.auxModel)body.model=model;
+        if(effort)body.reasoning={...body.reasoning,effort};
+      }
       const resp=await fetcher(url,{...opts,body:JSON.stringify(body)});
       if(!resp.ok){
         const error=(await readJson(resp).catch(()=>null))?.error;
-        if(!official&&!minimal&&format?.schema&&[400,422].includes(resp.status)&&
+        if(!official&&!deep&&!minimal&&format?.schema&&[400,422].includes(resp.status)&&
            (!error||/response_format|text\.format|json[_ ]?schema|structured output|unsupported.*format/i.test(
              [error.code,error.param,error.message,error].join(' ')))){
           const result=await send(true);simple=true;return result;
@@ -139,13 +190,23 @@ export function createProvider(profile,customKey='',fetcher=(...args)=>fetch(...
       }
       return result;
     };
-    return send(simple);
+    return send(custom&&simple);
   };
 }
+export function subscriptionProvider(_key,payload,options={},model='',effort='low',window=0){
+  // The API request body can contain a paid model ID. Never use it as a
+  // subscription preference, even when both connections are configured.
+  return options.count?Promise.resolve(localCount(payload)):subscriptionText(payload,{...options,model,effort,window});
+}
+// Scope the task, not the connection. The reply and the visual description
+// can use different services even in the same call.
+const callScope=new AsyncLocalStorage();
+export const inSubscriptionCall=()=>callScope.getStore()!==undefined&&companion.auxSource==='subscription';
+export const forCall=fn=>(...args)=>callScope.run('call',()=>fn(...args));
 let transport;
-export function configureProvider(customKey){
+export function configureProvider(customKey,catalog,deepseekKey){
   if(transport)throw Error('provider already configured');
-  transport=createProvider(companion,customKey);
+  transport=createProvider(companion,customKey,undefined,catalog,deepseekKey);
 }
 export function request(...args){
   return (transport??createProvider(companion))(...args);
@@ -157,9 +218,10 @@ export function chatCandidate(id){
     !/-(?:audio|codex|image|healthcare|realtime|search|transcribe|tts|deep-research|20\d\d-\d\d-\d\d)(?:-|$)/i.test(id);
 }
 export async function listModels(settings,credential,fetcher=fetch){
-  const profile=parseCompanion({...settings,model:defaultModel});
+  const deep=settings.protocol==='deepseek';
+  const profile=parseCompanion({...settings,model:deep?flash:defaultModel});
   const official=profile.protocol==='openai';
-  if(official&&!credential)throw Error('credential');
+  if((official||deep)&&!credential||deep&&/^sk-(proj|svcacct|admin)-/.test(credential))throw Error('credential');
   const ids=new Set(),cursors=new Set(),signal=AbortSignal.timeout(12000);
   let query='';
   for(;;){
@@ -168,6 +230,7 @@ export async function listModels(settings,credential,fetcher=fetch){
     const {data,has_more,last_id}=await readJson(resp);
     if(!Array.isArray(data))throw Error('models');
     for(const m of data)if(modelId(m?.id))ids.add(m.id);
+    if(deep)return deepseekModels.filter(id=>ids.has(id));
     if(!official)return [...ids].sort().slice(0,1500);
     if(has_more!==true)break;
     if(!modelId(last_id)||cursors.has(last_id)||cursors.size>=20)throw Error('models');

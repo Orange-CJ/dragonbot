@@ -1,7 +1,7 @@
 import {existsSync,lstatSync,readFileSync,readdirSync,statfsSync} from 'node:fs';
 import {delimiter,dirname,join,resolve} from 'node:path';
-import {readVoicePaths,referenceFor} from '../../src/calls/voice-paths.mjs';
-import {projectRoot,silverDragon} from '../../src/paths.mjs';
+import {breezeHome,hasEngine,readVoicePaths,referenceFor} from '../../src/calls/voice-paths.mjs';
+import {blueWhale,projectRoot,silverDragon} from '../../src/paths.mjs';
 import {contained,download,ensureDir,matches,regular,run,save,sha256,unpack} from './files.mjs';
 
 const hub=JSON.parse(readFileSync(new URL('models.json',import.meta.url),'utf8'));
@@ -13,18 +13,28 @@ const versions={
     ['Aratako/Irodori-TTS','aeff5930839bd729b293b651b2371aa4e4c669bf','b72e0da53f24cd18fd1d1ecf930f36efd490e1db7f9c592fc326654cd3d2c70e','irodori_tts'],
     ['facebookresearch/dacvae','414c20785fc3a28373073ea8ef7a1316eeeaca6e','f8ca32de462acc6405d2b07e07f284c56ebddb79e2501b1bb3dd408ac34072b3','dacvae'],
     ['SesameAILabs/silentcipher','d46d7d0893a583d8968ab3a6626e2289faec9152','c9e47951a01cd05c8cbf1c5bd9e0b5e7990f0f7bd7ebcf6c39c00aa18bc2f18c','src/silentcipher']
+  ]},
+  breeze:{folder:'BreezeTTS-2',name:'中文 Breeze TTS 2',sources:[
+    ['breezeblue-ai/breeze-tts','a43d19e718b322e1cb3b2aa66f6d37d7945f4b21','7499519de8a5f563087032134958c5772ff7f58e9be7da7b9415f37200051c7b',['breeze_infer','models','configs']]
   ]}
+};
+const modelRepos={
+  zh:['openbmb/VoxCPM2'],
+  ja:['Aratako/Irodori-TTS-v5-Small','Aratako/Semantic-DACVAE-Japanese-32dim','Sony/SilentCipher'],
+  breeze:['BreezeBlue/Breeze-TTS-2']
 };
 const uvHash='6f6a56ca3972fb9cee588969bb47ae8578c8a19e484eb3cb6bea3aeaca8f4646';
 const uvVersion='0.14.0',pythonVersion='3.12.14';
 
 export function modelFiles(home,lang){
   if(!Object.hasOwn(versions,lang))throw Error('未知语音语言');
-  const records=hub.filter(item=>(item.repo==='openbmb/VoxCPM2')===(lang==='zh'));
+  const records=hub.filter(item=>modelRepos[lang].includes(item.repo));
+  if(records.length!==modelRepos[lang].length)throw Error('语音模型清单不完整');
   return records.flatMap(({repo,revision,files})=>{
     const id=repo==='Sony/SilentCipher'?repo.toLowerCase():repo;
     const dir=join(home,'cache','hf','hub','models--'+id.replace('/','--'));
-    const folder=lang==='zh'?join(home,'models','VoxCPM2'):join(dir,'snapshots',revision);
+    const folder=lang==='zh'?join(home,'models','VoxCPM2'):
+      lang==='breeze'?join(home,versions.breeze.folder,'models','Breeze-TTS-2'):join(dir,'snapshots',revision);
     return files.map(item=>({
       url:'https://huggingface.co/'+repo+'/resolve/'+revision+'/'+item.file,
       file:contained(folder,item.file),size:item.bytes,hash:item.sha256,
@@ -68,6 +78,10 @@ async function sources(spec,project,cache){
       if(!name.startsWith(prefix))return false;
       const rel=name.slice(prefix.length);
       if(rel==='LICENSE')return join(project,'licenses',base+'.txt');
+      if(base==='breeze-tts'){
+        if(!subtree.some(dir=>rel.startsWith(dir+'/'))||!/\.(?:py|json)$/.test(rel))return false;
+        return contained(join(project,'engine'),rel);
+      }
       if(!rel.startsWith(subtree+'/'))return false;
       // Auxiliary inference packages are pure Python. Keep them next to
       // irodori_tts, so neither Git nor a global editable install is needed.
@@ -83,20 +97,45 @@ function environment(home){
   return {...env,UV_PYTHON_INSTALL_DIR:join(home,'python'),UV_CACHE_DIR:join(home,'cache','uv'),
     UV_NO_CONFIG:'1',UV_PYTHON_NO_REGISTRY:'1',UV_HTTP_TIMEOUT:'240',UV_SYSTEM_CERTS:'true',
     HF_HOME:join(home,'cache','hf'),HF_HUB_OFFLINE:'1',TRANSFORMERS_OFFLINE:'1',HF_HUB_DISABLE_TELEMETRY:'1',
+    GRADIO_ANALYTICS_ENABLED:'False',DO_NOT_TRACK:'1',
     NUMBA_CACHE_DIR:join(home,'cache','numba'),MPLCONFIGDIR:join(home,'cache','mpl'),PYTHONUTF8:'1'};
 }
 function verifyPython(exe,env,project,lang){
+  const imports={
+    zh:['from voxcpm import VoxCPM','import voxcpm.model.voxcpm2'],
+    ja:['from irodori_tts.inference_runtime import InferenceRuntime','from dacvae import DACVAE','import silentcipher'],
+    breeze:[
+      'if not torch.cuda.is_bf16_supported(): raise RuntimeError("Breeze TTS 2 requires BF16 support.")',
+      'from breeze_infer.runtime import load_runtime, set_all_seeds, update_generation_config_for_breeze',
+      'from breeze_infer import templates',
+      'from models.fast_streaming import FastBreezeStreamingRuntime, FastStreamingConfig',
+      'from qwen_tts import Qwen3TTSTokenizer'
+    ]
+  };
   const probe=[
     'import sys, os, torch, torchaudio, soundfile, numpy',
     'if not torch.cuda.is_available(): raise RuntimeError("CUDA unavailable. Check the NVIDIA driver for CUDA 13.")',
     'torch.zeros(1, device="cuda").add_(1).cpu()',
     'sys.path.insert(0, sys.argv[1])',
-    ...(lang==='zh'?['from voxcpm import VoxCPM','import voxcpm.model.voxcpm2']:
-      ['from irodori_tts.inference_runtime import InferenceRuntime','from dacvae import DACVAE','import silentcipher']),
+    ...imports[lang],
     'print("  PyTorch",torch.__version__,"·",torch.cuda.get_device_name(0))'
   ].join('\n');
-  run(exe,['-I','-B','-X','utf8','-W','ignore:invalid escape sequence:SyntaxWarning','-c',probe,lang==='zh'?join(project,'src'):project],
-    {env,cwd:project,label:'语音模块或 CUDA 检查，请确认 NVIDIA 驱动支持 CUDA 13'});
+  const modules=lang==='zh'?join(project,'src'):lang==='breeze'?join(project,'engine'):project;
+  // The tokenizer imports optional SoX and flash-attn paths we don't use.
+  // Show the device on success, keep the Python traceback on failure.
+  const output=run(exe,['-I','-B','-X','utf8','-W','ignore:invalid escape sequence:SyntaxWarning','-c',probe,modules],
+    {env,cwd:project,quiet:lang==='breeze',label:'语音模块或 CUDA 检查，请确认 NVIDIA 驱动支持 CUDA 13'+(lang==='breeze'?' 且显卡支持 BF16':'')});
+  if(output)console.log('  '+output.split(/\r?\n/).at(-1).trim());
+}
+
+// Both Mandarin engines share the same recording. A pre-existing local
+// reference with this ID takes precedence and must not be rewritten.
+export function chineseVoiceStatus(paths){
+  if(paths.referenceVoices?.some(v=>v.id==='whale'))return '已保留自定义参考音';
+  const voice=referenceFor('whale',paths);
+  if(!voice?.bundled||voice.language!=='zh'||voice.sha256!==blueWhale.sha256)
+    throw Error('内置声线「大肥鱼」校验失败，请从完整源码恢复 '+blueWhale.asset);
+  return '默认声线「大肥鱼」仅用于中文';
 }
 
 export async function installTts(local,lang){
@@ -106,8 +145,11 @@ export async function installTts(local,lang){
   if(lang==='ja'&&!paths.referenceSha256&&
       !await matches(join(projectRoot,silverDragon.asset),silverDragon.sha256,silverDragon.size))
     throw Error('内置声线「银龙」校验失败，请从完整源码恢复 '+silverDragon.asset);
+  if(lang!=='ja'&&!paths.referenceVoices?.some(v=>v.id==='whale')&&
+      !await matches(join(projectRoot,blueWhale.asset),blueWhale.sha256,blueWhale.size))
+    throw Error('内置声线「大肥鱼」校验失败，请从完整源码恢复 '+blueWhale.asset);
   function complete(status){
-    if(lang!=='ja')return status;
+    if(lang!=='ja')return status+'，'+chineseVoiceStatus(paths);
     const voice=referenceFor('iro',paths);
     if(!voice)throw Error('日语引擎已安装，但默认参考音不可用。请检查参考文件和 local/config.json。');
     return status+(voice.sha256===silverDragon.sha256?'，默认声线「银龙」仅用于日语':'，已保留自定义参考音');
@@ -118,11 +160,20 @@ export async function installTts(local,lang){
   const requirements=join(import.meta.dirname,'requirements-'+lang+'.txt');
   const identity=sha256(JSON.stringify(spec)+pythonVersion+uvVersion+readFileSync(requirements,'utf8').replaceAll('\r',''));
   const managed=regular(marker)&&readFileSync(marker,'utf8')===identity;
+  if(lang==='breeze'){
+    // Playback prefers an explicit location, then the portable environment,
+    // then an existing per-user installation. Don't shadow a working one.
+    const chosen=breezeHome(paths);
+    if((!managed||chosen.toLowerCase()!==project.toLowerCase())&&hasEngine('breeze',paths))
+      return complete('已复用现有 Breeze TTS 2，保留原环境');
+    if(paths.breezeHome&&chosen.toLowerCase()!==project.toLowerCase())
+      throw Error('已配置的 Breeze TTS 2 目录不完整，未覆盖。请检查 local/config.json 的 breezeHome，或选 B 重新连接。');
+  }
   // Respect a pre-existing, possibly hand-tuned environment. In particular
   // never install into or run code from a configured third-party directory.
   if(resolve(home).toLowerCase()!==resolve(local,'tts').toLowerCase()||
      (!managed&&existsSync(project)&&readdirSync(project).length)){
-    if(!regular(exe)||!existsSync(join(project,spec.sources[0][3],'__init__.py')))
+    if(lang==='breeze'||!regular(exe)||!existsSync(join(project,spec.sources[0][3],'__init__.py')))
       throw Error('检测到自定义或未完成的语音环境，已保留。请检查 local/config.json 的 ttsHome 和 '+spec.folder);
     console.log('  复用现有目录，只核对模型文件，不修改 Python 环境。');
     await weights(home,lang,true);
@@ -135,7 +186,8 @@ export async function installTts(local,lang){
   const cache=join(local,'downloads');
   const space=statfsSync(home);
   const missing=modelFiles(home,lang).filter(item=>!existsSync(item.file)).reduce((sum,item)=>sum+item.size,0);
-  if(space.bavail*space.bsize<missing+(existsSync(exe)?0:8e9))throw Error('磁盘空间不足，请为首套 TTS 预留至少 15 GB');
+  if(space.bavail*space.bsize<missing+(existsSync(exe)?0:8e9))
+    throw Error('磁盘空间不足，建议为这套 TTS 预留 '+(lang==='breeze'?20:15)+' GB');
   ensureDir(project);
   save(marker,identity);
   const env=environment(home);
@@ -153,5 +205,6 @@ export async function installTts(local,lang){
   console.log('  检查显卡和推理模块，随后准备模型权重');
   verifyPython(exe,env,project,lang);
   await weights(home,lang);
+  if(lang==='breeze'&&!hasEngine('breeze',paths))throw Error('Breeze TTS 2 安装不完整，请重试');
   return complete('依赖、CUDA 和权重校验通过');
 }

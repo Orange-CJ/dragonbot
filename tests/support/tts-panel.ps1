@@ -78,5 +78,48 @@ $uiVoiceEditSave.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Pri
 $edit=$script:worker.StandardInput.ToString()|ConvertFrom-Json
 if($edit.operation -ne 'update' -or $edit.ttsModels.zh -ne 'voxcpm' -or $edit.ttsModels.ja -ne 'irodori' -or
     $edit.PSObject.Properties['refText']){throw 'stale transcript'}
+
+# A language can have multiple installed engines. The selected voice, not
+# general language availability, determines trial readiness and the label.
+function Get-EditorValue([string]$key){return $script:stats[$key]}
+$script:hasReport=$true
+$script:state='online'
+$script:stats=@{callAvailable=$true;callSound='zh';ttsZh='u123';ttsJa='u123';asrModel='sensevoice'}
+$script:speechEngines.asr=$true
+$script:localAsrLabel='DeepSeek'
+$script:localAsrCall=$true
+$clip | Add-Member -NotePropertyName sha256 -NotePropertyValue ('a'*64)
+Set-CallVoiceCatalog @($clip)
+Sync-CallCenter $false $true
+if($uiCenterTrial.IsEnabled -or $uiCenterHint.Text -notmatch '未安装 Breeze TTS 2'){throw 'missing selected engine'}
+if($uiAsrSettings.Visibility -ne 'Visible' -or $uiSenseLanguageRow.Visibility -ne 'Visible'){throw 'missing SenseVoice settings'}
+$script:stats.callSound='native'
+Sync-CallCenter $false $true
+if($uiCenterVoice.Tag -ne 'ttsJa' -or !$uiCenterTrial.IsEnabled -or $uiCenterDescription.Text -notmatch 'DeepSeek.*VoxCPM 2'){throw 'Japanese fallback'}
+$script:speechEngines.models.breeze=$true
+Sync-CallCenter $false $true
+if($uiCenterVoice.Tag -ne 'ttsZh' -or !$uiCenterTrial.IsEnabled -or $uiCenterDescription.Text -notmatch 'DeepSeek.*Breeze TTS 2'){throw 'local speech model'}
+$script:stats.asrModel='qwen3-asr-0.6b-int8'
+Sync-CallCenter $false $true
+if($uiCenterHint.Text -notmatch '选 4 安装 Qwen3-ASR'){throw 'missing Qwen ASR installation hint'}
+$script:speechEngines.asr=$false
+$script:speechEngines.qwenAsr=$true
+Sync-CallCenter $false $true
+if($uiCenterHint.Text -match '安装' -or $uiCenterDescription.Text -notmatch 'Qwen3-ASR.*DeepSeek.*Breeze TTS 2'){throw 'wrong ASR availability'}
+if($uiAsrSettings.Visibility -ne 'Visible' -or $uiSenseLanguageRow.Visibility -ne 'Collapsed'){throw 'Qwen language or pause controls'}
+$script:localAsrCall=$false
+$script:subscriptionCall=$true
+$script:stats.callSound='zh'
+Sync-CallCenter $false $true
+if($uiCenterDescription.Text -notmatch '订阅.*Breeze TTS 2' -or !$uiCenterTrial.IsEnabled){throw 'subscription dubbing'}
+if($uiAsrSettings.Visibility -ne 'Collapsed'){throw 'local ASR controls in realtime subscription'}
+$script:stats.callSound='native'
+Sync-CallCenter $false $true
+if($uiCenterTrialBar.Visibility -ne 'Collapsed' -or $uiCenterDescription.Text -ne 'GPT-Live 订阅'){throw 'native subscription'}
+$script:subscriptionCall=$false
+$script:stats.callSound='ja'
+Sync-CallCenter $false $true
+if($uiCenterDescription.Text -notmatch '日语配音.*VoxCPM 2' -or !$uiCenterTrial.IsEnabled){throw 'API dubbing'}
+if($uiAsrSettings.Visibility -ne 'Collapsed'){throw 'local ASR controls in realtime API'}
 $window.Close()
 Write-Output 'tts-ui-ok'

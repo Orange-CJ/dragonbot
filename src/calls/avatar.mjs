@@ -1,4 +1,4 @@
-import {createHash,randomBytes} from 'node:crypto';
+import {randomBytes} from 'node:crypto';
 import {lstatSync,readFileSync,existsSync,mkdirSync,writeFileSync,renameSync,unlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {localRoot} from '../paths.mjs';
@@ -11,21 +11,32 @@ import {digest,maxBundle,title} from './avatar-package.mjs';
 export const localVersion='silver-v1';
 export const runtimeDigest='ad4ab030592355c5cd2471933d01c952584d7e83770a2c049893fc9da93271a8';
 export const modelDigest='40cad63de08e57ebabe9af2d0b1eb75437ebb03cb2433bfd8e444d92fcb4a4cb';
+export const whaleVersion='whale-v1';
+export const whaleDigest='f0e2724a568fb25cd929688c1629be20c2a17c47929a0de8fc900a2d7dac7d5a';
+const builtIns=new Map([
+  ['silver',{version:localVersion,label:'银白龙姬',size:17854899,hash:modelDigest}],
+  ['whale',{version:whaleVersion,label:'蓝鲸女仆',size:15536912,hash:whaleDigest,defaults:{
+    expressions:{happy:{kind:'expression',index:0}},
+    gestures:{tail_wag:{kind:'param',id:'ParamTailSway',value:1,pattern:'swing'}},
+    rules:{gestures:{tail_wag:{side:'both',when:'她尝到喜欢的美食，或听到好消息特别开心，忍不住摇摇尾巴。'}}}
+  }}]
+]);
 
-function checked(path,size,digest){
+function checked(path,size,hash){
   const info=lstatSync(path);
   if(!info.isFile()||info.size!==size)throw Error('avatar size');
   const bytes=readFileSync(path);
-  if(createHash('sha256').update(bytes).digest('hex')!==digest)throw Error('avatar version');
+  if(digest(bytes)!==hash)throw Error('avatar version');
   return bytes;
 }
 
-function silver(root){
+function installed(root,id){
   try{
-    const base=join(root,'avatar'),dir=join(base,localVersion);
+    const {version,size,hash}=builtIns.get(id);
+    const base=join(root,'avatar'),dir=join(base,version);
     if(!lstatSync(base).isDirectory()||!lstatSync(dir).isDirectory())return null;
     const code=checked(join(dir,'runtime.js'),166424,runtimeDigest);
-    const model=checked(join(dir,'model.bin'),17854899,modelDigest);
+    const model=checked(join(dir,'model.bin'),size,hash);
     return {code,model};
   }catch{return null;}
 }
@@ -33,13 +44,18 @@ function silver(root){
 const customId=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 const libraryName='characters.json';
 const libraryLimit=16*1024*1024;
-const defaultId='silver';
 const dataDir=root=>join(root,'avatar','characters');
 const checkedDir=path=>{if(!lstatSync(path).isDirectory())throw Error('形象目录不可用');};
-const baseModel={id:defaultId,label:'银白龙姬',kind:'langcore'};
-function hasDecisions(root){
+function preset(id,settings){
+  const {label}=builtIns.get(id);
+  return {id,label,kind:'langcore',settings:settings==null?avatarDefaults(id):profile(settings)};
+}
+export function avatarDefaults(id){
+  return profile(builtIns.get(id)?.defaults);
+}
+function hasDecisions(root,version=localVersion){
   try{
-    const dir=join(root,'avatar',localVersion);
+    const dir=join(root,'avatar',version);
     checkedDir(join(root,'avatar'));checkedDir(dir);
     const flag=join(dir,'decisions.enabled'),info=lstatSync(flag);
     return info.isFile()&&info.size<=8&&readFileSync(flag,'utf8').trim()==='on';
@@ -47,10 +63,11 @@ function hasDecisions(root){
 }
 export function avatarRuntimes(root=localRoot){
   const js='text/javascript; charset=utf-8',available=new Map();
-  try{
-    const dir=join(root,'avatar',localVersion);
+  for(const {version} of builtIns.values())try{
+    const dir=join(root,'avatar',version);
     checkedDir(join(root,'avatar'));checkedDir(dir);
     available.set('/dragon-runtime.js',{bytes:checked(join(dir,'runtime.js'),166424,runtimeDigest),type:js});
+    break;
   }catch{}
   const sdk=cubismRuntime(root);
   if(sdk){
@@ -66,26 +83,34 @@ function bounded(file,limit){
 }
 function catalog(root){
   const file=join(dataDir(root),libraryName);
-  if(!existsSync(file))return {revision:0,active:defaultId,models:[]};
+  // Only the companion that selected the whale should change on installation.
+  if(!existsSync(file))return {revision:0,active:'silver',models:[]};
   checkedDir(join(root,'avatar'));checkedDir(dataDir(root));
   const raw=JSON.parse(bounded(file,libraryLimit));
-  if(!Number.isSafeInteger(raw.revision)||!Array.isArray(raw.models)||raw.models.length>64)throw Error('形象清单损坏');
+  if(!Number.isSafeInteger(raw.revision)||!Array.isArray(raw.models)||raw.models.length>64+builtIns.size||
+    raw.models.filter(m=>!builtIns.has(m?.id)).length>64)throw Error('形象清单损坏');
   const models=raw.models.map(m=>{
-    if(m.id!==defaultId&&(!customId(m.id)||!['langcore','cubism'].includes(m.kind)))throw Error('无效形象');
-    const entry=m.id===defaultId?baseModel:{id:m.id,label:title(m.label),kind:m.kind};
-    return {...entry,settings:profile(m.settings)};
+    if(builtIns.has(m.id))return preset(m.id,m.settings);
+    if(!customId(m.id)||!['langcore','cubism'].includes(m.kind))throw Error('无效形象');
+    return {id:m.id,label:title(m.label),kind:m.kind,settings:profile(m.settings)};
   });
-  return {revision:raw.revision,active:raw.active===defaultId||customId(raw.active)?raw.active:defaultId,models};
+  return {revision:raw.revision,active:builtIns.has(raw.active)||customId(raw.active)?raw.active:'silver',models};
 }
 export function avatarLibrary(root=localRoot){
   const list=catalog(root);
-  if(silver(root)){
-    if(!list.models.some(m=>m.id===defaultId))list.models.unshift({...baseModel,settings:profile()});
-  }else list.models=list.models.filter(m=>m.id!==defaultId);
+  for(const [id,{defaults}] of builtIns){
+    if(!installed(root,id)){
+      list.models=list.models.filter(m=>m.id!==id);
+      continue;
+    }
+    let item=list.models.find(m=>m.id===id);
+    if(!item){item=preset(id);list.models.unshift(item);}
+    if(defaults)item.defaults=avatarDefaults(id);
+  }
   return list;
 }
 export function readCharacter(root,id){
-  if(id===defaultId)return silver(root)?.model;
+  if(builtIns.has(id))return installed(root,id)?.model;
   if(!customId(id))throw Error('无效形象');
   checkedDir(join(root,'avatar'));checkedDir(dataDir(root));
   const bytes=bounded(join(dataDir(root),id+'.bin'),maxBundle);
@@ -104,14 +129,14 @@ export function saveCharacter(root,{id,label,settings,revision,activate},pending
   if(list.revision!==revision)throw Error('形象设置已在别处更新，请重新打开');
   const at=list.models.findIndex(m=>m.id===id);
   const incoming=pending&&id===pending.id&&customId(id)&&digest(pending.bytes)===id;
-  const existing=id===defaultId?baseModel:list.models[at];
+  const existing=list.models[at]??(builtIns.has(id)?preset(id):undefined);
   if(!existing&&!incoming)throw Error('请重新选择模型');
   const kind=incoming?pending.kind:existing.kind;
   if(!avatarRuntimes(root).has(kind==='cubism'?'/cubism-core.js':'/dragon-runtime.js'))throw Error('请先安装对应的渲染组件');
   if(!incoming&&!readCharacter(root,id))throw Error('形象文件不存在');
-  const entry={id,kind,label:id===defaultId?baseModel.label:title(label,existing?.label??pending?.label),settings:savedProfile(settings)};
+  const entry={id,kind,label:builtIns.get(id)?.label??title(label,existing?.label??pending?.label),settings:savedProfile(settings??existing?.settings)};
   if(at<0){
-    if(list.models.length>=64)throw Error('最多保存 64 个形象');
+    if(incoming&&list.models.filter(m=>customId(m.id)).length>=64)throw Error('最多保存 64 个自选形象');
     list.models.push(entry);
   }else list.models[at]=entry;
   if(activate===true)list.active=id;
@@ -133,7 +158,7 @@ export function loadAvatar(root=localRoot,selection=''){
   try{
     list=catalog(root);
     const picked=list.models.find(m=>m.id===(selection||list.active));
-    if(picked&&picked.id!==defaultId){
+    if(picked&&customId(picked.id)){
       const model=readCharacter(root,picked.id),decisions=hasDecisions(root);
       const scripts=avatarRuntimes(root);
       if(picked.kind==='cubism'&&scripts.has('/cubism-core.js'))
@@ -143,8 +168,10 @@ export function loadAvatar(root=localRoot,selection=''){
         return {model,decisions,custom:true,kind:'langcore',settings:picked.settings,code:scripts.get('/dragon-runtime.js').bytes};
     }
   }catch{} // A broken optional component must not prevent dialling.
-  if(selection&&selection!==defaultId)return null;
-  const builtIn=silver(root);
+  const id=selection||(builtIns.has(list?.active)?list.active:'silver');
+  if(!builtIns.has(id))return null;
+  const builtIn=installed(root,id);
   if(!builtIn)return null;
-  return {...builtIn,decisions:hasDecisions(root),settings:profile(list?.models.find(m=>m.id===defaultId)?.settings)};
+  const settings=list?.models.find(m=>m.id===id)?.settings??avatarDefaults(id);
+  return {...builtIn,id,kind:'langcore',custom:id!=='silver',decisions:hasDecisions(root,builtIns.get(id).version),settings};
 }

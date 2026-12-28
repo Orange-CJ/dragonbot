@@ -7,18 +7,35 @@ import {components,installComponent} from './setup/components.mjs';
 import {installDeps,npmRunner,pinRuntime} from './setup/npm.mjs';
 import {run} from './setup/files.mjs';
 
+// Explicit opt-in list for the default plan. A new engine must never start
+// downloading weights just because it was added to the component catalog.
+const defaults=['memory','preview','phone','ffmpeg','silver','asr','whale'];
+const withDefaults=selected=>new Map([...defaults.map(key=>[key,[]]),...selected]);
+const optional=['zh','ja','breeze','qwen-asr'];
+const numbered=[...optional,...defaults];
+const manual={r:'rvc',l:'cubism',b:'breeze',s:'silver'};
+
 const help=[
   '双击 安装环境.cmd 进入菜单，或运行 npm run setup -- 加以下参数。',
+  '  --default                基础环境、向量记忆、面板预览、手机隧道、FFmpeg、银龙、SenseVoice 和大肥鱼',
+  '                           可叠加其他选项，如 --default --ja --breeze',
   '  --basic                  仅安装基础环境',
   '  --check                  仅检查，不安装',
   '  --repair                 重新安装所选 npm 依赖',
   '  --memory --preview --phone --ffmpeg     可按需组合',
+  '  --asr                    本地识别 SenseVoice（约 240 MB）',
+  '  --qwen-asr               本地识别 Qwen3-ASR 0.6B INT8（约 987 MB）',
+  '                           两者使用 CPU，可单独安装，另选 --ja、--zh 或 --breeze 配音',
   '  --zh --ja                下载 VoxCPM 2（中日）或 Irodori（日语），可同时选',
-  '  --breeze 已有目录         连接本机 Breeze TTS 2（中文）',
+  '  --breeze [已有目录]       自动安装 Breeze TTS 2（中文），指定路径则只连接已有环境',
+  '                           --zh 和 --breeze 均可使用内置中文声线「大肥鱼」',
   '  --rvc 已有目录            连接本机 RVC',
-  '  --silver 角色目录 Studio目录    安装银龙形象',
+  '  --silver [角色目录 Studio目录]  下载银龙形象，或从已有的两个目录安装',
+  '  --whale                  下载大肥鱼形象 · 蓝鲸女仆（CC BY-NC-SA 4.0）',
   '  --cubism SDK压缩包        使用已取得授权的官方 Web 5 R6 原包',
-  '  --memory-from 目录 或 --preview-from 安装包    复用本地文件'
+  '  --memory-from 目录 或 --preview-from 安装包    复用本地文件',
+  '  --asr-from 目录            复用所选识别模型和词表，未选时默认 SenseVoice',
+  '  --qwen-asr-from 目录       从本地目录安装 Qwen3-ASR'
 ].join('\n');
 const prompts={
   breeze:['可信的 Breeze TTS 2 根目录（包含 .venv、engine 和 models）'],
@@ -32,64 +49,97 @@ export function parseArgs(args){
   if(!args.length)return {menu:true};
   if(args.length===1&&['--menu','--check','--help'].includes(args[0]))return {[args[0].slice(2)]:true};
   const selected=new Map();
-  let repair=false;
+  let repair=false,standard=false,asrFrom;
   for(let i=0;i<args.length;i++){
     const flag=args[i];
     if(flag==='--repair'){repair=true;continue;}
+    if(flag==='--default'){
+      if(standard)throw Error('--default 重复');
+      standard=true;continue;
+    }
     if(flag==='--basic'){if(args.length!==1)throw Error('--basic 需单独使用');continue;}
-    const from=['--memory-from','--preview-from'].includes(flag);
+    const from=['--memory-from','--preview-from','--asr-from','--qwen-asr-from'].includes(flag);
     const key=flag.slice(2,from?-5:undefined);
-    if(!flag.startsWith('--')||!Object.hasOwn(components,key)||selected.has(key))throw Error('安装参数未知或重复，请用 --help 查看。');
+    const duplicate=flag==='--asr-from'?asrFrom:selected.has(key);
+    if(!flag.startsWith('--')||!Object.hasOwn(components,key)||duplicate)throw Error('安装参数未知或重复，请用 --help 查看。');
     const paths=[];
-    const count=from?1:prompts[key]?.length??0;
+    const auto=numbered.includes(key)&&(args[i+1]===undefined||args[i+1].startsWith('--'));
+    const count=from?1:auto?0:prompts[key]?.length??0;
     for(let n=0;n<count;n++){
       const input=clean(args[++i]??'');
       if(!input||input.startsWith('--'))throw Error(flag+' 缺少本地路径');
       paths.push(resolve(input));
     }
-    selected.set(key,paths);
+    if(flag==='--asr-from')asrFrom=paths;
+    else selected.set(key,paths);
   }
-  return {selected,repair};
+  if(asrFrom){
+    const reuseQwen=selected.get('qwen-asr')?.length===0;
+    if(reuseQwen)selected.set('qwen-asr',asrFrom);
+    if(!reuseQwen||standard||selected.has('asr'))selected.set('asr',asrFrom);
+  }
+  return {selected:standard?withDefaults(selected):selected,repair};
 }
 
 export function menuChoice(line){
   const text=line.trim().toLowerCase();
   if(text==='q')return {cancel:true};
   if(text==='c')return {check:true};
-  if(!text||text==='0')return parseArgs(['--basic']);
-  const entries=text.split(/[\s,，、]+/).filter(Boolean);
-  const names=Object.keys(components);
-  if(!entries.length||entries.some(k=>!/^[1-9]\d*$/.test(k)||Number(k)>names.length))throw Error('请填写 1 到 '+names.length+' 的选项编号，多项用空格分隔。');
-  return {selected:new Map(entries.map(k=>[names[Number(k)-1],[]]))};
+  if(!text)return parseArgs(['--default']);
+  if(text==='0')return parseArgs(['--basic']);
+  const entries=text.split(/[\s,，、]+/).filter(Boolean).flatMap(k=>k==='1234'?[...k]:[k]);
+  const selected=new Map(),localPaths=new Set();
+  for(const k of new Set(entries)){
+    if(k==='d')continue;
+    const path=Object.hasOwn(manual,k);
+    const key=path?manual[k]:/^[1-9]\d*$/.test(k)&&numbered[Number(k)-1];
+    if(!key)throw Error('请填写菜单中的编号或字母，多项用空格分隔。');
+    if(selected.has(key))throw Error('同一组件请只选自动安装或手动接入其中一种。');
+    selected.set(key,[]);
+    if(path)localPaths.add(key);
+  }
+  if(!entries.length)throw Error('请填写选项，或直接回车。');
+  return {selected:entries.includes('d')?withDefaults(selected):selected,localPaths};
 }
 
 export async function menu(ask){
-  console.log('\n回车  安装基础环境，适合先试电脑原生通话、文字聊天');
-  console.log('  C   只检查本机环境      Q   退出\n');
-  console.log('可选组件（会同时安装基础环境）');
-  Object.values(components).forEach((name,i)=>console.log('  '+(i+1)+'   '+name));
-  console.log('\n安装 VoxCPM 2 和 Irodori 需要 NVIDIA 显卡和支持 CUDA 13 的驱动。');
+  console.log('\n回车或 D  默认安装（基础环境和第 5–11 项）');
+  const show=keys=>keys.forEach(key=>console.log('  '+String(numbered.indexOf(key)+1).padStart(2)+'  '+components[key]));
+  console.log('\n可选下载（默认跳过，输入 1234 可全选四项）');
+  show(optional);
+  console.log('\n默认组件（可按编号单独补装）');
+  show(defaults);
+  console.log('\n使用已有文件');
+  const labels={breeze:'连接已有 Breeze TTS 2 目录',silver:'从已有角色和 Studio 目录安装银龙'};
+  for(const [letter,key] of Object.entries(manual))console.log('   '+letter.toUpperCase()+'  '+(labels[key]??components[key]));
+  console.log('\n   0  只装基础环境      C  只检查      Q  退出');
+  console.log('本地识别使用 CPU。自动安装本地配音需要 NVIDIA 显卡和支持 CUDA 13 的驱动。');
   console.log('安装器不收集密钥，不绑定 QQ，不启动通话。');
+  console.log('输入 D 2 3 可在默认安装上加日语和中文配音。只填编号会安装基础环境和指定组件。');
   let plan;
   while(!plan){
-    const line=await ask('要加哪些组件？例如 1 2 3，直接回车只装基础环境 > ');
+    const line=await ask('请选择，直接回车默认安装 > ');
     if(line===null)return {cancel:true};
     try{plan=menuChoice(line);}catch(error){console.log(error.message);}
   }
   if(!plan.selected)return plan;
-  const voices=['zh','ja'].filter(k=>plan.selected.has(k));
+  const voices=['zh','ja','breeze'].filter(k=>plan.selected.has(k)&&!plan.localPaths?.has(k));
   if(voices.length){
     console.log('\n已选 '+voices.map(k=>components[k]).join('、')+'。');
-    console.log('另需下载 Python、PyTorch 等。首套建议预留 15 GB，两套共预留 25 GB。');
+    console.log('另需下载 Python、PyTorch 等。建议预留 '+(15*voices.length+(voices.includes('breeze')?5:0))+' GB。');
+    if(voices.includes('breeze')){
+      console.log('Breeze TTS 2 需要支持 BF16 的显卡。已有完整环境将优先复用。');
+      console.log('模型许可 https://huggingface.co/BreezeBlue/Breeze-TTS-2/blob/main/LICENSE');
+    }
     if(voices.includes('ja'))console.log('日语自带「银龙」声线，无需另备参考音。');
-    if(voices.includes('zh'))console.log('VoxCPM 2 可合成中文和日语，请导入有权使用的参考 WAV。');
+    if(voices.includes('zh'))console.log('VoxCPM 2 支持中文和日语。中文自带「大肥鱼」声线，无需另备参考音。');
     const confirm=await ask('确定安装以上本地语音？输入 Y 继续，回车跳过语音 > ');
     if(confirm===null)return {cancel:true};
     if(!/^y(es)?$/i.test(confirm.trim()))for(const key of voices)plan.selected.delete(key);
   }
   for(const [key,paths] of plan.selected){
-    if(!prompts[key])continue;
-    console.log('\n'+components[key]+'。可拖入文件或文件夹，直接回车跳过该项。');
+    if(!plan.localPaths?.has(key))continue;
+    console.log('\n可拖入文件或文件夹，直接回车跳过该项。');
     for(const question of prompts[key]){
       const answer=await ask(question+' > ');
       if(answer===null)return {cancel:true};
@@ -148,8 +198,8 @@ async function main(){
   for(const {name,ok,detail} of results)console.log('  '+(ok?'✓ ':'× ')+name+'  '+detail);
   if(results.some(r=>r.ok&&r.key==='ja'))
     console.log('到「通话中心」选「日语」，点「合成试听」听一句问候。已有声线选择会保留。');
-  if(results.some(r=>r.ok&&r.key==='zh'))
-    console.log('首次使用中文，请到「通话中心」选「中文」，点「编辑声线」导入有权使用的参考 WAV。');
+  if(results.some(r=>r.ok&&['zh','breeze'].includes(r.key)))
+    console.log('到「通话中心」选「中文」，点「合成试听」。内置「大肥鱼」优先使用 Breeze TTS 2，未连接时使用 VoxCPM 2。已有声线选择会保留。');
   if(results.some(r=>!r.ok)){
     console.log('部分组件未完成。可重新运行安装器，只选需要重试的项目。');
     process.exitCode=1;

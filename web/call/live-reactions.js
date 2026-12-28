@@ -3,12 +3,18 @@
 // in a cue, returned to the model, logged, or used to operate the call UI.
 (()=>{
   const input='session.input_transcript.delta',output='session.output_transcript.delta';
-  const decisionWait=350;
+  const decisionWait=350,auxWait=750;
   const expressions=['neutral','happy','tender','smug','shy','annoyed','amused','concerned','surprised'];
   const gestures=['none','tilt','look_away','lean','nod','shake'];
   const strengths={low:.48,medium:.77,high:1};
   const idOK=id=>typeof id==='string'&&id.length>0&&id.length<=160;
   const cue=(expression,gesture='none',power=.68)=>({expression,gesture,power});
+  function choice(value,allowed){
+    const {expression,gesture,intensity}=value??{};
+    if(allowed?.expression.has(expression)&&allowed.gesture.has(gesture)&&
+      typeof intensity==='string'&&Object.hasOwn(strengths,intensity))
+      return cue(expression==='rest'?'neutral':expression,gesture==='rest'?'none':gesture,strengths[intensity]);
+  }
   function unpack(event,allowed){
     const answers=event?.decision?.answers;
     if(!allowed||event?.type!=='decision.completed'||!Array.isArray(answers)||answers.length>8)return;
@@ -16,9 +22,7 @@
       const a=answers.find(x=>x?.type==='choice'&&x.name===name);
       return typeof a?.choice==='string'?a.choice:'';
     };
-    const expression=read('expression'),gesture=read('gesture'),intensity=read('intensity');
-    if(allowed.expression.has(expression)&&allowed.gesture.has(gesture)&&Object.hasOwn(strengths,intensity))
-      return cue(expression==='rest'?'neutral':expression,gesture==='rest'?'none':gesture,strengths[intensity]);
+    return choice({expression:read('expression'),gesture:read('gesture'),intensity:read('intensity')},allowed);
   }
   function local(text,hearing,tone){
     if(/难过|难受|生病|委屈|别怕|心疼|好累|糟了|つらい|苦し|悲し|心配|痛い|疲れ|lost my|hurt|exhausted/i.test(text))return cue('concerned','lean');
@@ -41,29 +45,35 @@
     const motions=gestures.concat(['tail_wag','spread_wings','bristle'].filter(id=>Array.isArray(specials)&&specials.includes(id)));
     const base={expression:new Set(expressions),gesture:new Set(motions)};
     const allowed=new Map();
-    function enable(value,ids){
+    let replyOptions,relaySource,activeClip;
+    const pendingClips=new Map(),relaySides=new Set();
+    function optionsFor(options){
+      if(!Array.isArray(options?.expression)||!Array.isArray(options?.gesture))return;
+      const keys=(name,pattern,map)=>new Set(options[name].slice(0,255).filter(k=>
+        base[name].has(k)||k==='rest'||typeof k==='string'&&pattern.test(k)&&Object.hasOwn(map??{},k)));
+      return {expression:keys('expression',/^face_[1-9]\d{0,2}$/,bindings?.expressions),
+        gesture:keys('gesture',/^move_[1-9]\d{0,2}$/,bindings?.gestures)};
+    }
+    function enable(value,ids,replyIds){
       live=value===true;
+      pendingClips.clear();relaySides.clear();relaySource=activeClip=null;
+      replyOptions=live?undefined:optionsFor(replyIds);
       allowed.clear();
       if(!live)return;
       for(const side of [input,output]){
-        if(!ids){allowed.set(side,base);continue;}
-        const options=ids[side];
-        if(!Array.isArray(options?.expression)||!Array.isArray(options?.gesture))continue;
-        const keys=(name,pattern,map)=>new Set(options[name].slice(0,255).filter(k=>
-          base[name].has(k)||k==='rest'||typeof k==='string'&&pattern.test(k)&&Object.hasOwn(map??{},k)));
-        allowed.set(side,{expression:keys('expression',/^face_[1-9]\d{0,2}$/,bindings?.expressions),
-          gesture:keys('gesture',/^move_[1-9]\d{0,2}$/,bindings?.gestures)});
+        const options=ids?optionsFor(ids[side]):base;
+        if(options)allowed.set(side,options);
       }
     }
     const sources=new Map(),early=new Map(),latest=new Map(),tails=new Map();
     const waiting=new Map(),lastLocal=new Map();
-    let live=false,serial=0,visible=null,gesture=null,lastMotion=-Infinity,lastGesture='';
+    let live=false,serial=0,visible=null,gesture=null,lastMotion=-Infinity,lastGesture='',lastReply;
     let heard=-Infinity,speaking=-Infinity,thinking=-Infinity,spokenIds=null,clipFallback=null;
     function show(value,side,origin,at){
       if(!value)return;
       if(side===input&&(spokenIds||at-speaking<240))return;
-      if(origin==='local'&&live&&allowed.has(side)){
-        const options=allowed.get(side);
+      if(origin==='local'&&(allowed.has(side)||replyOptions)){
+        const options=allowed.get(side)??replyOptions;
         value=cue(options.expression.has(value.expression)?value.expression:'neutral',
           options.gesture.has(value.gesture)?value.gesture:'none',value.power);
       }
@@ -87,6 +97,7 @@
       }
     }
     function current(source,at){
+      if(source.relay&&source!==relaySource)return false;
       const newer=latest.get(source.side);
       if(newer&&(newer.ms>source.ms||newer.ms===source.ms&&newer.order>source.order))return false;
       if(source.queued)return spokenIds?.has(source.id);
@@ -98,7 +109,7 @@
       const part=waiting.get(source);
       if(!part)return;
       waiting.delete(source);
-      if(at-source.at>=1000||!current(source,at))return;
+      if(at-source.at>=Math.max(1000,(source.wait??0)+300)||!current(source,at))return;
       const side=source.side,hearing=side===input,prev=lastLocal.get(side);
       if(latest.get(hearing?output:input)?.order>source.order)return;
       let hint=local(part.text,hearing);
@@ -115,6 +126,7 @@
     function fallbackClip(at){
       if(!clipFallback)return;
       const {start,text,tone}=clipFallback;
+      if(activeClip&&at-start<auxWait)return;
       // Time spent synthesizing the clip already counts. A delayed transcript
       // can still arrive via WebRTC after playback starts on the local channel.
       if(live&&at-start<decisionWait){
@@ -187,8 +199,16 @@
         const prefix=prev&&at-prev.at<900?prev.text:'';
         tails.set(side,{at,text:(prefix+e.delta).slice(-10)});
         if(e.delta.trim()){
+          if(replyOptions){
+            // The server uses settled speech, not each partial transcript.
+            if(!/[\p{L}\p{N}]/u.test(e.delta))return;
+            waiting.delete(relaySource);
+            src.relay=true;relaySource=src;relaySides.add(side);
+            // Subscription streams can pause briefly before a sentence ends.
+            src.wait=route==='deep'||/[。！？?!]$/u.test(e.delta.trim())?auxWait:1250;
+          }
           bounded(waiting,src,{prefix,text:e.delta.slice(-42),nod},32);
-          if(!tracked)fallback(src,at);
+          if(!tracked&&!src.relay)fallback(src,at);
         }
       }
       const held=early.get(id);
@@ -197,10 +217,55 @@
         if(at-held.at<1200&&held.side===side)accept(src,held.choice,at);
       }
     }
+    function applyReply(reply,at){
+      activeClip=null;
+      if(!reply)return fallbackClip(at);
+      clipFallback=visible=null;
+      // An earlier listening nod must not block this clip's gesture. A
+      // matching fallback, however, should finish rather than start again.
+      if(gesture?.side===output&&gesture.origin==='local'&&gesture.name===reply.gesture&&at-gesture.at<1280){
+        gesture.origin='reply';gesture.power=reply.power;
+        lastReply=gesture;
+      }else gesture=null;
+      lastMotion=lastReply?.at??-Infinity;lastGesture=lastReply?.name??'';
+      show(reply,output,'reply',at);
+      if(gesture)lastReply=gesture;
+    }
+    function auxiliary(m){
+      if(!replyOptions||!m||!['input','output'].includes(m.side))return;
+      const at=now(),reply=choice(m.reaction,replyOptions);
+      if(m.side==='output'&&idOK(m.id)){
+        // An encrypted cue can arrive either side of synthesis and decode.
+        if(m.ageMs>6000)return;
+        if(activeClip?.id===m.id){
+          if(at-activeClip.at<=2100)applyReply(reply,at);
+        }else if(!pendingClips.has(m.id))bounded(pendingClips,m.id,{reply,at:at-(m.ageMs??0)},12);
+        return;
+      }
+      // Native speech and listening use the most recent transcript only.
+      // Never revive an old reaction after the other speaker has taken over.
+      const source=relaySource,side=m.side==='input'?input:output;
+      if(m.id!==''||m.ageMs>2100||spokenIds)return;
+      // A subscription may deliver transcripts to the host only. Once this
+      // side has browser transcripts, always require a matching fresh one.
+      if(!source||at-source.at>2100){
+        if(!relaySides.has(side)&&m.ageMs<=2100)show(reply,side,'live',at);
+        return;
+      }
+      if(source.side!==side||m.ageMs>at-source.at+700)return;
+      accept(source,reply,at);
+    }
     function start(m){
       const at=now();
       thinking=-Infinity;speaking=at;clipFallback=null;
+      waiting.delete(relaySource);relaySource=activeClip=null;
       spokenIds=new Set(Array.isArray(m?.cues)?m.cues.slice(-24).filter(idOK):[]);
+      if(replyOptions&&m.aux!==false&&idOK(m.id)){
+        const pending=pendingClips.get(m.id);
+        pendingClips.delete(m.id);
+        if(pending?.reply&&at-pending.at<6000)return applyReply(pending.reply,at);
+        if(!pending)activeClip={id:m.id,at};
+      }
       let best,padding;
       for(const id of spokenIds){
         const src=sources.get(id);
@@ -223,6 +288,10 @@
     function phase(type){
       const at=now();
       if(type==='listening'){
+        // Subscription input may already have arrived over WebRTC before
+        // this playback cancellation arrives over the local voice channel.
+        pendingClips.clear();activeClip=null;
+        if(relaySource?.side===output)relaySource=null;
         spokenIds=clipFallback=null;heard=at;speaking=thinking=-Infinity;
         if(visible?.side===output)visible=null;
         if(gesture?.side===output)gesture=null;
@@ -232,12 +301,12 @@
         tails.delete(output);latest.delete(output);lastLocal.delete(output);
       }
       if(['thinking','rendering','frame'].includes(type))thinking=at;
-      if(['idle','error','stop'].includes(type)){thinking=-Infinity;spokenIds=clipFallback=null;}
+      if(['idle','error','stop'].includes(type)){thinking=-Infinity;spokenIds=clipFallback=activeClip=null;}
     }
     function sample(voiced=false){
       const at=now();
       if(voiced){speaking=at;thinking=-Infinity;}
-      for(const src of waiting.keys())if(!live||at-src.at>=decisionWait)fallback(src,at);
+      for(const src of waiting.keys())if(at-src.at>=(src.wait??(live?decisionWait:0)))fallback(src,at);
       fallbackClip(at);
       for(const [side,suffix] of tails)if(at-suffix.at>950)tails.delete(side);
       if(visible&&at-visible.at>3800)visible=null;
@@ -249,10 +318,11 @@
         gesture:gesture?.name??'none',progress:gesture?(at-gesture.at)/1280:0,strength:gesture?.power??0,
         listen,think,talking};
     }
-    return {event,start,phase,sample,enable,clear(){
+    return {event,start,phase,sample,enable,auxiliary,clear(){
       allowed.clear();sources.clear();early.clear();latest.clear();tails.clear();lastLocal.clear();waiting.clear();
+      pendingClips.clear();relaySides.clear();relaySource=activeClip=null;
       visible=gesture=spokenIds=clipFallback=null;
-      lastMotion=heard=speaking=thinking=-Infinity;lastGesture='';live=false;
+      lastMotion=heard=speaking=thinking=-Infinity;lastGesture='';live=false;replyOptions=lastReply=undefined;
     }};
   };
 })();

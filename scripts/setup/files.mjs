@@ -12,7 +12,10 @@ export function run(file,args,{cwd=projectRoot,env=process.env,quiet=false,label
     if(!/^(?:GH_TOKEN|GITHUB_TOKEN)$/i.test(name))clean[name]=value;
   }
   const result=spawnSync(file,args,{cwd,env:clean,windowsHide:true,stdio:quiet?'pipe':'inherit',encoding:'utf8'});
-  if(result.error||result.status!==0)throw Error(label+'未完成（'+(result.error?.code??result.status??'已中止')+'）');
+  if(result.error||result.status!==0){
+    if(quiet&&result.stderr)console.error(result.stderr.trimEnd());
+    throw Error(label+'未完成（'+(result.error?.code??result.status??'已中止')+'）');
+  }
   return result.stdout?.trim();
 }
 

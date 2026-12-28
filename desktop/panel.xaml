@@ -180,6 +180,7 @@
             <ControlTemplate.Triggers>
               <Trigger Property="Tag" Value="callMinutes"><Setter TargetName="Unit" Property="Text" Value="分钟"/></Trigger>
               <Trigger Property="Tag" Value="inviteMinutes"><Setter TargetName="Unit" Property="Text" Value="分钟"/></Trigger>
+              <Trigger Property="Tag" Value="asrPauseMs"><Setter TargetName="Unit" Property="Text" Value="毫秒"/></Trigger>
               <Trigger Property="Tag" Value="rvcIndexRate"><Setter TargetName="Unit" Property="Text" Value="%"/></Trigger>
               <Trigger Property="Tag" Value="rvcPitch"><Setter TargetName="Unit" Property="Text" Value="半音"/></Trigger>
               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Field" Property="BorderBrush" Value="#B9AFE7"/></Trigger>
@@ -196,6 +197,9 @@
     </Style>
     <DataTemplate x:Key="RvcChoiceName">
       <TextBlock Text="{Binding}" MaxWidth="528" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding}"/>
+    </DataTemplate>
+    <DataTemplate x:Key="SubscriptionModelName">
+      <TextBlock Text="{Binding Label}" ToolTip="{Binding Hint}" TextTrimming="CharacterEllipsis"/>
     </DataTemplate>
     <Style x:Key="CallPicker" TargetType="ComboBox">
       <Setter Property="Height" Value="34"/>
@@ -812,6 +816,7 @@
             <DockPanel Margin="10,13,10,11">
               <TextBlock Name="CompanionCount" Text="我的伙伴" Style="{StaticResource Label}" Margin="7,2,0,12" DockPanel.Dock="Top"/>
               <Button Name="CompanionNew" DockPanel.Dock="Bottom" Style="{StaticResource Tool}" Foreground="#6854BA" Height="35" Content="＋  添加伙伴" Margin="2,10,2,0" Padding="7,3"/>
+              <Button Name="CompanionWhale" DockPanel.Dock="Bottom" Style="{StaticResource Tool}" Foreground="#21699F" Height="35" Content="＋  添加大肥鱼" Visibility="Collapsed" Margin="2,10,2,0" Padding="7,3" ToolTip="使用蓝鲸女仆的人格和形象，预选 DeepSeek Flash"/>
               <ListBox Name="CompanionList" BorderThickness="0" Background="Transparent" AutomationProperties.Name="已有伙伴" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                 <ListBox.ItemContainerStyle>
                   <Style TargetType="ListBoxItem">
@@ -882,21 +887,30 @@
                         </DockPanel>
                       </StackPanel>
                     </Grid>
-                    <DockPanel Margin="0,10,0,5">
+                    <DockPanel Margin="0,8,0,0">
+                      <TextBlock Text="面板问候语" Style="{StaticResource SectionText}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                      <Border Style="{StaticResource FieldShell}" Height="34">
+                        <Grid>
+                          <TextBlock Name="CompanionGreetingTip" Margin="11,0" VerticalAlignment="Center" Style="{StaticResource Small}" Foreground="#85859D" TextTrimming="CharacterEllipsis" IsHitTestVisible="False"/>
+                          <TextBox Name="CompanionGreeting" Style="{StaticResource Entry}" MaxLength="24" AutomationProperties.Name="面板问候语" ToolTip="空闲时显示在名字下方，最多 24 个字符。清空后恢复默认问候。"/>
+                        </Grid>
+                      </Border>
+                    </DockPanel>
+                    <DockPanel Margin="0,6,0,4">
                       <Button Name="CompanionFile" DockPanel.Dock="Right" Style="{StaticResource Plain}" Foreground="#6756BC" Padding="6,0" Content="打开原文件" FontSize="12"/>
                       <TextBlock Text="聊天人格" Style="{StaticResource SectionText}" Margin="0"/>
                     </DockPanel>
-                    <Border Style="{StaticResource FieldShell}" Height="92">
+                    <Border Style="{StaticResource FieldShell}" Height="73">
                       <Grid>
                         <TextBlock Name="CompanionPersonaTip" Margin="11,7" Style="{StaticResource Small}" Foreground="#85859D" IsHitTestVisible="False" Text="描述她的身份、性格和说话习惯。"/>
                         <TextBox Name="CompanionPersona" Style="{StaticResource Entry}" MaxLength="6000" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="聊天人格"/>
                       </Grid>
                     </Border>
-                    <DockPanel Margin="0,10,0,5">
+                    <DockPanel Margin="0,6,0,4">
                       <Button Name="CompanionVoiceFile" DockPanel.Dock="Right" Style="{StaticResource Plain}" Foreground="#6756BC" Padding="6,0" Content="打开原文件" FontSize="12"/>
                       <TextBlock Text="语音补充设定" Style="{StaticResource SectionText}" Margin="0"/>
                     </DockPanel>
-                    <Border Style="{StaticResource FieldShell}" Height="55">
+                    <Border Style="{StaticResource FieldShell}" Height="49">
                       <Grid>
                         <TextBlock Name="CompanionVoiceTip" Margin="11,7" Style="{StaticResource Small}" Foreground="#85859D" Text="可选，例如说慢一点，偶尔开个小玩笑。" IsHitTestVisible="False"/>
                         <TextBox Name="CompanionVoiceStyle" Style="{StaticResource Entry}" MaxLength="2400" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" AcceptsReturn="True" TextWrapping="Wrap" AutomationProperties.Name="语音补充设定"/>
@@ -904,86 +918,169 @@
                     </Border>
                   </StackPanel>
                   <StackPanel Name="CompanionApiForm" Visibility="Collapsed">
-                    <Grid>
-                      <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="143"/></Grid.ColumnDefinitions>
-                      <StackPanel>
-                        <TextBlock Style="{StaticResource SectionText}" Text="聊天接口" Margin="0,2,0,6"/>
-                        <ComboBox Name="CompanionProtocol" Style="{StaticResource CallPicker}" AutomationProperties.Name="聊天接口" SelectedValuePath="Tag">
-                          <ComboBoxItem Content="OpenAI 官方" Tag="openai"/>
-                          <ComboBoxItem Content="兼容 · Chat Completions" Tag="chat"/>
-                          <ComboBoxItem Content="兼容 · Responses" Tag="responses"/>
+                    <StackPanel Name="CompanionRoles">
+                      <Grid Margin="0,2,0,0">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="64"/><ColumnDefinition Width="132"/><ColumnDefinition/><ColumnDefinition Width="80"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="用途" Foreground="#74758D" FontSize="12"/>
+                        <TextBlock Grid.Column="1" Text="接入方式" Foreground="#74758D" FontSize="12" Margin="3,0,0,0"/>
+                        <TextBlock Grid.Column="2" Text="模型" Foreground="#74758D" FontSize="12" Margin="3,0,0,0"/>
+                        <TextBlock Grid.Column="3" Text="推理强度" Foreground="#74758D" FontSize="12" Margin="10,0,0,0"/>
+                      </Grid>
+                      <Grid Margin="0,5,0,2">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="64"/><ColumnDefinition Width="132"/><ColumnDefinition/><ColumnDefinition Width="80"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="聊天" Margin="0" FontSize="13" Foreground="#40405B" VerticalAlignment="Center" ToolTip="日常聊天、图片消息与聊天记忆"/>
+                        <ComboBox Grid.Column="1" Name="CompanionChatSource" Style="{StaticResource CallPicker}" FontSize="12" Margin="0,0,6,0" AutomationProperties.Name="聊天服务" SelectedValuePath="Tag">
+                          <ComboBoxItem Tag="openai" Content="OpenAI API"/>
+                          <ComboBoxItem Tag="subscription" Content="OpenAI 订阅"/>
+                          <ComboBoxItem Tag="deepseek" Content="DeepSeek API"/>
+                          <ComboBoxItem Tag="custom" Content="其他 API"/>
                         </ComboBox>
-                      </StackPanel>
-                      <StackPanel Grid.Column="2">
-                        <TextBlock Style="{StaticResource SectionText}" Text="上下文窗口" Margin="0,2,0,6"/>
-                        <Border Style="{StaticResource FieldShell}" Height="34">
-                          <Grid>
-                            <TextBlock Name="CompanionWindowTip" Style="{StaticResource Small}" VerticalAlignment="Center" Margin="10,0" Text="自动" Foreground="#85859D" IsHitTestVisible="False"/>
-                            <TextBox Name="CompanionWindow" Style="{StaticResource Entry}" AutomationProperties.Name="上下文窗口 token 数" ToolTip="按模型填写，8192 至 2000000 tokens。留空时原版 Astra 沿用原值，其余模型按 32768 估算。"/>
-                          </Grid>
+                        <Border Name="CompanionChatEdit" Grid.Column="2" Style="{StaticResource FieldShell}" Height="34">
+                          <DockPanel>
+                            <Button Name="CompanionPick" DockPanel.Dock="Right" Style="{StaticResource Plain}" Padding="9,1" Content="⌄" FontSize="17" ToolTip="选择或搜索模型" AutomationProperties.Name="选择聊天模型"/>
+                            <Grid>
+                              <TextBlock Name="CompanionChatTip" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="12" Foreground="#83839D" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
+                              <TextBox Name="CompanionModel" Style="{StaticResource Entry}" FontSize="12" MaxLength="180" AutomationProperties.Name="聊天模型 ID"/>
+                            </Grid>
+                          </DockPanel>
                         </Border>
-                      </StackPanel>
-                    </Grid>
-                    <StackPanel Name="CompanionEndpointBlock">
-                      <TextBlock Text="接口地址 · Base URL" Style="{StaticResource SectionText}"/>
-                      <Border Height="34" Style="{StaticResource FieldShell}">
+                        <ComboBox Name="CompanionChatChoice" Grid.Column="2" Visibility="Collapsed" Style="{StaticResource CallPicker}" FontSize="12" SelectedValuePath="Id" TextSearch.TextPath="Label" ItemTemplate="{StaticResource SubscriptionModelName}" AutomationProperties.Name="聊天模型"/>
+                        <ComboBox Name="CompanionChatEffort" Grid.Column="3" Style="{StaticResource CallPicker}" FontSize="12" Margin="6,0,0,0" SelectedValuePath="Id" ItemTemplate="{StaticResource SubscriptionModelName}" AutomationProperties.Name="聊天模型推理强度"/>
+                        <TextBlock Name="CompanionChatAuto" Grid.Column="3" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource Small}" FontSize="12" Foreground="#85859D" Text="默认" Visibility="Collapsed"/>
+                      </Grid>
+                      <Grid Margin="0,5,0,2">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="64"/><ColumnDefinition Width="132"/><ColumnDefinition/><ColumnDefinition Width="80"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="通话" Margin="0" FontSize="13" Foreground="#40405B" VerticalAlignment="Center" ToolTip="实时语音，或本地识别之后生成回答的模型"/>
+                        <ComboBox Grid.Column="1" Name="CompanionCallSource" Style="{StaticResource CallPicker}" FontSize="12" Margin="0,0,6,0" AutomationProperties.Name="通话服务" SelectedValuePath="Tag">
+                          <ComboBoxItem Tag="openai" Content="OpenAI API"/>
+                          <ComboBoxItem Tag="subscription" Content="OpenAI 订阅"/>
+                          <ComboBoxItem Tag="deepseek" Content="DeepSeek API"/>
+                          <ComboBoxItem Tag="custom" Content="其他 API"/>
+                        </ComboBox>
+                        <Border Name="CompanionVoiceEdit" Grid.Column="2" Style="{StaticResource FieldShell}" Height="34">
+                          <DockPanel>
+                            <Button Name="CompanionVoicePick" DockPanel.Dock="Right" Style="{StaticResource Plain}" Padding="9,1" Content="⌄" FontSize="17" ToolTip="选择或搜索模型" AutomationProperties.Name="选择通话模型"/>
+                            <Grid>
+                              <TextBlock Name="CompanionVoiceModelTip" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="12" Foreground="#83839D" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
+                              <TextBox Name="CompanionVoiceModel" Style="{StaticResource Entry}" FontSize="12" MaxLength="180" AutomationProperties.Name="通话模型 ID"/>
+                            </Grid>
+                          </DockPanel>
+                        </Border>
+                        <ComboBox Name="CompanionVoiceChoice" Grid.Column="2" Visibility="Collapsed" Style="{StaticResource CallPicker}" FontSize="12" SelectedValuePath="Id" TextSearch.TextPath="Label" ItemTemplate="{StaticResource SubscriptionModelName}" AutomationProperties.Name="通话模型"/>
+                        <ComboBox Name="CompanionVoiceEffort" Grid.Column="3" Style="{StaticResource CallPicker}" FontSize="12" Margin="6,0,0,0" SelectedValuePath="Id" ItemTemplate="{StaticResource SubscriptionModelName}" AutomationProperties.Name="通话模型推理强度"/>
+                        <TextBlock Name="CompanionVoiceAuto" Grid.Column="3" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource Small}" FontSize="12" Foreground="#85859D" Text="默认" Visibility="Collapsed"/>
+                      </Grid>
+                      <Grid Margin="0,5,0,2">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="64"/><ColumnDefinition Width="132"/><ColumnDefinition/><ColumnDefinition Width="80"/></Grid.ColumnDefinitions>
+                        <TextBlock Text="通话辅助" Margin="0" FontSize="13" Foreground="#40405B" VerticalAlignment="Center" ToolTip="处理看图、字幕或通话整理等辅助任务"/>
+                        <ComboBox Grid.Column="1" Name="CompanionAuxSource" Style="{StaticResource CallPicker}" FontSize="12" Margin="0,0,6,0" AutomationProperties.Name="通话辅助服务" SelectedValuePath="Tag">
+                          <ComboBoxItem Tag="openai" Content="OpenAI API"/>
+                          <ComboBoxItem Tag="subscription" Content="OpenAI 订阅"/>
+                          <ComboBoxItem Tag="deepseek" Content="DeepSeek API"/>
+                          <ComboBoxItem Tag="custom" Content="其他 API"/>
+                        </ComboBox>
+                        <Border Name="CompanionAuxEdit" Grid.Column="2" Style="{StaticResource FieldShell}" Height="34">
+                          <DockPanel>
+                            <Button Name="CompanionAuxPick" DockPanel.Dock="Right" Style="{StaticResource Plain}" Padding="9,1" Content="⌄" FontSize="17" ToolTip="选择或搜索模型" AutomationProperties.Name="选择通话辅助模型"/>
+                            <Grid>
+                              <TextBlock Name="CompanionAuxTip" Margin="10,0,0,0" VerticalAlignment="Center" FontSize="12" Foreground="#83839D" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
+                              <TextBox Name="CompanionAuxModel" Style="{StaticResource Entry}" FontSize="12" MaxLength="180" AutomationProperties.Name="通话辅助模型 ID"/>
+                            </Grid>
+                          </DockPanel>
+                        </Border>
+                        <ComboBox Name="CompanionAuxChoice" Grid.Column="2" Visibility="Collapsed" Style="{StaticResource CallPicker}" FontSize="12" SelectedValuePath="Id" TextSearch.TextPath="Label" ItemTemplate="{StaticResource SubscriptionModelName}" AutomationProperties.Name="通话辅助模型"/>
+                        <ComboBox Name="CompanionAuxEffort" Grid.Column="3" Style="{StaticResource CallPicker}" FontSize="12" Margin="6,0,0,0" SelectedValuePath="Id" ItemTemplate="{StaticResource SubscriptionModelName}" AutomationProperties.Name="通话辅助模型推理强度"/>
+                        <TextBlock Name="CompanionAuxAuto" Grid.Column="3" HorizontalAlignment="Center" VerticalAlignment="Center" Style="{StaticResource Small}" FontSize="12" Foreground="#85859D" Text="默认" Visibility="Collapsed"/>
+                      </Grid>
+                      <Border Name="CompanionModelChoices" Visibility="Collapsed" BorderBrush="#DFDFED" BorderThickness="1" CornerRadius="8" Margin="0,7,0,0" Padding="8">
+                        <StackPanel>
+                          <DockPanel>
+                            <CheckBox Name="CompanionAllModels" DockPanel.Dock="Right" Style="{StaticResource FormCheck}" Margin="10,0,1,0" Content="全部模型" ToolTip="包括专用模型和历史版本，部分模型不支持聊天。"/>
+                            <Border Style="{StaticResource FieldShell}" Height="30">
+                              <Grid>
+                                <TextBlock Name="CompanionSearchHint" Style="{StaticResource Small}" Margin="10,0" VerticalAlignment="Center" Foreground="#85859D" IsHitTestVisible="False" Text="搜索全部模型"/>
+                                <TextBox Name="CompanionSearch" Style="{StaticResource Entry}" MaxLength="180" AutomationProperties.Name="搜索模型 ID"/>
+                              </Grid>
+                            </Border>
+                          </DockPanel>
+                          <ListBox Name="CompanionModels" BorderThickness="0" Margin="0,6,0,0" MaxHeight="136" FontSize="13" ScrollViewer.HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="可选模型"/>
+                          <TextBlock Name="CompanionNoModels" Style="{StaticResource Small}" Margin="3,5,0,1" Text="没有匹配的模型，可直接输入模型 ID。" Visibility="Collapsed"/>
+                        </StackPanel>
+                      </Border>
+                      <TextBlock Name="CompanionRoleHint" Style="{StaticResource Small}" FontSize="12" TextWrapping="Wrap" LineHeight="18" Margin="0,6,0,4"/>
+                      <DockPanel Margin="0,5,0,10">
+                        <Button Name="CompanionFetch" DockPanel.Dock="Right" Style="{StaticResource Tool}" FontSize="12" Padding="9,3" Height="30" Margin="10,0,0,0" Content="刷新模型" ToolTip="读取上方所选服务的模型列表，每个服务只查询一次。"/>
+                        <TextBlock Name="CompanionCatalogHint" Style="{StaticResource Small}" FontSize="12" TextWrapping="Wrap" LineHeight="18" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                      </DockPanel>
+                      <Border Height="1" Background="#E9E8F1" Margin="0,0,0,3"/>
+                    </StackPanel>
+                    <StackPanel Name="CompanionOpenCredentials" Visibility="Collapsed">
+                      <DockPanel Margin="0,8,0,5">
+                        <CheckBox Name="CompanionOpenClear" DockPanel.Dock="Right" Content="清除伙伴密钥" Style="{StaticResource FormCheck}"/>
+                        <TextBlock Text="OpenAI API Key" Style="{StaticResource SectionText}" Margin="0" FontWeight="SemiBold"/>
+                      </DockPanel>
+                      <Border Style="{StaticResource FieldShell}" Height="34">
                         <Grid>
-                          <TextBlock Name="CompanionEndpointTip" VerticalAlignment="Center" Margin="10,0" Style="{StaticResource Small}" Foreground="#85859D" Text="例如 http://127.0.0.1:11434/v1" IsHitTestVisible="False"/>
+                          <TextBlock Name="CompanionOpenTip" Margin="10,0" Style="{StaticResource Small}" Foreground="#85859D" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" IsHitTestVisible="False"/>
+                          <PasswordBox Name="CompanionOpenKey" Style="{StaticResource SecretEntry}" MaxLength="4096" AutomationProperties.Name="OpenAI密钥"/>
+                        </Grid>
+                      </Border>
+                      <CheckBox Name="CompanionUseEnv" Content="未单独填写时，使用 OPENAI_API_KEY" Style="{StaticResource FormCheck}" Margin="0,8,0,3"/>
+                    </StackPanel>
+                    <StackPanel Name="CompanionDeepCredentials" Visibility="Collapsed">
+                      <DockPanel Margin="0,8,0,5">
+                        <CheckBox Name="CompanionDeepClear" DockPanel.Dock="Right" Content="清除伙伴密钥" Style="{StaticResource FormCheck}"/>
+                        <TextBlock Text="DeepSeek API Key" Style="{StaticResource SectionText}" Margin="0" FontWeight="SemiBold"/>
+                      </DockPanel>
+                      <Border Style="{StaticResource FieldShell}" Height="34">
+                        <Grid>
+                          <TextBlock Name="CompanionDeepTip" Margin="10,0" Style="{StaticResource Small}" Foreground="#85859D" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" IsHitTestVisible="False"/>
+                          <PasswordBox Name="CompanionDeepKey" Style="{StaticResource SecretEntry}" MaxLength="4096" AutomationProperties.Name="DeepSeek密钥"/>
+                        </Grid>
+                      </Border>
+                      <CheckBox Name="CompanionUseDeepLocal" Content="未单独填写时，使用本机 DeepSeek 密钥" Style="{StaticResource FormCheck}" Margin="0,8,0,3" ToolTip="优先使用本机加密保存的密钥，其次使用 DEEPSEEK_API_KEY。"/>
+                    </StackPanel>
+                    <StackPanel Name="CompanionCustomBlock" Visibility="Collapsed">
+                      <Grid Margin="0,9,0,0">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                        <TextBlock Style="{StaticResource SectionText}" Text="兼容格式" Margin="0" VerticalAlignment="Center"/>
+                        <ComboBox Grid.Column="1" Name="CompanionCustomProtocol" Style="{StaticResource CallPicker}" SelectedValuePath="Tag" AutomationProperties.Name="兼容格式">
+                          <ComboBoxItem Content="Responses" Tag="responses"/>
+                          <ComboBoxItem Content="Chat Completions" Tag="chat"/>
+                        </ComboBox>
+                      </Grid>
+                      <Border Style="{StaticResource FieldShell}" Height="34" Margin="0,7,0,0">
+                        <Grid>
+                          <TextBlock Name="CompanionEndpointTip" VerticalAlignment="Center" Margin="10,0" Style="{StaticResource Small}" Foreground="#85859D" Text="接口地址，例如 http://127.0.0.1:11434/v1" IsHitTestVisible="False"/>
                           <TextBox Name="CompanionEndpoint" MaxLength="512" Style="{StaticResource Entry}" AutomationProperties.Name="兼容接口地址"/>
                         </Grid>
                       </Border>
                     </StackPanel>
-                    <TextBlock Text="聊天模型" Style="{StaticResource SectionText}"/>
-                    <DockPanel>
-                      <Button Name="CompanionFetch" DockPanel.Dock="Right" Style="{StaticResource Tool}" Padding="12,3" Margin="9,0,0,0" Content="读取模型" ToolTip="仅向当前地址请求模型列表，不发送对话。"/>
-                      <Border Style="{StaticResource FieldShell}" Height="34">
-                        <DockPanel>
-                          <Button Name="CompanionPick" DockPanel.Dock="Right" Style="{StaticResource Plain}" Padding="12,2" Content="⌄" FontSize="17" ToolTip="选择或搜索模型" AutomationProperties.Name="选择模型"/>
-                          <TextBox Name="CompanionModel" Style="{StaticResource Entry}" MaxLength="180" AutomationProperties.Name="聊天模型 ID"/>
-                        </DockPanel>
-                      </Border>
-                    </DockPanel>
-                    <TextBlock Name="CompanionCatalogHint" Style="{StaticResource Small}" FontSize="12" Margin="0,5,0,0" TextWrapping="Wrap" Text="也可以直接输入模型 ID。"/>
-                    <Border Name="CompanionModelChoices" Visibility="Collapsed" BorderBrush="#DFDFED" BorderThickness="1" CornerRadius="8" Margin="0,7,0,0" Padding="8">
-                      <StackPanel>
-                        <DockPanel>
-                          <CheckBox Name="CompanionAllModels" DockPanel.Dock="Right" Style="{StaticResource FormCheck}" Margin="10,0,1,0" Content="全部模型" ToolTip="包括专用模型和历史版本，部分模型不支持聊天。"/>
-                          <Border Style="{StaticResource FieldShell}" Height="30">
-                            <Grid>
-                              <TextBlock Name="CompanionSearchHint" Style="{StaticResource Small}" Margin="10,0" VerticalAlignment="Center" Foreground="#85859D" IsHitTestVisible="False" Text="搜索全部模型"/>
-                              <TextBox Name="CompanionSearch" Style="{StaticResource Entry}" MaxLength="180" AutomationProperties.Name="搜索模型 ID"/>
-                            </Grid>
-                          </Border>
-                        </DockPanel>
-                        <ListBox Name="CompanionModels" BorderThickness="0" Margin="0,6,0,0" MaxHeight="150" FontSize="13" ScrollViewer.HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="可选模型"/>
-                        <TextBlock Name="CompanionNoModels" Style="{StaticResource Small}" Margin="3,5,0,1" Text="没有匹配的模型，可直接输入模型 ID。" Visibility="Collapsed"/>
-                      </StackPanel>
-                    </Border>
-                    <StackPanel Name="CompanionCustomBlock">
-                      <DockPanel Margin="0,11,0,5">
-                        <CheckBox Name="CompanionCustomClear" DockPanel.Dock="Right" Content="清除已存密钥" Style="{StaticResource FormCheck}"/>
-                        <TextBlock Text="兼容接口 API Key" Style="{StaticResource SectionText}" Margin="0"/>
+                    <StackPanel Name="CompanionCustomCredentials" Visibility="Collapsed">
+                      <DockPanel Margin="0,8,0,5">
+                        <CheckBox Name="CompanionCustomClear" DockPanel.Dock="Right" Content="清除伙伴密钥" Style="{StaticResource FormCheck}"/>
+                        <TextBlock Text="接口密钥" Style="{StaticResource SectionText}" Margin="0" FontWeight="SemiBold"/>
                       </DockPanel>
                       <Border Style="{StaticResource FieldShell}" Height="34">
                         <Grid>
-                          <TextBlock Name="CompanionCustomTip" Margin="10,0" Style="{StaticResource Small}" Foreground="#85859D" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                          <PasswordBox Name="CompanionCustomKey" Style="{StaticResource SecretEntry}" AutomationProperties.Name="兼容接口密钥"/>
+                          <TextBlock Name="CompanionCustomTip" Margin="10,0" Style="{StaticResource Small}" Foreground="#85859D" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" IsHitTestVisible="False"/>
+                          <PasswordBox Name="CompanionCustomKey" Style="{StaticResource SecretEntry}" MaxLength="4096" AutomationProperties.Name="兼容接口密钥"/>
                         </Grid>
                       </Border>
-                      <TextBlock Style="{StaticResource Small}" Margin="0,6,0,0" FontSize="12" Text="选定的服务会收到对话、图片、相关记忆和需要处理的通话文字。请确认地址可信。"/>
                     </StackPanel>
-                    <DockPanel Margin="0,11,0,5">
-                      <CheckBox Name="CompanionOpenClear" DockPanel.Dock="Right" Content="清除已存密钥" Style="{StaticResource FormCheck}"/>
-                      <TextBlock Name="CompanionOpenLabel" Text="OpenAI API Key" Style="{StaticResource SectionText}" Margin="0"/>
-                    </DockPanel>
-                    <Border Style="{StaticResource FieldShell}" Height="34">
-                      <Grid>
-                        <TextBlock Name="CompanionOpenTip" Margin="10,0" Style="{StaticResource Small}" Foreground="#85859D" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                        <PasswordBox Name="CompanionOpenKey" Style="{StaticResource SecretEntry}" AutomationProperties.Name="OpenAI 密钥"/>
-                      </Grid>
-                    </Border>
-                    <CheckBox Name="CompanionUseEnv" Content="没有单独填写时，使用本机的 OPENAI_API_KEY" Style="{StaticResource FormCheck}" Margin="0,10,0,4"/>
-                    <TextBlock Name="CompanionPrivacy" Style="{StaticResource Small}" Margin="0,4,0,0" FontSize="12" Text="密钥由当前 Windows 账户加密保存。原生音视频通话仍使用 GPT-Live 1.2。"/>
+                    <Grid Name="CompanionWindowLine" Margin="0,12,0,0">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="90"/><ColumnDefinition/><ColumnDefinition Width="116"/></Grid.ColumnDefinitions>
+                      <TextBlock Style="{StaticResource SectionText}" Text="聊天上下文" Margin="0" VerticalAlignment="Center"/>
+                      <Border Grid.Column="1" Style="{StaticResource FieldShell}" Height="34">
+                        <Grid>
+                          <TextBlock Name="CompanionWindowTip" Style="{StaticResource Small}" VerticalAlignment="Center" Margin="10,0" Text="自动" Foreground="#85859D" IsHitTestVisible="False"/>
+                          <TextBox Name="CompanionWindow" Style="{StaticResource Entry}" MaxLength="9" AutomationProperties.Name="聊天上下文预算，单位为 token"/>
+                        </Grid>
+                      </Border>
+                      <Button Grid.Column="2" Name="CompanionWindowAuto" Style="{StaticResource Tool}" Margin="10,0,0,0" Padding="6,3" Content="恢复自动"/>
+                    </Grid>
+                    <TextBlock Name="CompanionWindowHint" Style="{StaticResource Small}" Margin="0,5,0,0" FontSize="12" LineHeight="18" TextWrapping="Wrap"/>
+                    <TextBlock Name="CompanionPrivacy" Style="{StaticResource Small}" Margin="0,9,0,5" FontSize="12" TextWrapping="Wrap" LineHeight="18"/>
                   </StackPanel>
                 </StackPanel>
               </ScrollViewer>
@@ -1102,7 +1199,7 @@
               <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center"><Viewbox Width="20" Height="20" Margin="0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M4 15 16 3 Q17 2 18 3 L21 6 Q22 7 21 8 L9 20 3 21 Z M14.5 4.5 19.5 9.5 M14 21 H21" Stroke="#777191" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox></StackPanel>
               <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,7,10,7">
                 <TextBlock Style="{StaticResource Label}" Text="人格设定"/>
-                <TextBlock Name="PersonaHint" Style="{StaticResource Small}" Text="QQ 聊天和原生通话共用这份设定，下次聊天或通话时生效。" Margin="0,4,0,0"/>
+                <TextBlock Name="PersonaHint" Style="{StaticResource Small}" Text="聊天和原生通话共用这份设定，下次聊天或通话时生效。" Margin="0,4,0,0"/>
               </StackPanel>
               <StackPanel Grid.Column="2" VerticalAlignment="Center" Orientation="Horizontal"><Button Name="Persona" Style="{StaticResource Tool}" AutomationProperties.Name="编辑设定" ><StackPanel Orientation="Horizontal"><Viewbox Width="16" Height="16" Margin="0,0,7,0" VerticalAlignment="Center" IsHitTestVisible="False"><Canvas Width="24" Height="24"><Path Data="M4 15 16 3 Q17 2 18 3 L21 6 Q22 7 21 8 L9 20 3 21 Z M14.5 4.5 19.5 9.5 M14 21 H21" Stroke="{Binding Foreground, RelativeSource={RelativeSource FindAncestor, AncestorType={x:Type Control}}}" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" StrokeThickness="1.8"/></Canvas></Viewbox><TextBlock VerticalAlignment="Center" Text="编辑设定"/></StackPanel></Button></StackPanel>
             </Grid>
@@ -1170,7 +1267,7 @@
                     </StackPanel>
                   </Border>
                   <Button Name="OpenAvatarStudio" DockPanel.Dock="Right" Height="29" Padding="11,4" Style="{StaticResource Tool}"
-                          Foreground="#6250B1" Background="#DFFFFFFF" BorderBrush="#E9E4FA" Content="形象设置" FontSize="12.5" ToolTip="在本机调整近景、全身和表情"/>
+                          Foreground="#6250B1" Background="#DFFFFFFF" BorderBrush="#E9E4FA" Content="形象设置" FontSize="12.5" ToolTip="导入 Cubism 或 LangCore 模型，调整近景、全身、表情和动作"/>
                 </DockPanel>
               </Grid>
               <StackPanel Grid.Row="1" Margin="12,0,12,17">
@@ -1228,7 +1325,7 @@
                 </Border>
                 <DockPanel Margin="0,12,0,5" Height="24">
                   <Button Name="CenterTune" Content="调节原声" Visibility="Collapsed" DockPanel.Dock="Right" Style="{StaticResource Plain}" Padding="4,1" FontSize="12.5" Foreground="#6957B7" ToolTip="选择声线、接话时机、语气和试听台词"/>
-                  <Button Name="CenterImport" Content="编辑声线" DockPanel.Dock="Right" Style="{StaticResource Plain}" Padding="4,1" FontSize="12.5" Foreground="#6957B7" ToolTip="导入、改名或删除本机声线"/>
+                  <Button Name="CenterImport" Content="编辑声线" DockPanel.Dock="Right" Style="{StaticResource Plain}" Padding="4,1" FontSize="12.5" Foreground="#6957B7" ToolTip="导入 1–60 秒的 WAV 参考音，或编辑、删除声线。所有伙伴共用列表，各自选择声音。"/>
                   <TextBlock Name="CenterVoiceLabel" VerticalAlignment="Center" FontSize="13" FontWeight="SemiBold" Text="日语声线"/>
                 </DockPanel>
                 <DockPanel>
@@ -1256,7 +1353,7 @@
               </StackPanel>
               <Border Grid.Row="1" CornerRadius="11" Background="#F7F6FD" Padding="13,10" Margin="0,14,0,14">
                 <StackPanel VerticalAlignment="Center">
-                  <TextBlock Name="CenterDescription" Text="Irodori" FontSize="13" FontWeight="SemiBold" Foreground="#6954AD"/>
+                  <TextBlock Name="CenterDescription" Text="通话声音" TextWrapping="Wrap" FontSize="13" FontWeight="SemiBold" Foreground="#6954AD"/>
                   <TextBlock Name="CenterHint" Style="{StaticResource Small}" TextWrapping="Wrap" LineHeight="20" Margin="0,5,0,0"/>
                   <TextBlock Name="LiveHint" Style="{StaticResource Small}" TextWrapping="Wrap" LineHeight="20" Visibility="Collapsed" Margin="0,5,0,0"/>
                   <DockPanel Name="CenterTrialBar" Margin="0,13,0,0" Visibility="Collapsed">
@@ -1328,9 +1425,44 @@
           </Border>
           <Border Name="CaptionSettings" Style="{StaticResource Card}" Padding="20,14" Margin="0,14,0,0">
             <StackPanel>
+              <StackPanel Name="AsrSettings" Visibility="Collapsed" Margin="0,0,0,12">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="86"/><ColumnDefinition Width="235"/><ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text="语音识别" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                  <ComboBox Grid.Column="1" Name="AsrModel" Tag="asrModel" Style="{StaticResource CallPicker}"
+                            AutomationProperties.Name="本地语音识别模型" AutomationProperties.HelpText="{Binding Text, ElementName=AsrModelHint}"/>
+                  <TextBlock Grid.Column="2" Name="AsrModelHint" Margin="18,0,0,0" Style="{StaticResource Small}"
+                             VerticalAlignment="Center" TextWrapping="Wrap" Text="{Binding SelectedItem.ToolTip, ElementName=AsrModel}"/>
+                </Grid>
+                <Grid Name="SenseLanguageRow" Visibility="Collapsed" Margin="0,12,0,0">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="86"/><ColumnDefinition Width="235"/><ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text="识别语言" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                  <ComboBox Grid.Column="1" Name="SenseLanguage" Tag="senseLanguage" Style="{StaticResource CallPicker}"
+                            AutomationProperties.Name="SenseVoice 识别语言" AutomationProperties.HelpText="{Binding Text, ElementName=SenseLanguageHint}">
+                    <ComboBoxItem Tag="zh" Content="中文优先" ToolTip="按中文听写，减少短句被误认成外语的情况。"/>
+                    <ComboBoxItem Tag="auto" Content="自动识别" ToolTip="根据每段语音判断语言，适合经常切换语言时使用。"/>
+                  </ComboBox>
+                  <TextBlock Grid.Column="2" Name="SenseLanguageHint" Margin="18,0,0,0" Style="{StaticResource Small}"
+                             VerticalAlignment="Center" TextWrapping="Wrap" Text="只影响听写，不改变伙伴回复的语言。"/>
+                </Grid>
+                <Grid Margin="0,12,0,0">
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="86"/><ColumnDefinition Width="235"/><ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text="断句时间" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                  <TextBox Grid.Column="1" Name="AsrPauseMs" Tag="asrPauseMs" Style="{StaticResource CallNumber}"
+                           AutomationProperties.Name="断句时间" ToolTip="可填 100–5000 毫秒的整数。调短能更快接话，调长可以多等你说完。"/>
+                  <TextBlock Grid.Column="2" Margin="18,0,0,0" Style="{StaticResource Small}" VerticalAlignment="Center"
+                             TextWrapping="Wrap">停顿达到这个时长，就算说完一句。<LineBreak/>默认 600 毫秒，按 20 毫秒向上取整。</TextBlock>
+                </Grid>
+              </StackPanel>
               <Grid>
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="86"/><ColumnDefinition Width="195"/><ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="86"/><ColumnDefinition Width="235"/><ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="翻译模型" Style="{StaticResource Label}" VerticalAlignment="Center"/>
                 <ComboBox Grid.Column="1" Name="CaptionModel" Tag="captionModel" Style="{StaticResource CallPicker}"
@@ -1338,8 +1470,65 @@
                 <TextBlock Grid.Column="2" Name="CaptionModelHint" Margin="18,0,0,0" Style="{StaticResource Small}"
                            VerticalAlignment="Center" TextWrapping="Wrap" Text="{Binding SelectedItem.ToolTip, ElementName=CaptionModel}"/>
               </Grid>
-              <TextBlock Style="{StaticResource Small}" Margin="0,9,0,0" TextWrapping="Wrap"
+              <TextBlock Name="CaptionMethod" Style="{StaticResource Small}" Margin="0,9,0,0" TextWrapping="Wrap"
                          Text="用于日语配音和原生变声的中文字幕。手动选择后，通话转写会交给所选 OpenAI 模型翻译。"/>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Card}" Padding="20,13,20,18" Margin="0,14,0,0">
+            <StackPanel>
+              <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Style="{StaticResource Label}" Text="主动搭话" VerticalAlignment="Center"/>
+                  <TextBlock Name="TopicHint" Style="{StaticResource Small}" Margin="17,0,0,0" VerticalAlignment="Center" Text="不开镜头也能接着聊，你没接话时她会慢下来。" ToolTip="语音、视频和共享屏幕都能顺着聊天内容搭话。连续没接话时，通常等 30 秒、90 秒、3 分钟再考虑。出现新画面时每分钟最多提前判断一次。"/>
+                </StackPanel>
+                <CheckBox Name="TopicsEnabled" Style="{StaticResource Switch}" HorizontalAlignment="Right" ToolTip="控制下次通话的初始状态。通话中仍可随时开关。" AutomationProperties.Name="语音和视频通话默认允许主动搭话"/>
+              </Grid>
+              <Grid Margin="0,11,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0">
+                  <TextBlock Text="安静多久再搭话" Foreground="#565676" FontSize="13" Margin="1,0,0,5" ToolTip="双方都安静这么久，才会考虑开口。"/>
+                  <TextBox Name="TopicQuiet" Tag="topicQuiet" Style="{StaticResource CallNumber}" AutomationProperties.Name="安静多久再搭话" ToolTip="双方都安静这么久，才会考虑开口。"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                  <TextBlock Text="搭话判断间隔" Foreground="#565676" FontSize="13" Margin="1,0,0,5" ToolTip="每隔多久判断一次有没有合适的话题。间隔越短，用量可能越高。"/>
+                  <TextBox Name="TopicInterval" Tag="topicInterval" Style="{StaticResource CallNumber}" AutomationProperties.Name="搭话判断间隔" ToolTip="每隔多久判断一次有没有合适的话题。间隔越短，用量可能越高。"/>
+                </StackPanel>
+                <StackPanel Grid.Column="4">
+                  <TextBlock Text="说完后冷却" Foreground="#565676" FontSize="13" Margin="1,0,0,5" ToolTip="她主动说完一句后至少等这么久。看到新画面也会遵守。"/>
+                  <TextBox Name="TopicCooldown" Tag="topicCooldown" Style="{StaticResource CallNumber}" AutomationProperties.Name="说完后冷却" ToolTip="填 0 可取消额外冷却。你没接话时，她仍会逐渐放慢。"/>
+                </StackPanel>
+              </Grid>
+              <Grid Margin="0,14,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock Text="奇思妙想" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Name="TopicIdeasHint" Style="{StaticResource Small}" Margin="17,0,10,0" VerticalAlignment="Center"
+                           Text="允许她在主动搭话时偶尔跳出当前话题，分享突发奇想。" TextWrapping="Wrap"/>
+                <CheckBox Grid.Column="2" Name="TopicIdeas" Style="{StaticResource Switch}" IsChecked="False"
+                          AutomationProperties.Name="奇思妙想" AutomationProperties.HelpText="{Binding Text, ElementName=TopicIdeasHint}"
+                          ToolTip="关闭后，她会优先聊刚才的话题、共同回忆或眼前的画面。仅在允许主动搭话时生效，不改变搭话频率。"/>
+              </Grid>
+            </StackPanel>
+          </Border>
+          <Border Name="SubscriptionSightOptions" Visibility="Collapsed" Style="{StaticResource Card}" Padding="20,14,20,15" Margin="0,14,0,0">
+            <StackPanel>
+              <DockPanel>
+                <TextBlock Style="{StaticResource Label}" Text="看图间隔" VerticalAlignment="Center"/>
+                <TextBlock Name="SightScope" Style="{StaticResource Small}" Margin="17,0,0,0" VerticalAlignment="Center" TextWrapping="Wrap"
+                           Text="仅用于本地识别和 GPT-Live 订阅通话。GPT-Live API 直接接收视频，不受此间隔影响。"
+                           ToolTip="开镜头或共享屏幕时，通话辅助模型会参考最近 3 轮对话和上一帧的描述。"/>
+              </DockPanel>
+              <Grid Margin="0,12,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <StackPanel>
+                  <TextBlock Text="你说话时的最短间隔" Foreground="#565676" FontSize="13" Margin="1,0,0,5"/>
+                  <TextBox Name="SightActive" Tag="sightActive" Style="{StaticResource CallNumber}" AutomationProperties.Name="说话时看图间隔" AutomationProperties.HelpText="{Binding Text, ElementName=SightScope}" ToolTip="默认 2.5 秒。你说话或她准备就新画面搭话时，按这个间隔检查变化。"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                  <TextBlock Text="安静时的最短间隔" Foreground="#565676" FontSize="13" Margin="1,0,0,5"/>
+                  <TextBox Name="SightIdle" Tag="sightIdle" Style="{StaticResource CallNumber}" AutomationProperties.Name="安静时看图间隔" AutomationProperties.HelpText="{Binding Text, ElementName=SightScope}" ToolTip="默认 6 秒。画面明显变化才会更新，关闭主动搭话后也能看图。"/>
+                </StackPanel>
+              </Grid>
+              <TextBlock Style="{StaticResource Small}" Margin="0,8,0,0" LineHeight="19" TextWrapping="Wrap" Text="可填 1–300 秒，支持一位小数。画面没变化时不重复发送，间隔越短，看图次数和用量可能越多。"/>
             </StackPanel>
           </Border>
           <Border Name="PhoneCard" Style="{StaticResource Card}" Padding="20,14,20,15" Margin="0,14,0,0">
@@ -1420,74 +1609,6 @@
               </Grid>
               <TextBlock Name="PhoneMessage" Style="{StaticResource Small}" Margin="0,9,0,0" Visibility="Collapsed" LineHeight="20"
                          AutomationProperties.LiveSetting="Polite"/>
-            </StackPanel>
-          </Border>
-          <Border Style="{StaticResource Card}" Padding="20,13,20,18" Margin="0,14,0,0">
-            <StackPanel>
-              <Grid>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                  <TextBlock Style="{StaticResource Label}" Text="主动搭话" VerticalAlignment="Center"/>
-                  <TextBlock Name="TopicHint" Style="{StaticResource Small}" Margin="17,0,0,0" VerticalAlignment="Center" Text="不开镜头也能接着聊，你没接话时她会慢下来。" ToolTip="语音、视频和共享屏幕都能顺着聊天内容搭话。连续没接话时，通常等 30 秒、90 秒、3 分钟再考虑。出现新画面时每分钟最多提前判断一次。"/>
-                </StackPanel>
-                <CheckBox Name="TopicsEnabled" Style="{StaticResource Switch}" HorizontalAlignment="Right" ToolTip="控制下次通话的初始状态。通话中仍可随时开关。" AutomationProperties.Name="语音和视频通话默认允许主动搭话"/>
-              </Grid>
-              <Grid Margin="0,11,0,0">
-                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0">
-                  <TextBlock Text="安静多久再搭话" Foreground="#565676" FontSize="13" Margin="1,0,0,5" ToolTip="双方都安静这么久，才会考虑开口。"/>
-                  <TextBox Name="TopicQuiet" Tag="topicQuiet" Style="{StaticResource CallNumber}" AutomationProperties.Name="安静多久再搭话" ToolTip="双方都安静这么久，才会考虑开口。"/>
-                </StackPanel>
-                <StackPanel Grid.Column="2">
-                  <TextBlock Text="搭话判断间隔" Foreground="#565676" FontSize="13" Margin="1,0,0,5" ToolTip="每隔多久判断一次有没有合适的话题。间隔越短，用量可能越高。"/>
-                  <TextBox Name="TopicInterval" Tag="topicInterval" Style="{StaticResource CallNumber}" AutomationProperties.Name="搭话判断间隔" ToolTip="每隔多久判断一次有没有合适的话题。间隔越短，用量可能越高。"/>
-                </StackPanel>
-                <StackPanel Grid.Column="4">
-                  <TextBlock Text="说完后冷却" Foreground="#565676" FontSize="13" Margin="1,0,0,5" ToolTip="她主动说完一句后至少等这么久。看到新画面也会遵守。"/>
-                  <TextBox Name="TopicCooldown" Tag="topicCooldown" Style="{StaticResource CallNumber}" AutomationProperties.Name="说完后冷却" ToolTip="填 0 可取消额外冷却。你没接话时，她仍会逐渐放慢。"/>
-                </StackPanel>
-              </Grid>
-              <Grid Margin="0,14,0,0">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <TextBlock Text="奇思妙想" Style="{StaticResource Label}" VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="1" Name="TopicIdeasHint" Style="{StaticResource Small}" Margin="17,0,10,0" VerticalAlignment="Center"
-                           Text="允许她在主动搭话时偶尔跳出当前话题，分享突发奇想。" TextWrapping="Wrap"/>
-                <CheckBox Grid.Column="2" Name="TopicIdeas" Style="{StaticResource Switch}" IsChecked="False"
-                          AutomationProperties.Name="奇思妙想" AutomationProperties.HelpText="{Binding Text, ElementName=TopicIdeasHint}"
-                          ToolTip="关闭后，她会优先聊刚才的话题、共同回忆或眼前的画面。仅在允许主动搭话时生效，不改变搭话频率。"/>
-              </Grid>
-            </StackPanel>
-          </Border>
-          <Border Name="VoiceSettings" Style="{StaticResource Card}" Padding="20,17" Margin="0,14,0,0">
-            <StackPanel>
-              <DockPanel Margin="0,0,0,12">
-                <Button Name="VoiceImport" DockPanel.Dock="Right" Style="{StaticResource Tool}" Content="编辑声线" Padding="10,5" Foreground="#6756BC" ToolTip="导入、改名或删除本机声线。所有伙伴共用列表，各自选择声音。"/>
-                <TextBlock Style="{StaticResource Small}" Text="本地配音  ·  用一段 1–60 秒的 WAV 作为参考音" VerticalAlignment="Center"/>
-              </DockPanel>
-              <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                <Grid Grid.Column="0">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                  <TextBlock Text="中文声线" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                  <ComboBox Grid.Column="1" Name="TtsZh" Tag="ttsZh" Style="{StaticResource CallPicker}" AutomationProperties.Name="中文声线" ToolTip="中文合成使用的声线和模型。"/>
-                  <Button Name="SampleZh" Style="{StaticResource Plain}" Grid.Column="2" Margin="6,0,0,0" Height="32" MinWidth="60" Foreground="#6756BC" Padding="5,4" ToolTip="播放所选的参考原音" AutomationProperties.Name="试听中文参考音">
-                    <StackPanel Orientation="Horizontal">
-                      <Path Name="GlyphZh" Data="M2 1 L12 7 L2 13 Z" Fill="#7664C4" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                      <TextBlock Name="ListenZh" Text="试听"/>
-                    </StackPanel>
-                  </Button>
-                </Grid>
-                <Grid Grid.Column="2">
-                  <Grid.ColumnDefinitions><ColumnDefinition Width="76"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                  <TextBlock Text="日语声线" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                  <ComboBox Grid.Column="1" Name="TtsJa" Tag="ttsJa" Style="{StaticResource CallPicker}" AutomationProperties.Name="日语声线" ToolTip="日语合成使用的声线和模型。"/>
-                  <Button Name="SampleJa" Style="{StaticResource Plain}" Grid.Column="2" Margin="6,0,0,0" Height="32" MinWidth="60" Foreground="#6756BC" Padding="5,4" ToolTip="播放所选的参考原音" AutomationProperties.Name="试听日语参考音">
-                    <StackPanel Orientation="Horizontal">
-                      <Path Name="GlyphJa" Data="M2 1 L12 7 L2 13 Z" Fill="#7664C4" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                      <TextBlock Name="ListenJa" Text="试听"/>
-                    </StackPanel>
-                  </Button>
-                </Grid>
-              </Grid>
             </StackPanel>
           </Border>
           <Border Name="NativeSettings" Style="{StaticResource Card}" Padding="20,12" Margin="0,14,0,0">
@@ -1724,86 +1845,76 @@
               </Border>
             </StackPanel>
           </Border>
-          <Border Style="{StaticResource Card}" Padding="20,16" Margin="0,14,0,0">
-            <Grid>
-              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-              <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
-                <TextBlock Text="通话形象" FontSize="16" FontWeight="SemiBold"/>
-                <TextBlock Style="{StaticResource Small}" Margin="0,4,0,0" TextWrapping="Wrap"
-                           Text="导入 Cubism 或 LangCore 模型，预览近景、全身和表情。"/>
-              </StackPanel>
-              <Button Name="EditAvatar" Grid.Column="1" Style="{StaticResource Tool}" Height="34" Padding="14,5"
-                      Foreground="#6250B1" Background="#F1EFFC" BorderBrush="#E8E4F9" Content="形象设置" ToolTip="在本机浏览器中预览和编辑"/>
-            </Grid>
-          </Border>
-          <Border Name="RvcSection" Style="{StaticResource Card}" Padding="20,18" Margin="0,14,0,0">
-            <StackPanel>
-              <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                  <Border Width="32" Height="32" Background="#F0EDFD" CornerRadius="10" Margin="0,0,10,0">
-                    <Path Data="M0 7 V11 M4 4 V14 M8 1 V17 M12 5 V13 M16 7 V11" Stroke="#7663C3" StrokeThickness="2"
-                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center" HorizontalAlignment="Center"/>
-                  </Border>
-                  <TextBlock Text="变声" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                  <Border Background="#F3F2FA" Padding="10,4" CornerRadius="12" VerticalAlignment="Center" Margin="10,0,0,0">
-                    <TextBlock Name="RvcStatus" Foreground="#6756BC" FontSize="12" Text="未连接"/>
-                  </Border>
-                </StackPanel>
-                <TextBlock Grid.Column="1" Name="RvcHint" Text="连接后可选择本机模型。" Style="{StaticResource Small}" VerticalAlignment="Center" Margin="15,0"/>
-                <Button Name="RefreshRvc" Grid.Column="2" Style="{StaticResource Tool}" Height="30" Padding="12,4"
-                        Foreground="#6250B1" AutomationProperties.Name="刷新列表" ToolTipService.ShowOnDisabled="True"
-                        ToolTip="重新查找本机 RVC 目录下的模型（assets/weights）和特征索引（assets/indices）。">
-                  <StackPanel Orientation="Horizontal">
-                    <Path Data="M12 5 A5.6 5.6 0 1 0 12 9 M12 1 L12 5 8 5" Stroke="#7562C0" StrokeLineJoin="Round" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                    <TextBlock Name="RefreshRvcText" Text="刷新列表" VerticalAlignment="Center"/>
+          <StackPanel Name="RvcSection" Margin="0,14,0,0" Visibility="Collapsed">
+            <Border Style="{StaticResource Card}" Padding="20,18">
+              <StackPanel>
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="32" Height="32" Background="#F0EDFD" CornerRadius="10" Margin="0,0,10,0">
+                      <Path Data="M0 7 V11 M4 4 V14 M8 1 V17 M12 5 V13 M16 7 V11" Stroke="#7663C3" StrokeThickness="2"
+                            StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Text="变声" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <Border Background="#F3F2FA" Padding="10,4" CornerRadius="12" VerticalAlignment="Center" Margin="10,0,0,0">
+                      <TextBlock Name="RvcStatus" Foreground="#6756BC" FontSize="12" Text="未连接"/>
+                    </Border>
                   </StackPanel>
-                </Button>
-              </Grid>
-              <Grid Margin="0,18,0,0">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="89"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                  <RowDefinition Height="Auto"/><RowDefinition Height="14"/><RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-                <TextBlock Text="变声模型" Style="{StaticResource Label}" VerticalAlignment="Center"/>
-                <ComboBox Grid.Column="1" Name="RvcModel" Tag="rvcModel" Style="{StaticResource CallPicker}" Height="36"
-                          AutomationProperties.Name="变声模型" AutomationProperties.HelpText="{Binding Text, ElementName=RvcHint}"
-                          ToolTip="切换模型时会自动恢复这个模型上次的设置。"/>
-                <TextBlock Grid.Column="1" Name="RvcModelPlaceholder" Text="尚无可用模型" IsHitTestVisible="False"
-                           VerticalAlignment="Center" Foreground="#797587" Margin="12,0,28,0" FontSize="13"/>
-                <TextBlock Grid.Row="2" Text="特征索引" Style="{StaticResource Label}" VerticalAlignment="Center"/>
-                <ComboBox Grid.Row="2" Grid.Column="1" Name="RvcIndex" Tag="rvcIndex" Style="{StaticResource CallPicker}" Height="36"
-                          AutomationProperties.Name="特征索引" AutomationProperties.HelpText="选择与模型配套的索引，或选择关闭。"
-                          ToolTip="建议使用与模型配套的索引。不确定时可以选「关闭」。"/>
-              </Grid>
-            </StackPanel>
-          </Border>
-          <Grid Margin="0,12,0,0">
-            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
-            <Border Style="{StaticResource Card}" Padding="20,16">
-              <StackPanel>
-                <Grid>
-                  <TextBlock Text="索引强度" Style="{StaticResource Label}"/>
-                  <TextBlock Text="0 ～ 100%" Style="{StaticResource Small}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                  <TextBlock Grid.Column="1" Name="RvcHint" Text="连接后可选择本机模型。" Style="{StaticResource Small}" VerticalAlignment="Center" Margin="15,0"/>
+                  <Button Name="RefreshRvc" Grid.Column="2" Style="{StaticResource Tool}" Height="30" Padding="12,4"
+                          Foreground="#6250B1" AutomationProperties.Name="刷新列表" ToolTipService.ShowOnDisabled="True"
+                          ToolTip="重新查找本机 RVC 目录下的模型（assets/weights）和特征索引（assets/indices）。">
+                    <StackPanel Orientation="Horizontal">
+                      <Path Data="M12 5 A5.6 5.6 0 1 0 12 9 M12 1 L12 5 8 5" Stroke="#7562C0" StrokeLineJoin="Round" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                      <TextBlock Name="RefreshRvcText" Text="刷新列表" VerticalAlignment="Center"/>
+                    </StackPanel>
+                  </Button>
                 </Grid>
-                <TextBox Name="RvcIndexRate" Tag="rvcIndexRate" Style="{StaticResource CallNumber}" Margin="0,10,0,9"
-                         AutomationProperties.Name="索引强度" AutomationProperties.HelpText="0–100" ToolTip="填写 0 到 100 的整数。填 0 保留所选索引，关闭检索。"/>
-                <TextBlock Name="RvcRateHint" Style="{StaticResource Small}" Text="选定索引后即可调整强度。"/>
+                <Grid Margin="0,18,0,0">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="89"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                  <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/><RowDefinition Height="14"/><RowDefinition Height="Auto"/>
+                  </Grid.RowDefinitions>
+                  <TextBlock Text="变声模型" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                  <ComboBox Grid.Column="1" Name="RvcModel" Tag="rvcModel" Style="{StaticResource CallPicker}" Height="36"
+                            AutomationProperties.Name="变声模型" AutomationProperties.HelpText="{Binding Text, ElementName=RvcHint}"
+                            ToolTip="切换模型时会自动恢复这个模型上次的设置。"/>
+                  <TextBlock Grid.Column="1" Name="RvcModelPlaceholder" Text="尚无可用模型" IsHitTestVisible="False"
+                             VerticalAlignment="Center" Foreground="#797587" Margin="12,0,28,0" FontSize="13"/>
+                  <TextBlock Grid.Row="2" Text="特征索引" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                  <ComboBox Grid.Row="2" Grid.Column="1" Name="RvcIndex" Tag="rvcIndex" Style="{StaticResource CallPicker}" Height="36"
+                            AutomationProperties.Name="特征索引" AutomationProperties.HelpText="选择与模型配套的索引，或选择关闭。"
+                            ToolTip="建议使用与模型配套的索引。不确定时可以选「关闭」。"/>
+                </Grid>
               </StackPanel>
             </Border>
-            <Border Grid.Column="2" Style="{StaticResource Card}" Padding="20,16">
-              <StackPanel>
-                <Grid>
-                  <TextBlock Text="音高偏移" Style="{StaticResource Label}"/>
-                  <TextBlock Text="−24 ～ +24 半音" Style="{StaticResource Small}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                </Grid>
-                <TextBox Name="RvcPitch" Tag="rvcPitch" Style="{StaticResource CallNumber}" Margin="0,10,0,9"
-                         AutomationProperties.Name="音高偏移" AutomationProperties.HelpText="−24 至 +24" ToolTip="填写 −24 到 +24 的整数。每 12 个半音是一个八度。"/>
-                <TextBlock Style="{StaticResource Small}" Text="正数升调，负数降调。填 0 保持原音高。"/>
-              </StackPanel>
-            </Border>
-          </Grid>
-          <TextBlock Style="{StaticResource Small}" Text="在「原生」通话中打开变声开关即可使用。索引和音高按模型分别保存。" Margin="5,14,5,0"/>
+            <Grid Margin="0,12,0,0">
+              <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
+              <Border Style="{StaticResource Card}" Padding="20,16">
+                <StackPanel>
+                  <Grid>
+                    <TextBlock Text="索引强度" Style="{StaticResource Label}"/>
+                    <TextBlock Text="0 ～ 100%" Style="{StaticResource Small}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                  </Grid>
+                  <TextBox Name="RvcIndexRate" Tag="rvcIndexRate" Style="{StaticResource CallNumber}" Margin="0,10,0,9"
+                           AutomationProperties.Name="索引强度" AutomationProperties.HelpText="0–100" ToolTip="填写 0 到 100 的整数。填 0 保留所选索引，关闭检索。"/>
+                  <TextBlock Name="RvcRateHint" Style="{StaticResource Small}" Text="选定索引后即可调整强度。"/>
+                </StackPanel>
+              </Border>
+              <Border Grid.Column="2" Style="{StaticResource Card}" Padding="20,16">
+                <StackPanel>
+                  <Grid>
+                    <TextBlock Text="音高偏移" Style="{StaticResource Label}"/>
+                    <TextBlock Text="−24 ～ +24 半音" Style="{StaticResource Small}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                  </Grid>
+                  <TextBox Name="RvcPitch" Tag="rvcPitch" Style="{StaticResource CallNumber}" Margin="0,10,0,9"
+                           AutomationProperties.Name="音高偏移" AutomationProperties.HelpText="−24 至 +24" ToolTip="填写 −24 到 +24 的整数。每 12 个半音是一个八度。"/>
+                  <TextBlock Style="{StaticResource Small}" Text="正数升调，负数降调。填 0 保持原音高。"/>
+                </StackPanel>
+              </Border>
+            </Grid>
+            <TextBlock Name="RvcFoot" Style="{StaticResource Small}" Text="在「原生」通话中打开变声开关即可使用。索引和音高按模型分别保存。" Margin="5,14,5,0"/>
+          </StackPanel>
         </StackPanel>
         <StackPanel Name="BiliView" Visibility="Collapsed">
           <Grid Height="280">
@@ -1877,7 +1988,7 @@
             <StackPanel>
               <StackPanel Margin="0,0,0,10">
                 <TextBlock Text="直接打电话" Style="{StaticResource Label}" Margin="0,0,0,4"/>
-                <TextBlock FontSize="13" Foreground="#536381" Text="在「伙伴管理」中填好可使用 Live 的 OpenAI 密钥，就能打开通话中心。电脑直接拨号，手机配置隧道后扫码接听。两种方式都不需要 QQ。" TextWrapping="Wrap" LineHeight="21"/>
+                <TextBlock FontSize="13" Foreground="#536381" Text="在「伙伴管理 → 模型与密钥」里配置通话模型。电脑可直接拨号，手机扫码接听，两种方式都不需要绑定 QQ。" TextWrapping="Wrap" LineHeight="21"/>
               </StackPanel>
               <StackPanel Margin="0,0,0,10">
                 <TextBlock Text="在 QQ 里和她聊天 · 可选" Style="{StaticResource Label}" Margin="0,0,0,4"/>

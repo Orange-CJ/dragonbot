@@ -59,9 +59,26 @@ try{
     $second.useEnv=$false
     $second.model='fixture:latest'
     $second.customKey='alternate'
+    # The primary entry was written by an older version.
+    $primary.PSObject.Properties.Remove('chatSource')
+    $primary.PSObject.Properties.Remove('callSource')
+    $primary.PSObject.Properties.Remove('subscriptionChatModel')
+    $primary.PSObject.Properties.Remove('subscriptionCallModel')
+    foreach($key in 'subscriptionWindow','subscriptionChatEffort','subscriptionCallEffort','apiChatEffort','apiCallEffort'){
+        $primary.PSObject.Properties.Remove($key)
+    }
     Save-CompanionBook @($primary,$second)
     Read-CompanionBook
-    if($script:book.Count -ne 2 -or (Get-Companion $id).customKey -ne 'alternate'){throw 'vault'}
+    $primary=Get-Companion 'astra'
+    if($primary.chatSource -cne 'api' -or $primary.callSource -cne 'api'){throw 'legacy provider migration'}
+    if($primary.subscriptionChatModel -cne '' -or $primary.subscriptionCallModel -cne ''){throw 'legacy subscription models'}
+    if($primary.subscriptionWindow -ne 0 -or $primary.apiChatEffort -cne '' -or $primary.apiCallEffort -cne '' -or
+        $primary.subscriptionChatEffort -cne 'low' -or $primary.subscriptionCallEffort -cne 'low'){throw 'legacy reasoning defaults'}
+    $second=Get-Companion $id
+    if($script:book.Count -ne 2 -or $second.customKey -ne 'alternate'){throw 'vault'}
+    if($second.chatSource -ne 'custom' -or $second.customProtocol -ne 'chat' -or
+       $second.customModel -ne 'fixture:latest' -or $second.callSource -ne 'api' -or
+       (Get-AuxSource $second) -ne 'custom' -or $second.localAsr){throw 'compatible endpoint migration'}
     Save-Login @{appId='first';appSecret='mock';userOpenid='owner'} (Get-CompanionLoginPath 'astra')
     Start-CompanionWorker $primary
     # A profile without a login must not open the QQ SDK or start a scan.
@@ -207,6 +224,65 @@ try{
     Wait-TestState {$script:slots.astra.report.qqState -eq 'blocked'}
     if($script:slots.astra.phase -ne 'local' -or !$script:slots.astra.report.callAvailable -or
        $script:slots.astra.report.turns -ne 0){throw 'gateway failure blocked calls or exposed a previous account'}
+    $third=New-CompanionRecord ([Guid]::NewGuid().ToString('N')) '小雨'
+    $third.useEnv=$false
+    $third.callSource='subscription'
+    Start-CompanionWorker $third
+    Wait-TestState {$script:slots[$third.id].phase -eq 'local'}
+    $phone=$script:slots[$third.id].report
+    if(!$phone.callAvailable -or $phone.chatSource -ne 'api' -or $phone.callSource -ne 'subscription'){
+        throw 'phone-only subscription should work without a chat API key'
+    }
+    if($phone.sightActive -ne 2.5 -or $phone.sightIdle -ne 6 -or
+        $script:slots[$third.id].menu.ranges.sightActive.decimals -ne 1){throw 'subscription sight menu'}
+    $script:worker=$script:slots[$third.id].worker
+    if($phone.asrModel -ne 'sensevoice' -or $script:slots[$third.id].menu.engines.qwenAsr -ne $false){throw 'default ASR menu'}
+    if($phone.asrPauseMs -ne 600 -or $phone.senseLanguage -ne 'zh' -or
+        $script:slots[$third.id].menu.ranges.asrPauseMs.unit -ne '毫秒'){throw 'ASR defaults'}
+    Send-FixtureRequest @{type='preference';name='asrPauseMs';value=420}
+    Send-FixtureRequest @{type='preference';name='senseLanguage';value='auto'}
+    Send-FixtureRequest @{type='preference';name='asrModel';value='qwen3-asr-0.6b-int8'}
+    Send-FixtureRequest @{type='preference';name='sightActive';value=1.2}
+    Send-FixtureRequest @{type='preference';name='sightIdle';value=25.7}
+    Wait-TestState {$script:slots[$third.id].report.sightActive -eq 1.2 -and $script:slots[$third.id].report.sightIdle -eq 25.7}
+    if($script:slots.astra.report.sightActive -ne 2.5 -or $script:slots.astra.report.sightIdle -ne 6){throw 'shared sight preferences'}
+    if($script:slots[$third.id].report.asrModel -ne 'qwen3-asr-0.6b-int8' -or $script:slots.astra.report.asrModel -ne 'sensevoice'){throw 'ASR not isolated'}
+    if($script:slots.astra.report.asrPauseMs -ne 600 -or $script:slots.astra.report.senseLanguage -ne 'zh'){throw 'shared ASR options'}
+    Stop-CompanionWorker $third.id
+    $third.chatSource='subscription'
+    $third.subscriptionChatModel='fixture-chat'
+    $third.subscriptionCallModel='fixture-vision'
+    $third.subscriptionChatEffort='high'
+    $third.subscriptionCallEffort='medium'
+    Save-CompanionBook @($primary,$second,$third)
+    Read-CompanionBook
+    $sub=Get-Companion $third.id
+    if($sub.subscriptionChatModel -cne 'fixture-chat' -or $sub.subscriptionCallModel -cne 'fixture-vision'){throw 'saved subscription models'}
+    Start-CompanionWorker $sub
+    Wait-TestState {$script:slots[$sub.id].phase -eq 'local'}
+    $isolated=$script:slots[$sub.id]
+    if($isolated.report.sightActive -ne 1.2 -or $isolated.report.sightIdle -ne 25.7){throw 'lost sight preferences on restart'}
+    if($isolated.report.asrModel -ne 'qwen3-asr-0.6b-int8'){throw 'lost ASR preference on restart'}
+    if($isolated.report.asrPauseMs -ne 420 -or $isolated.report.senseLanguage -ne 'auto'){throw 'lost ASR options on restart'}
+    if($isolated.report.contextWindow -ne 272000 -or $isolated.report.contextTrigger -ne 223040){throw 'automatic subscription window'}
+    if(!$isolated.report.callAvailable -or $isolated.report.webMode -ne 'off' -or
+       $isolated.report.qqState -ne 'unbound' -or $isolated.report.chatModel -ne 'ChatGPT 订阅 · fixture-chat' -or
+       $isolated.menu.captionModels.Count -ne 1){throw 'keyless phone-only mode'}
+    Stop-CompanionWorker $sub.id
+    $sub.subscriptionWindow=360000
+    Save-CompanionBook @($primary,$second,$sub)
+    Read-CompanionBook
+    $sub=Get-Companion $third.id
+    if($sub.subscriptionWindow -ne 360000 -or $sub.subscriptionCallEffort -cne 'medium'){throw 'subscription budget or effort not restored'}
+    Save-Login @{appId='subscriber';appSecret='mock';userOpenid='owner'} (Get-CompanionLoginPath $sub.id)
+    foreach($count in 1,2){
+        Start-CompanionWorker $sub
+        Wait-TestState {$script:slots[$sub.id].phase -eq 'answered'}
+        if($script:slots[$sub.id].report.contextWindow -ne 360000){throw 'manual subscription window'}
+        if($script:slots[$sub.id].report.sightActive -ne 1.2 -or $script:slots[$sub.id].report.sightIdle -ne 25.7){throw 'lost sight preferences on QQ binding'}
+        if($script:slots[$sub.id].report.turns -ne $count -or !$script:slots[$sub.id].report.callAvailable){throw 'keyless QQ state'}
+        Stop-CompanionWorker $sub.id
+    }
 }finally{
     foreach($key in @($script:slots.Keys)){Stop-CompanionWorker $key}
 }

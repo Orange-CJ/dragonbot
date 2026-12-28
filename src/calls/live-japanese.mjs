@@ -32,12 +32,12 @@ function mandarinBoundary(text){
 // Keep the next sentence rendering while this one plays, but never replace
 // a speech packet on the wire before the phone has acknowledged it.
 export function liveJapanese(options){return liveConversation({...options,language:'ja'});}
-export function liveConversation({voice,signal,translate,language='ja',remember=false,reactions=false,settleMs=720,waitMs=9500,captionGrace=225,duration}){
+export function liveConversation({voice,signal,translate,language='ja',remember=false,reactions=false,faces,settleMs=720,waitMs=9500,captionGrace=225,duration}){
   const maxSegments=sessionBudget(250,duration);
   if(!['ja','zh'].includes(language))throw new Error('unsupported language');
   const chinese=language==='zh';
   const captions=chinese?null:createCaptionContext();
-  let captionTurn;
+  let captionTurn,observer,assessed=false;
   const feed=voiceFeed(waitMs),seen=new Set(),history=[],queue=[],gate=speechGate(language);
   // Track fragment boundaries alongside the pending text. Local TTS can be
   // multiple utterances behind Live, including two phrases in one delta.
@@ -61,7 +61,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
   }
   function stop(){
     if(ended)return;
-    ended=true;stopPending();gate.clear();request='';seen.clear();
+    ended=true;stopPending();gate.clear();request='';seen.clear();observer=null;
     captions?.close();feed.close();voice.close();
     signal.removeEventListener('abort',stop);
   }
@@ -81,7 +81,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
   function acceptSpeech(e){
     // Ignore trailing punctuation delivered after the first word of a reply.
     if(!spoken.test(e.delta)){
-      if(request)request=(request+e.delta).slice(-1350);
+      if(request){request=(request+e.delta).slice(-1350);observer?.('user',e.delta);}
       return;
     }
     if(pending||queue.length||shown||rendering&&!rendering.signal.aborted){
@@ -91,7 +91,9 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     continuation=null;
     if(latestInput>=0&&e.start_ms-latestInput>3200)request='';
     latestInput=Math.max(latestInput,e.end_ms);
+    assessed=false;
     request=(request+e.delta).slice(-1350);
+    observer?.('user',e.delta);
     if(feed.type!=='listening')feed.publish({type:'listening',heard:request.trim().slice(-110),end:latestInput});
     return e;
   }
@@ -100,6 +102,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     if(e.start_ms-lastOutput>(splitWord()?1500:950)){
       if(pending)flush();
       continuation=null;captionTurn=undefined;
+      if(e.start_ms-lastOutput>3200)assessed=false;
     }
     // A new Live sentence can arrive while the previous local clip is
     // still playing. Keep both in order when the caller asked a short question.
@@ -107,6 +110,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
       const follow=gate.atBoundary();
       if(follow){
         request=follow.delta;latestInput=Math.max(latestInput,follow.end_ms);continuation=null;
+        observer?.('user',follow.delta);
       }
     }
     lastOutput=Math.max(lastOutput,e.end_ms);
@@ -162,7 +166,15 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     // speech after an explicit question, and only commit acknowledged clips.
     if(user)continuation=remember?{pair:null}:null;
     if(captions&&(user||!captionTurn))captionTurn=captions.begin(user);
-    queue.push({id:randomUUID(),user,raw,cues:cues.slice(-24),turn:continuation,captionTurn,end:latestInput,signal:epoch.signal});
+    const job={id:randomUUID(),user,raw,cues:cues.slice(-24),turn:continuation,captionTurn,end:latestInput,signal:epoch.signal};
+    if(faces){
+      // The same utterance can span several short TTS clips. Charge only
+      // for the first and bind its decision to that exact audio packet.
+      job.aux=!assessed||!!user;
+      if(job.aux)faces.decide('output',raw,job.id,job.signal);
+      assessed=true;
+    }
+    queue.push(job);
     pump();
   }
   function caption(job){
@@ -215,6 +227,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
       first.sent=true;first.sentText=first.zh||first.line;
       shown=first;
       feed.publish({type:'speak',id:first.id,end:first.end,zh:first.sentText,...first.clip,
+        ...(first.aux===false?{aux:false}:{}),
         ...(first.cues.length?{cues:first.cues}:{})});
       playTimeout=setTimeout(()=>control({action:'skipped',id:first.id}),first.clip.duration+18000);
     }
@@ -228,12 +241,14 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     const first=queue[0];
     if(ended||!first?.sent||first.id!==d?.id)return false;
     if(d.action==='began'){
+      faces?.cancel('input');
       first.began=true;caption(first);return true;
     }
     if(d.action!=='played'&&d.action!=='skipped')return false;
     clearTimeout(playTimeout);queue.shift();
     if(d.action==='played'&&first.began){
       gate.rememberVoice(first.line);
+      observer?.('assistant',first.line);
       captions?.append(first.captionTurn,first.line);
       if(remember&&first.turn){
         const answer=first.zh||first.line,prior=first.turn.pair;
@@ -263,6 +278,8 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     return history.filter(paired).map(p=>({...p}));
   }
   return {kind:chinese?'live-zh':'live-ja',start,listen,output,control,poll:feed.poll,stop,resume,
+    // Subscription vision must follow playback, not text queued for TTS.
+    observeSpeech(listener){observer=listener;},
     // Video travels directly on WebRTC. No stills are requested or decoded.
     image:()=>false,get version(){return feed.version;}};
 }

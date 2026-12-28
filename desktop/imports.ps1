@@ -256,9 +256,8 @@ function Close-FileImport([bool]$force=$false){
     if($was){
         if($was.kind -eq 'export'){[void]$uiMemoryExport.Focus()}
         elseif($was.kind -eq 'memory'){[void]$uiMemoryImport.Focus()}
-        elseif($script:tab -eq 'Live'){[void]$uiCenterImport.Focus()}
         elseif($script:tab -eq 'Settings'){[void]$uiQQVoiceImport.Focus()}
-        else{[void]$uiVoiceImport.Focus()}
+        else{[void]$uiCenterImport.Focus()}
         Write-State $script:state
     }
     return $true
@@ -445,7 +444,6 @@ $uiImportChoose.Add_Click({
 $uiImportConfirm.Add_Click({
     if($script:importPanel.kind -eq 'export'){Save-MemoryExport}else{Send-FileImport 'apply'}
 })
-$uiVoiceImport.Add_Click({Open-VoiceEditor})
 $uiMemoryImport.Add_Click({Open-FileImport 'memory'})
 
 # A counts-only snapshot precedes the Save dialog. The worker never learns

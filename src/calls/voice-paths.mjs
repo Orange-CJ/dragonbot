@@ -1,8 +1,9 @@
 import {existsSync,lstatSync,readFileSync,realpathSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
 import {ttsSettings} from './tts-models.mjs';
-import {localRoot,projectRoot,silverDragon} from '../paths.mjs';
+import {localRoot,projectRoot,silverDragon,blueWhale} from '../paths.mjs';
 
 // Exports often include bracketed names, spaces and epoch suffixes. Accept
 // basenames only and use the same rules for discovery, config and launch.
@@ -86,19 +87,61 @@ export function hasIrodoriFiles(home){
     'cache/hf/hub/models--Aratako--Irodori-TTS-v5-Small'].every(name=>existsSync(join(home,name)));
 }
 
-// The bundled default and configured local WAVs are pinned separately.
+// Share the exact same installation checks between the catalog and playback.
+// A separate test or portable library does not inherit this user's global TTS.
+const entries=Object.fromEntries(['voxcpm','irodori','breeze'].map(model=>
+  [model,fileURLToPath(new URL('../../voice/live-'+model+'.py',import.meta.url))]));
+export function modelAvailability(paths=voicePaths){
+  return Object.fromEntries(Object.keys(entries).map(name=>[name,hasEngine(name,paths)]));
+}
+
+export function breezeHome(paths=voicePaths,local=paths.ttsHome===voicePaths.ttsHome?process.env.LOCALAPPDATA:undefined){
+  if(paths.breezeHome)return paths.breezeHome;
+  const portable=join(paths.ttsHome||'','BreezeTTS-2');
+  return paths.ttsHome&&existsSync(portable)?portable:local?join(local,'Programs','BreezeTTS-2'):portable;
+}
+export function speechRunner(model,paths){
+  const home=model==='breeze'?breezeHome(paths):paths.ttsHome;
+  const project=model==='breeze'?home:join(home,model==='irodori'?'Irodori-TTS':'VoxCPM');
+  return {entry:entries[model],exe:join(project,'.venv','Scripts','python.exe'),home};
+}
+export function hasEngine(model,paths=voicePaths){
+  if(!paths.ttsHome||!Object.hasOwn(entries,model))return false;
+  const {entry,exe,home}=speechRunner(model,paths);
+  if(!existsSync(entry)||!existsSync(exe))return false;
+  if(model==='irodori')return hasIrodoriFiles(home);
+  if(model==='voxcpm')return ['VoxCPM/src/voxcpm','models/VoxCPM2/config.json'].every(p=>existsSync(join(home,p)));
+  const weights=join(home,'models','Breeze-TTS-2');
+  return ['breeze_infer/runtime.py','breeze_infer/templates.py','models/fast_streaming.py']
+    .every(p=>existsSync(join(home,'engine',p)))&&
+    ['config.json','tokenizer.json','model.safetensors.index.json','model-00001-of-00002.safetensors',
+      'model-00002-of-00002.safetensors','audio_tokenizer/model.safetensors','audio_tokenizer/config.json']
+    .every(p=>existsSync(join(weights,p)));
+}
+
+// Bundled defaults and configured local WAVs are pinned separately.
 // A selected ID is never interpreted as a filename from a caller.
 function configuredReference(id,paths) {
   if (!paths.ttsHome) return null;
-  const bundled=id==='iro'&&!paths.referenceSha256;
-  if(bundled&&!hasIrodoriFiles(paths.ttsHome))return null;
-  const entry = id==='iro' ? {id:'iro',name:'Iro',sha256:bundled?silverDragon.sha256:paths.referenceSha256}
-    : paths.referenceVoices?.find(item=>item.id===id);
+  let entry=paths.referenceVoices?.find(item=>item.id===id),preset;
+  if(id==='iro'){
+    if(!paths.referenceSha256){
+      if(!hasIrodoriFiles(paths.ttsHome))return null;
+      preset=silverDragon;
+    }
+    entry={id,name:'Iro',sha256:preset?.sha256??paths.referenceSha256};
+  }else if(id==='whale'&&!entry){
+    const model=hasEngine('breeze',paths)?'breeze':hasEngine('voxcpm',paths)?'voxcpm':null;
+    if(!model)return null;
+    preset=blueWhale;
+    entry={id,name:'大肥鱼',sha256:preset.sha256,language:'zh',ttsModels:{zh:model},
+      suggestedText:preset.refText,...(model==='breeze'?{refText:preset.refText}:{})};
+  }
   if (!entry?.sha256) return null;
-  const file=bundled?join(projectRoot,silverDragon.asset):join(paths.ttsHome,'references',entry.id+'.wav');
+  const file=preset?join(projectRoot,preset.asset):join(paths.ttsHome,'references',entry.id+'.wav');
   try {
     const stat=lstatSync(file);
-    const expected=bundled?join(realpathSync(projectRoot),silverDragon.asset):
+    const expected=preset?join(realpathSync(projectRoot),preset.asset):
       join(realpathSync(paths.ttsHome),'references',entry.id+'.wav');
     if (!stat.isFile() || stat.size>32*1024*1024 || stat.size<44 ||
         realpathSync(file)!==expected) return null;
@@ -108,8 +151,8 @@ function configuredReference(id,paths) {
     // Older installations registered this exact recording as a local "iro".
     // An unrelated clip with the same filename keeps its previous settings.
     if(id==='iro'&&entry.sha256===silverDragon.sha256)
-      return {...entry,file,name:'银龙',language:'ja',...(bundled?{bundled:true}:{})};
-    return {...entry,file};
+      entry={...entry,name:'银龙',language:'ja'};
+    return {...entry,file,...(preset?{bundled:true}:{})};
   }catch{return null;}
 }
 
@@ -120,7 +163,7 @@ export function referenceFor(id='iro',paths=voicePaths){
   return library.resolve(id,entry);
 }
 export function configuredReferences(paths=voicePaths){
-  return ['iro',...(paths.referenceVoices??[]).map(v=>v.id)]
+  return [...new Set(['iro','whale',...(paths.referenceVoices??[]).map(v=>v.id)])]
     .map(id=>configuredReference(id,paths)).filter(Boolean);
 }
 export function referenceCatalog(paths=voicePaths) {

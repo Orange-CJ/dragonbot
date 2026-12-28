@@ -208,11 +208,19 @@
     const canvas=$('dragon'),button=$('appearance'),dialog=$('appearanceSheet');
     if(typeof dialog?.showModal!=='function')return null;
     const dynamic=$('dynamicFace'),react=$('reactFace'),stop=new AbortController();
+    const replyCues=!decisions&&appearance.replyCues===true;
+    const reactions=decisions||replyCues;
+    if(replyCues)$('reactHint').textContent='通话辅助模型会根据通话转写和触发条件选表情和动作，消耗 API 或订阅额度。关闭后只用本地动作。';
     const cues=window.AstraReactions({specials:appearance.specials,bindings:appearance.settings});
     let stage,settings,raf,last=0,ready=false,disposed=false,active=false;
     let previousVoice=false;
     const shot=$('changeShot');
-    if(appearance.custom){
+    if(appearance.id==='whale'){
+      $('dynamicTitle').textContent='蓝鲸女仆';
+      dynamic.setAttribute('aria-label','蓝鲸女仆');
+      $('avatarCredit').hidden=true;
+      $('whaleCredit').hidden=false;
+    }else if(appearance.custom){
       $('dynamicTitle').textContent='动态形象';
       dynamic.setAttribute('aria-label','动态形象');
       $('avatarCredit').hidden=true;
@@ -260,7 +268,7 @@
     }
     function refresh(){
       cancelAnimationFrame(raf);
-      react.disabled=!dynamic.checked||!decisions;
+      react.disabled=!dynamic.checked||!reactions;
       updateShot();
       if(visible()){
         document.body.dataset.avatar='on';
@@ -268,8 +276,8 @@
       }else delete document.body.dataset.avatar;
       changed();
     }
-    dynamic.checked=true;react.checked=decisions;
-    button.hidden=false;$('reactOption').hidden=!decisions;
+    dynamic.checked=true;react.checked=reactions;
+    button.hidden=false;$('reactOption').hidden=!reactions;
     button.onclick=()=>dialog.showModal();
     $('appearanceDone').onclick=()=>dialog.close();
     dialog.onclick=e=>{if(e.target===dialog)dialog.close();};
@@ -295,8 +303,13 @@
     return {
       get visible(){return visible();},
       get metered(){return visible()&&decisions&&react.checked;},
-      connect(enabled,ids){active=true;cues.enable(enabled===true,ids);},
+      get replyCues(){return visible()&&replyCues&&react.checked;},
+      connect(enabled,ids,replyIds){
+        active=true;
+        cues.enable(decisions&&enabled===true,ids,replyCues&&react.checked?replyIds:undefined);
+      },
       event(e,route){if(active&&visible())cues.event(e,route);},
+      auxiliary(m){if(active&&visible()&&replyCues&&react.checked)cues.auxiliary(m);},
       speak(m){if(active&&visible())cues.start(m);},
       phase(name){if(active&&visible())cues.phase(name);},
       film(){

@@ -11,7 +11,7 @@ foreach($node in ([xml]$markup).SelectNodes('//*[@Name]')){
     if($null -ne $part){Set-Variable -Name "ui$n" -Value $part}
 }
 $helpers=@('Fit-Panel','Get-EditorValue','Add-CallChoice','Stop-VoiceSample','ConvertTo-BridgeLine',
-    'Show-CallSection','Show-Feedback','Update-LiveButtons')
+    'Show-CallSection','Show-Feedback','Update-LiveButtons','Save-CallNumber')
 foreach($file in 'panel.ps1','companions.ps1'){
     $tokens=$null;$problems=$null
     $ast=[System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root $file),[ref]$tokens,[ref]$problems)
@@ -48,7 +48,6 @@ Fit-Panel 1366 768
 $script:queuedPreferences=@{}
 $script:stats=@{voiceChoice='bailin';callSound='native';callAvailable=$true;rvcReady=$true
     rvcModel='sample';rvcIndex='none';rvcIndexRate=0;rvcPitch=-2;callMinutes=15}
-$uiVoiceImport.IsEnabled=$true
 Add-CallChoice $uiRvcModel 'sample' '本机模型'
 $uiRvcModel.SelectedIndex=0
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'call-center.ps1'))))

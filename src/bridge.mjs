@@ -1,6 +1,9 @@
 import {installCompanion,companion,contextPolicy,profileDir} from './companion.mjs';
-import {configureProvider} from './chat/provider.mjs';
+import {configureProvider,forCall,request} from './chat/provider.mjs';
+import {describeFrame} from './subscription/text.mjs';
+import {checkSubscription,closeSubscriptions} from './subscription/codex.mjs';
 import {loadAvatar} from './calls/avatar.mjs';
+import {judgeReaction} from './calls/aux-reaction.mjs';
 import {createBili} from './bilibili/bili.mjs';
 import QRCode from 'qrcode-terminal/vendor/QRCode/index.js';
 import levels from 'qrcode-terminal/vendor/QRCode/QRErrorCorrectLevel.js';
@@ -15,6 +18,7 @@ import {installReferenceLibrary,configuredReferences} from './calls/voice-paths.
 import {openReferenceLibrary,breezeTranscripts} from './calls/voice-import.mjs';
 import {rvcCatalog,rvcMenu} from './calls/rvc-settings.mjs';
 import {canConvert} from './calls/live-vc-worker.mjs';
+import {asrAvailable,qwenAsr} from './calls/local-asr.mjs';
 import {hasModel,modelAvailability,breezeHome} from './calls/live-speech.mjs';
 import {changedRoutes} from './calls/tts-models.mjs';
 import {callRanges,captionMenu} from './calls/call-options.mjs';
@@ -36,7 +40,7 @@ delete process.env.OPENAI_API_KEY;
 const recall=createRecall();
 let bot, endScan, configure, editMemory, localCall, localBili, disconnect, refreshRvc, active=false, memoryKey, testOnce=false, liveOnce=false;
 const sharedRoot=join(process.env.LOCALAPPDATA,'AstraQQ');
-let folder=sharedRoot,pendingLogin,pendingChoices,confirmBinding=false;
+let folder=sharedRoot,pendingLogin,pendingChoices,confirmBinding=false,subscriptionCatalog;
 let studio,native,phone,voiceLibrary,importVoice,reloadVoices,voiceChanges,voiceReplies,changeQQ,closing=false;
 const input=createInterface({input:process.stdin,terminal:false});
 const fatal=()=>{emit('failed');setTimeout(()=>process.exit(1),200);};
@@ -123,13 +127,20 @@ function startProfile(login){
   const rvc=rvcCatalog();
   // Private one-time panel message. Never add the file catalog to call
   // context, status.json, model instructions or the phone API.
-  emit('callMenu',{ranges:callRanges,...menu,captionModels:captionMenu(companion),rvc:rvcMenu(rvc),engines:{models:modelAvailability(),ja:hasModel('ja'),zh:hasModel('zh')}});
+  emit('callMenu',{ranges:callRanges,...menu,captionModels:captionMenu(companion),rvc:rvcMenu(rvc),
+    engines:{models:modelAvailability(),ja:hasModel('ja'),zh:hasModel('zh'),
+      asr:asrAvailable(),qwenAsr:asrAvailable(undefined,qwenAsr)}});
   voiceReplies=createVoiceReplies({upload:(target,clip)=>uploadQQVoice(bot,target,clip),
     onPhase:phase=>emit('qqSpeech',{phase})});
-  const dialogue=createDialogue({bili,voiceReplies,rvc,canConvert,contextPolicy:contextPolicy(companion),ttsVoices:ttsOptions,voiceChanges,
+  const dialogue=createDialogue({bili,voiceReplies,rvc,canConvert,contextPolicy:contextPolicy(companion,subscriptionCatalog),ttsVoices:ttsOptions,voiceChanges,
     onNativeMenu:menu=>emit('nativeMenu',menu),
     owner:login?.userOpenid,recall,silverVoice:readSilver(folder),frostVoice:readFrost(folder),sugarVoice:readSugar(folder),
-    voiceFactory:!key?undefined:hooks=>calls=createCalls({key,...hooks,phoneRoute:()=>phone.route(),prewarm:true,residentSpeech:voiceReplies,
+    voiceFactory:!key&&companion.callSource==='api'?undefined:hooks=>calls=createCalls({
+      ...hooks,key:companion.callSource==='api'&&!companion.localAsr?key:undefined,subscription:companion.callSource==='subscription',
+      localAsr:companion.localAsr,localService:companion.callSource,
+      describe:forCall((jpeg,screen,signal,context)=>describeFrame(jpeg,screen,signal,context,
+        (payload,options)=>request(key,payload,options))),
+      delegate:forCall(hooks.delegate),translate:forCall(hooks.translate),phoneRoute:()=>phone.route(),prewarm:true,residentSpeech:voiceReplies,
       companionName:companion.name,avatar:()=>loadAvatar(undefined,companion.avatar),
       ...(!companion.legacy?{artwork:()=>null}:{}),
       onStatus:(phase,url,local,expiresAt)=>{
@@ -154,14 +165,15 @@ function startProfile(login){
     ask:(hist,txt,context)=>answer(key,hist,txt,context),
     count:(hist,txt,context)=>countInput(key,hist,txt,context),
     summarize:(prior,turns)=>summarize(key,prior,turns),
-    reviewCall:input=>reviewCall(key,input),
+    reviewCall:forCall(input=>reviewCall(key,input)),
+    judge:forCall((choices,text,options)=>judgeReaction(key,choices,text,options)),
     search:(query,time,style)=>searchWeb(key,query,time,style),
     exa,readExa:(query,time,style,pages)=>readExa(key,query,time,style,pages),
     composeSearch:input=>composeSearch(key,input),
     composeInvite:input=>composeInvite(key,input),
     publishSources:items=>emit('sources',{items}),report:emit
   });
-  native=nativeStudio({key,dialogue,calling:()=>!!calls?.busy,
+  native=companion.callSource!=='api'||companion.localAsr?undefined:nativeStudio({key,dialogue,calling:()=>!!calls?.busy,
     progress:(request,stage)=>emit('nativeProgress',{request,stage})});
   configure=dialogue.configure;
   editMemory=dialogue.editMemory;
@@ -291,7 +303,7 @@ input.on('line',async line=>{
     }
     if(item?.type==='avatarStudio'){
       try{
-        if(!studio||studio.closed)studio=await openAvatarStudio();
+        if(!studio||studio.closed)studio=await openAvatarStudio(undefined,{selection:companion.avatar});
         emit('avatarStudio',{localUrl:studio.url});
       }catch{emit('avatarStudio');}
       return;
@@ -327,16 +339,25 @@ input.on('line',async line=>{
     installReferenceLibrary(voiceLibrary);
     confirmBinding=config.confirmBinding===true;
     if(config.openaiKey!==undefined)key=config.openaiKey;
+    const sources=[companion.chatSource,companion.callSource,companion.auxSource];
+    if(!sources.includes('api'))key=undefined;
     if(typeof key!=='string'&&key!=null||key&&!/^[\x21-\x7e]{1,4096}$/.test(key))throw Error('credential');
-    configureProvider(config.customKey);
+    if(sources.includes('deepseek')&&!config.deepseekKey)return emit('noKey');
+    if(companion.chatSource!=='subscription')configureProvider(config.customKey,undefined,config.deepseekKey);
   }catch{return emit('invalidProfile');}
   memoryKey=Buffer.from(config.memoryKey,'base64');
   if(memoryKey.length!==32)return emit('memoryError');
   liveOnce=config.liveOnce===true&&!!login?.userOpenid;
   testOnce=!liveOnce&&config.testOnce===true && !!login?.userOpenid;
-  if(!key&&companion.protocol==='openai')return emit('noKey');
+  if(!key&&companion.chatSource==='api'&&companion.callSource==='api')return emit('noKey');
   mkdirSync(folder,{recursive:true});
-  await recall.warm();
+  // Resolve the active Codex default once per worker, alongside local warmup.
+  // A missing CLI must not prevent a separate API call connection starting.
+  await Promise.all([recall.warm(),companion.chatSource==='subscription'?
+    checkSubscription({chatOnly:true}).then(catalog=>{
+      subscriptionCatalog=catalog;
+      configureProvider(config.customKey,catalog,config.deepseekKey);
+    }):undefined]);
   if(closing)return;
   if(config.scan===true){
     try{await bind();}catch{emit('badScan');}
@@ -351,5 +372,7 @@ input.on('close',()=>{
   studio?.close();
   disconnect?.();endScan?.();bot?.stop();
   // Give the live sideband a brief chance to flush session.close.
-  setTimeout(()=>process.exit(0),350).unref();
+  if([companion.chatSource,companion.callSource,companion.auxSource].includes('subscription')){
+    setTimeout(()=>void closeSubscriptions().finally(()=>process.exit(0)),350);
+  }else setTimeout(()=>process.exit(0),350).unref();
 });

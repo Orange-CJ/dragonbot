@@ -12,9 +12,59 @@ $script:profilePanel=''
 function New-CompanionRecord([string]$id,[string]$name){
     return [pscustomobject]@{
         id=$id;name=$name;personality='';voiceStyle='';enabled=$true;avatar=''
+        preset='';greeting=''
         model='gpt-6.3-astra';protocol='openai';endpoint='';window=0
-        openaiKey='';customKey='';useEnv=$true
+        chatSource='api';callSource='api';auxSource='';localAsr=$false
+        apiVoiceModel='gpt-live-1.2';apiAuxModel='';apiChatEffort='';apiVoiceEffort='';apiCallEffort=''
+        subscriptionChatModel='';subscriptionVoiceModel='@live';subscriptionCallModel='';subscriptionWindow=0
+        subscriptionChatEffort='low';subscriptionVoiceEffort='low';subscriptionCallEffort='low'
+        deepseekChatModel='deepseek-flash';deepseekVoiceModel='deepseek-flash';deepseekAuxModel='deepseek-flash'
+        deepseekChatEffort='none';deepseekVoiceEffort='none';deepseekAuxEffort='none';deepseekWindow=0
+        customProtocol='responses';customModel='';customVoiceModel='';customAuxModel='';customWindow=0
+        openaiKey='';customKey='';useEnv=$true;deepseekKey='';useDeepLocal=$true
     }
+}
+function New-WhaleCompanionRecord {
+    $entry=New-CompanionRecord ([Guid]::NewGuid().ToString('N')) '大肥鱼'
+    $entry.preset='whale'
+    $entry.personality=[IO.File]::ReadAllText((Join-Path $repo 'prompts\大肥鱼.md')).Trim()
+    $entry.voiceStyle=[IO.File]::ReadAllText((Join-Path $repo 'prompts\大肥鱼语音.md')).Trim()
+    $entry.avatar='whale'
+    $entry.chatSource='deepseek'
+    $entry.callSource='deepseek'
+    $entry.auxSource='deepseek'
+    $entry.localAsr=$true
+    return $entry
+}
+function Update-WhaleDefaultText($entry){
+    # Only replace an unchanged copy of a shipped text. Check the two fields
+    # independently, normalizing Windows line endings before comparing.
+    $old=@{
+        personality='28ace0abf2cfc6b3a3f9912f5c63429e50e67515005694f8af9578ec42863519'
+        voiceStyle='237ddfb2eea2d7bb9c8510b1c4f9ae550deca74270fcee61efb8fb8957ac1d56'
+    }
+    $file=@{personality='大肥鱼.md';voiceStyle='大肥鱼语音.md'}
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{
+        foreach($field in $old.Keys){
+            $text=([string]$entry.$field).Trim().Replace("`r`n","`n")
+            $hash=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text))).Replace('-','')
+            if($hash -ne $old[$field]){continue}
+            try{$next=[IO.File]::ReadAllText((Join-Path $repo ('prompts\'+$file[$field]))).Trim()}
+            catch{continue}
+            if($next){$entry.$field=$next}
+        }
+    }finally{$sha.Dispose()}
+}
+function Get-DefaultCompanionGreeting($entry,[string]$name=$entry.name){
+    if($entry.preset -eq 'whale'){return '我饿了~要吃白饭~'}
+    if($entry.id -ceq 'astra' -and $name -ceq 'Astra'){return '靠窗的位置，给你留着呢。'}
+    return '我在呢，想聊就叫我。'
+}
+function Get-CompanionGreeting($entry){
+    $text=([string]$entry.greeting).Trim()
+    if($text){return $text}
+    return Get-DefaultCompanionGreeting $entry
 }
 function Get-CompanionHome([string]$id){
     if($id -ceq 'astra'){return $dir}
@@ -29,7 +79,20 @@ function Get-CompanionLoginPath([string]$id){
 }
 function Read-CompanionBook {
     $script:book=@(New-CompanionRecord 'astra' 'Astra')
-    if(![IO.File]::Exists($script:bookFile)){return}
+    if(![IO.File]::Exists($script:bookFile)){
+        # Older single-companion installs have no book. Leave their roster alone.
+        foreach($marker in 'qq.dpapi','memory-key.dpapi','companions'){
+            if(Test-Path -LiteralPath (Join-Path $dir $marker)){return}
+        }
+        try{
+            # Persist the generated ID before a worker can create a memory vault.
+            Save-CompanionBook ($script:book + (New-WhaleCompanionRecord))
+        }catch{
+            # Keep Astra usable. The preset can still be added in the editor.
+            Write-Warning '大肥鱼预设未保存，请检查安装文件和数据目录权限，在伙伴管理中重新添加。'
+        }
+        return
+    }
     try{
         $stored=Read-Login $script:bookFile
         if($stored.version -ne 1 -or $stored.profiles[0].id -cne 'astra'){throw 'book'}
@@ -37,6 +100,29 @@ function Read-CompanionBook {
         foreach($entry in $stored.profiles){
             [void](Get-CompanionHome $entry.id)
             if($ids.ContainsKey($entry.id) -or !$entry.name -or $entry.protocol -notin @('openai','responses','chat')){throw 'record'}
+            $oldVoice=!$entry.PSObject.Properties['subscriptionVoiceModel']
+            $oldWhale=!$entry.PSObject.Properties['preset'] -and $entry.name -ceq '大肥鱼' -and $entry.avatar -ceq 'whale'
+            foreach($prop in $script:book[0].PSObject.Properties){
+                if(!$entry.PSObject.Properties[$prop.Name]){$entry|Add-Member -NotePropertyName $prop.Name -NotePropertyValue $prop.Value}
+            }
+            if($oldWhale){$entry.preset='whale'}
+            if($entry.preset -ceq 'whale'){Update-WhaleDefaultText $entry}
+            foreach($source in 'chatSource','callSource'){
+                if($entry.$source -cnotin @('api','subscription','deepseek','custom')){throw 'source'}
+            }
+            # Older versions stored the compatible endpoint in the OpenAI slot.
+            # Do not switch its existing, separately selected call connection.
+            if($entry.protocol -in @('chat','responses')){
+                $entry.customProtocol=$entry.protocol;$entry.customModel=$entry.model;$entry.customWindow=$entry.window
+                if($entry.chatSource -eq 'api'){$entry.chatSource='custom'}
+                $entry.protocol='openai';$entry.model='gpt-6.3-astra';$entry.window=0
+            }
+            if($entry.auxSource -cnotin @('','api','subscription','deepseek','custom')){throw 'auxSource'}
+            if($entry.localAsr -isnot [bool]){throw 'localAsr'}
+            if($oldVoice -and $entry.localAsr -and $entry.callSource -eq 'subscription'){
+                $entry.subscriptionVoiceModel=if($entry.subscriptionChatModel){$entry.subscriptionChatModel}else{'@default'}
+                $entry.subscriptionVoiceEffort=$entry.subscriptionChatEffort
+            }
             $ids[$entry.id]=$true
         }
         $script:book=@($stored.profiles)
@@ -53,10 +139,77 @@ function Get-OpenAIKeyFor($entry){
     if($entry.useEnv){return [Environment]::GetEnvironmentVariable('OPENAI_API_KEY','User')}
     return ''
 }
+function Get-LocalDeepSeekKey {
+    $file=Join-Path $dir 'deepseek.dpapi'
+    if([IO.File]::Exists($file)){
+        try{
+            $saved=Read-Login $file
+            if($saved.version -eq 1 -and $saved.key){return [string]$saved.key}
+        }catch{}
+        return ''
+    }
+    return [string][Environment]::GetEnvironmentVariable('DEEPSEEK_API_KEY','User')
+}
+function Get-DeepSeekKeyFor($entry){
+    if($entry.deepseekKey){return [string]$entry.deepseekKey}
+    if($entry.useDeepLocal){return Get-LocalDeepSeekKey}
+    return ''
+}
+function Get-AuxSource($entry){
+    if($entry.auxSource){return $entry.auxSource}
+    if($entry.callSource -eq 'api'){return $entry.chatSource}
+    return $entry.callSource
+}
 function Get-CompanionPublicSettings($entry){
+    # Send only the selected route and public options. No provider's saved
+    # password, inactive endpoint or other companion crosses this boundary.
     $profile=@{}
-    foreach($key in 'id','name','personality','voiceStyle','model','protocol','endpoint','avatar','window'){
+    foreach($key in 'id','name','personality','voiceStyle','avatar','chatSource','callSource','localAsr',
+        'subscriptionChatModel','subscriptionCallModel','subscriptionWindow',
+        'subscriptionChatEffort','subscriptionCallEffort','apiChatEffort','apiCallEffort'){
         $profile[$key]=$entry.$key
+    }
+    $aux=Get-AuxSource $entry
+    if($entry.auxSource){$profile.auxSource=$aux}
+    if($entry.callSource -eq 'custom' -or $aux -eq 'custom'){
+        $profile.customProtocol=$entry.customProtocol;$profile.customEndpoint=$entry.endpoint
+    }
+    $profile.model=$entry.model;$profile.protocol='openai';$profile.window=$entry.window
+    switch($entry.chatSource){
+        'custom' {
+            $profile.protocol=$entry.customProtocol;$profile.endpoint=$entry.endpoint
+            $profile.model=$entry.customModel;$profile.window=$entry.customWindow
+        }
+        'deepseek' {
+            $profile.protocol='deepseek';$profile.model=$entry.deepseekChatModel
+            $profile.window=$entry.deepseekWindow;$profile.apiChatEffort=$entry.deepseekChatEffort
+        }
+    }
+    switch($entry.callSource){
+        'api' {
+            if($entry.localAsr){$profile.voiceModel=$entry.apiVoiceModel;$profile.voiceEffort=$entry.apiVoiceEffort}
+        }
+        'subscription' {
+            if($entry.localAsr){
+                $profile.voiceModel=if($entry.subscriptionVoiceModel -eq '@default'){''}else{$entry.subscriptionVoiceModel}
+                $profile.voiceEffort=$entry.subscriptionVoiceEffort
+            }
+        }
+        'deepseek' {
+            $profile.voiceModel=$entry.deepseekVoiceModel;$profile.voiceEffort=$entry.deepseekVoiceEffort
+        }
+        'custom' {
+            $profile.voiceModel=if($entry.customVoiceModel){$entry.customVoiceModel}else{$entry.customModel}
+        }
+    }
+    switch($aux){
+        'api' {$profile.auxModel=$entry.apiAuxModel}
+        'deepseek' {
+            $profile.auxModel=$entry.deepseekAuxModel;$profile.apiCallEffort=$entry.deepseekAuxEffort
+        }
+        'custom' {
+            $profile.auxModel=if($entry.customAuxModel){$entry.customAuxModel}else{$entry.customModel}
+        }
     }
     return $profile
 }
@@ -112,8 +265,11 @@ function Start-CompanionWorker($entry,[bool]$fresh=$false,[bool]$allowScan=$fals
     try{
         $folder=Get-CompanionHome $id
         [void][IO.Directory]::CreateDirectory($folder)
-        $token=Get-OpenAIKeyFor $entry
-        if(!$token -and $entry.protocol -eq 'openai'){Set-CompanionPhase $slot 'noKey';return}
+        $sources=@($entry.chatSource,$entry.callSource,(Get-AuxSource $entry))
+        $token=if('api' -in $sources){Get-OpenAIKeyFor $entry}else{''}
+        $deep=if('deepseek' -in $sources){Get-DeepSeekKeyFor $entry}else{''}
+        if((!$token -and $entry.chatSource -eq 'api' -and $entry.callSource -eq 'api') -or
+           (!$deep -and 'deepseek' -in $sources)){Set-CompanionPhase $slot 'noKey';return}
         $file=Get-CompanionLoginPath $id
         $account=$null
         if(!$fresh){
@@ -139,7 +295,8 @@ function Start-CompanionWorker($entry,[bool]$fresh=$false,[bool]$allowScan=$fals
             login=$account;memoryKey=$memoryKey;confirmBinding=$true;scan=$slot.scanning
             testOnce=($legacy -and $script:testOnce);liveOnce=($legacy -and $script:liveOnce)
             profile=(Get-CompanionPublicSettings $entry);openaiKey=[string]$token
-            customKey=$(if($entry.protocol -ne 'openai'){[string]$entry.customKey}else{''})
+            customKey=$(if('custom' -in $sources){[string]$entry.customKey}else{''})
+            deepseekKey=[string]$deep
         }
         try{
             $usage=Read-Login (Join-Path $folder 'voice-usage.dpapi')
@@ -413,23 +570,40 @@ function Set-ActiveCompanion([string]$id){
     $entry=Get-Companion $id
     if(!$entry){throw 'missing profile'}
     $script:activeId=$id
+    $script:subscriptionCall=$entry.callSource -eq 'subscription'
+    $script:localAsrCall=$entry.localAsr
+    $script:fixedCaption=$entry.localAsr -or ($(Get-AuxSource $entry) -ne 'api') -or [bool]$entry.apiAuxModel
+    $script:localAsrLabel=switch($entry.callSource){'deepseek'{'DeepSeek'}'api'{'OpenAI API'}'custom'{'兼容接口'}default{'订阅'}}
     $script:vault=Get-CompanionLoginPath $id
     $uiArt.Source=if($id -eq 'astra' -and $entry.name -ceq 'Astra'){$script:primaryArt}else{$null}
     $uiWordmark.Text=$entry.name
     $uiWordmark.ToolTip=$entry.name
-    $uiChatModelName.Text=if($entry.model -eq 'gpt-6.3-astra'){'GPT-6.3 Astra'}else{$entry.model}
-    $uiChatModelName.ToolTip=$entry.model
+    $sub=$entry.chatSource -eq 'subscription'
+    $uiChatModelName.Text=if($sub -and $entry.subscriptionChatModel){$entry.subscriptionChatModel}
+        elseif($sub){'ChatGPT 订阅'}elseif($entry.chatSource -eq 'deepseek'){$entry.deepseekChatModel}
+        elseif($entry.chatSource -eq 'custom'){$entry.customModel}
+        elseif($entry.model -eq 'gpt-6.3-astra'){'GPT-6.3 Astra'}else{$entry.model}
+    $uiChatModelName.ToolTip=if($sub -and $entry.subscriptionChatModel){'ChatGPT 订阅 · '+$entry.subscriptionChatModel}else{$uiChatModelName.Text}
     $uiCompanionHubLabel.Text=if($script:book.Count -gt 1){"伙伴管理 · $($script:book.Count)"}else{'伙伴管理'}
     $uiPersonaHint.Text=if($id -eq 'astra' -and !$entry.personality -and $entry.name -ceq 'Astra'){
-        'QQ 聊天和原生通话共用这份设定，下次聊天或通话时生效。'
+        '聊天和原生通话共用这份设定，下次聊天或通话时生效。'
     }else{"在「伙伴管理」中修改 $($entry.name) 的独立设定。"}
     $uiPersona.IsEnabled=$true
     $uiMemoryReplyLabelText.Text=$entry.name
     $window.Title='DragonBot · '+$entry.name
 }
-function Select-InitialCompanion {
+function Select-InitialCompanion([string]$preferred=''){
+    # A one-time return to the open companion must not change the next launch.
+    if($preferred){
+        $match=Get-Companion $preferred
+        if($match.enabled){Set-ActiveCompanion $match.id;return}
+    }
     $enabled=@($script:book|Where-Object {$_.enabled})
-    $chosen=$enabled|Where-Object {$_.protocol -ne 'openai' -or (Get-OpenAIKeyFor $_)}|Select-Object -First 1
+    $chosen=$enabled|Where-Object {
+        $sources=@($_.chatSource,$_.callSource,(Get-AuxSource $_))
+        ('deepseek' -notin $sources -or (Get-DeepSeekKeyFor $_)) -and
+          ($_.chatSource -ne 'api' -or $_.callSource -ne 'api' -or (Get-OpenAIKeyFor $_))
+    }|Select-Object -First 1
     if(!$chosen){$chosen=if($enabled.Count){$enabled[0]}else{$script:book[0]}}
     Set-ActiveCompanion $chosen.id
 }
@@ -507,6 +681,7 @@ function Update-CompanionList {
             foreach($row in $rows){[void]$uiCompanionList.Items.Add($row)}
         }
         $uiCompanionList.SelectedIndex=$index
+        $uiCompanionWhale.Visibility=if($script:bookFault -or '大肥鱼' -in $script:book.name){'Collapsed'}else{'Visible'}
         $uiCompanionCount.Text="我的伙伴 · $($rows.Count)"
     }finally{$script:profileSync=$before}
 }

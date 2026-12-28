@@ -6,7 +6,7 @@ const on=(id,fn)=>$(id).addEventListener('click',fn);
 const pressed=(node,yes)=>node.setAttribute('aria-pressed',String(!!yes));
 const token=location.hash.slice(1);
 history.replaceState(null,'','/');
-let list,engines,current,draft,original,stage,abort,raf,pending=null,tab='frame',key='happy',busy=true;
+let list,selection,engines,current,draft,original,stage,abort,raf,pending=null,tab='frame',key='happy',busy=true;
 let talk=false,listen=false,gestureAt=0,mark='idle';
 const types={langcore:'LangCore',cubism:'Cubism'};
 const errorText='请从电脑端重新打开「形象设置」';
@@ -31,12 +31,13 @@ async function post(path,body={}){
   return path==='model'?result.arrayBuffer():result.json();
 }
 const saved=id=>list?.models.find(item=>item.id===id);
-const changed=()=>!!draft&&(pending?.id===current?.id||original!==JSON.stringify(profile(draft)));
+const missingWhale=()=>selection==='whale'&&!saved('whale');
+const changed=()=>!!current&&!!draft&&(pending?.id===current.id||original!==JSON.stringify(profile(draft)));
 function controlsState(updateNotice=true){
   const editing=!!stage&&!busy;
-  const dirty=changed(),use=!!current&&list.active!==current.id;
+  const dirty=changed(),use=!selection&&!!current&&list.active!==current.id;
   $('save').disabled=!editing||(!dirty&&!use);
-  $('save').querySelector('span').textContent=use?(dirty?'保存并使用':'使用此形象'):'保存设置';
+  $('save').querySelector('span').textContent=use?(dirty?'保存并使用':'使用此形象'):pending&&!saved(pending.id)?'添加到形象库':'保存设置';
   $('models').disabled=busy||!list?.models.length;
   $('import').disabled=busy||!engines||!(engines.langcore||engines.cubism);
   for(const id of ['talk','listen','restore'])$(id).disabled=!editing;
@@ -49,9 +50,14 @@ function refreshSelection(){
   if(pending&&!saved(pending.id))rows.push(pending);
   $('models').replaceChildren(...rows.map(m=>new Option(m.label,m.id)));
   if(current)$('models').value=current.id;
-  else $('models').add(new Option('尚未导入形象',''));
-  $('badge').hidden=!current||current.id!==list.active;
+  else $('models').add(new Option(missingWhale()?'蓝鲸女仆未安装':'尚未导入形象','',true,true));
+  $('badge').hidden=!current||current.id!==(selection||list.active);
+  $('whaleInfo').hidden=current?.id!=='whale';
+  if(selection)$('scope').textContent=selection===current?.id
+    ?'当前伙伴已选用这个形象。保存只更新形象设置，形象库的默认选择不变。'
+    :'这里可以预览和编辑形象。要更换当前伙伴的形象，请到伙伴设置中选择。';
 }
+on('whaleInfo',()=>$('whaleCredit').showModal());
 function normal(){
   talk=listen=false;mark='idle';gestureAt=0;pressed($('talk'),false);pressed($('listen'),false);
   stage?.clear();
@@ -93,7 +99,8 @@ async function select(item){
   tab='frame';buildFrame();
   if(!item){
     busy=false;controlsState(false);
-    message(engines.cubism||engines.langcore?'点「导入模型」，选择你的第一个形象。':'请先安装 Cubism 或 LangCore 组件。');
+    message(missingWhale()?'运行「安装环境.cmd」，选择「大肥鱼形象」，安装后重新打开形象设置。':
+      engines.cubism||engines.langcore?'点「导入模型」，选择你的第一个形象。':'请先安装 Cubism 或 LangCore 组件。');
     return;
   }
   message('正在准备形象…');
@@ -108,7 +115,7 @@ async function select(item){
     const info=stage.details;
     $('meta').textContent=[types[item.kind],info.parameters.length+' 个参数',
       info.expressions.length?info.expressions.length+' 个模型表情':'9 种基础表情',
-      info.motions.length?info.motions.length+' 段模型动作':'5 种基础动作'].join('　·　');
+      info.motions.length?info.motions.length+' 段模型动作':'5 种基础动作'].join(' · ');
     showTab('frame');message();loop.last=0;loop(performance.now());
     busy=false;controlsState();
   }catch(e){
@@ -134,10 +141,10 @@ on('save',async()=>{
   busy=true;controlsState(false);notice('正在保存…');
   try{
     const id=current.id;
-    list=await post('save',{id,label:current.label,settings:draft,activate:true,revision:list.revision});
+    list=await post('save',{id,label:current.label,settings:draft,activate:!selection,revision:list.revision});
     pending=null;current=saved(id);
     draft=profile(current.settings);original=JSON.stringify(draft);refreshSelection();
-    notice('已保存，下次通话生效');
+    notice(selection&&selection!==id?'已保存到形象库':'已保存，下次通话生效');
   }catch(e){notice(e.message,true);}
   finally{busy=false;controlsState(false);}
 });
@@ -312,10 +319,12 @@ function refreshCues(){
   stage.clear();buildCues();showAction();play();controlsState();
 }
 on('resetMap',async()=>{
-  const keys=Object.keys(cueKeys[tab]),rules=currentRules();
-  if(!keys.some(id=>rules[id]||draft[tab][id]))return;
+  const keys=Object.keys(cueKeys[tab]),rules=currentRules(),defaults=profile(current.defaults);
+  if(!keys.some(id=>rules[id]||draft[tab][id]||defaults[tab][id]))return;
   if(!await confirmChange('重置预设'+cueKind()+'？','预设的绑定和触发条件将恢复默认。你新建的'+cueKind()+'会保留。','重置'))return;
   for(const id of keys){delete draft[tab][id];delete rules[id];}
+  Object.assign(draft[tab],defaults[tab]);
+  Object.assign(rules,defaults.rules[tab]);
   refreshCues();
 });
 let editingCue;
@@ -343,7 +352,7 @@ function editCue(create){
   if(custom)fillTargets(target,id,draft[tab][id]);
   $('applyRule').textContent=create?'添加并预览':'应用并预览';
   $('deleteCue').hidden=!rule;
-  $('deleteCue').textContent=custom?'删除'+cueKind():'恢复默认条件';
+  $('deleteCue').textContent=custom?'删除'+cueKind():current.defaults?.rules[tab]?.[id]?'清除触发条件':'恢复默认条件';
   countCondition();$('ruleDialog').showModal();
   (custom?name:when).focus();
 }
@@ -511,6 +520,6 @@ $('picker').addEventListener('close',()=>{if(!busy){selectedFiles=null;$('folder
 addEventListener('beforeunload',event=>{if(changed()){event.preventDefault();event.returnValue='';}});
 addEventListener('pagehide',()=>{abort?.abort();cancelAnimationFrame(raf);stage?.dispose();},{once:true});
 try{
-  list=await post('list');engines=list.engines;
-  await select(saved(list.active)||list.models.find(m=>engines[m.kind])||list.models[0]||null);
+  list=await post('list');engines=list.engines;selection=list.selection;
+  await select(missingWhale()?null:saved(selection)||saved(list.active)||list.models.find(m=>engines[m.kind])||list.models[0]||null);
 }catch(e){notice(e.message,true);message(errorText);}

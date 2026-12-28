@@ -142,7 +142,7 @@ function Update-NativeTrial {
     }
 }
 function Update-NativeControls {
-    $online=$script:connected -and $script:hasReport -and $script:nativeSaved
+    $online=$script:connected -and $script:hasReport -and $script:nativeSaved -and !$script:subscriptionCall -and !$script:localAsrCall
     $saving=$script:pendingUpdate -or $script:nativeRequest
     $free=$online -and !$saving -and $script:state -notin $script:working
     $busy=$script:callPhase -in @('opening','ready','connecting','active')

@@ -97,7 +97,7 @@ async function serveWindow(files,pages,idle,onPost){
   return {url:'http://'+host+'/#'+token,close,get closed(){return stopped;}};
 }
 
-export async function openAvatarStudio(root=localRoot,{idle=30*60000}={}){
+export async function openAvatarStudio(root=localRoot,{idle=30*60000,selection=''}={}){
   const files=avatarRuntimes(root);
   const engines={cubism:files.has('/cubism-core.js'),langcore:files.has('/dragon-runtime.js')};
   let receiving=false,pending;
@@ -116,9 +116,17 @@ export async function openAvatarStudio(root=localRoot,{idle=30*60000}={}){
     }
     const data=await payload(req,false);
     if(!data||typeof data!=='object'||stopped())return reply(res,400);
-    if(req.url==='/local/list')return reply(res,200,{engines,...avatarLibrary(root)});
+    if(req.url==='/local/list'){
+      // The panel may reopen the same loopback session after a first install.
+      if(!engines.langcore){
+        const runtime=avatarRuntimes(root).get('/dragon-runtime.js');
+        if(runtime){files.set('/dragon-runtime.js',runtime);engines.langcore=true;}
+      }
+      return reply(res,200,{engines,selection,...avatarLibrary(root)});
+    }
     if(req.url==='/local/save'){
-      const result=saveCharacter(root,data,pending);
+      // A companion with a fixed avatar edits the model, never the shared selection.
+      const result=saveCharacter(root,selection?{...data,activate:false}:data,pending);
       if(pending?.id===data.id)pending=null;
       return reply(res,200,result);
     }

@@ -1,7 +1,8 @@
-import {existsSync} from 'node:fs';
+import {copyFileSync,existsSync,readFileSync} from 'node:fs';
+import {asrFiles,qwenAsr,qwenAsrFiles} from '../../src/calls/local-asr.mjs';
 import {join} from 'node:path';
 import {ffmpegSha256,projectRoot,tunnelSha256} from '../../src/paths.mjs';
-import {download,ensureDir,matches,run,unpack} from './files.mjs';
+import {download,ensureDir,matches,run,save,unpack} from './files.mjs';
 import {installDeps} from './npm.mjs';
 import {linkBreeze} from './breeze.mjs';
 import {linkRvc} from './rvc.mjs';
@@ -12,12 +13,15 @@ export const components={
   preview:'电脑面板动态预览 · WebView2 组件',
   phone:'手机通话 · Cloudflare 隧道程序',
   ffmpeg:'FFmpeg · 处理动图、视频和音频',
-  zh:'中文和日语语音 · VoxCPM 2，约 5.0 GB 权重',
+  zh:'中文和日语语音 · VoxCPM 2，内置中文声线「大肥鱼」，约 5.0 GB 权重',
   ja:'日语语音 · Irodori v5 Small，内置「银龙」，约 5.2 GB 权重',
   rvc:'连接已有 RVC 目录',
-  silver:'银龙形象 · 指定角色和 Studio 源码目录',
+  silver:'银龙形象 · 约 19 MB，仅限个人非商业使用',
   cubism:'标准 Live2D · 指定官方 Cubism Web 5 R6 压缩包',
-  breeze:'连接已有 Breeze TTS 2 · 中文，使用本机安装目录'
+  asr:'本地识别 · 文字模型通话，SenseVoice 约 240 MB，另需中文或日语配音',
+  whale:'大肥鱼形象 · 蓝鲸女仆，约 16 MB，非商业使用（CC BY-NC-SA 4.0）',
+  breeze:'中文语音 · Breeze TTS 2，内置「大肥鱼」，约 7.7 GB 权重',
+  'qwen-asr':'Qwen3-ASR 0.6B INT8 · 本地识别，约 987 MB，可单独装，另需中文或日语配音'
 };
 const esbuildHash='c7bee37877d0aa6a046e52783fa0a2cf1a9ce5579d68bb3083bda99d4bff18ef';
 
@@ -47,12 +51,34 @@ export async function portableFfmpeg(local,path=process.env.PATH??''){
   return '便携版已就绪';
 }
 
+export async function installAsrFiles(root,from,files){
+  for(const [file,meta] of Object.entries(files)){
+    // Accept both a DragonBot asr/ tree and the original Qwen model directory.
+    let source=from&&join(from,file);
+    if(source&&!existsSync(source)&&file.startsWith(qwenAsr+'/'))
+      source=join(from,file.slice(qwenAsr.length+1));
+    const copy=source&&existsSync(source)?(_url,tmp)=>copyFileSync(source,tmp):undefined;
+    await download({...meta,file:join(root,file)},copy);
+  }
+}
+
 export async function installComponent(name,values,{local,npm,repair}){
   function script(file,...args){
     run(process.execPath,[join(projectRoot,'scripts',file+'.mjs'),...args],
       {env:{...process.env,ASTRA_QQ_LOCAL:local},label:components[name]});
   }
   switch(name){
+    case 'asr':case 'qwen-asr': {
+      const root=join(local,'asr');
+      ensureDir(root);
+      const lock=readFileSync(new URL('./asr-lock.json',import.meta.url));
+      save(join(root,'package-lock.json'),lock,{replace:true});
+      save(join(root,'package.json'),JSON.stringify(JSON.parse(lock).packages[''],null,2),{replace:true});
+      installDeps(root,npm,local,repair);
+      await installAsrFiles(root,values[0],name==='asr'?asrFiles:qwenAsrFiles);
+      if(name==='qwen-asr')return '已就绪，可在通话中心的通话设置中选择 Qwen3-ASR';
+      return '本地识别已就绪，通话请选中文或日语配音';
+    }
     case 'memory':
       installDeps(join(projectRoot,'src','memory','engine'),npm,local,repair);
       script('setup-memory',...(values.length?['--from',values[0]]:[]));
@@ -71,14 +97,13 @@ export async function installComponent(name,values,{local,npm,repair}){
       return '已安装，未开启隧道';
     case 'ffmpeg':return portableFfmpeg(local);
     case 'zh':case 'ja':return installTts(local,name);
-    case 'breeze':
-      linkBreeze(local,values[0]);
-      return '已连接。导入或编辑声线时选择 Breeze TTS 2，并核对参考音逐字稿';
+    case 'breeze':return values.length?linkBreeze(local,values[0]):installTts(local,name);
     case 'rvc': {
       const {models,indices}=linkRvc(local,values[0]);
       return models.length+' 个模型、'+indices.length+' 个索引。可在通话设置里切换';
     }
-    case 'silver':script('install-avatar',...values,await compiler(local,npm),local);break;
+    case 'silver':script('install-avatar',...(values.length?values:['--silver']),await compiler(local,npm),local);break;
+    case 'whale':script('install-avatar','--whale',await compiler(local,npm),local);break;
     case 'cubism':script('install-cubism',values[0],await compiler(local,npm),local);break;
     default:throw Error('没有这个安装选项');
   }

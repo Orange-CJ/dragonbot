@@ -1,7 +1,26 @@
-﻿# The compact sound controls and the full settings editor share a single
-# preference queue. Never start a second speech engine just to play a sample.
+﻿# Call and QQ selectors share the catalog, not the selected voice.
 $script:centerSync=$false
 $script:centerPreview=$null
+
+function Set-CallVoiceCatalog($clips){
+    $script:voiceClips=@{}
+    $script:ttsChoices=@{ttsZh=@();ttsJa=@()}
+    foreach($clip in $clips){
+        if($clip.id -cnotmatch '^[a-z][a-z0-9_-]{0,30}$' -or $clip.sha256 -notmatch '^[0-9a-f]{64}$'){continue}
+        if($clip.language -and $clip.language -notin @('zh','ja')){continue}
+        $script:voiceClips[$clip.id]=$clip
+        $item=[pscustomobject]@{Tag=$clip.id;Content=$clip.name}
+        if($clip.language -ne 'ja'){$script:ttsChoices.ttsZh+=$item}
+        if($clip.language -ne 'zh'){$script:ttsChoices.ttsJa+=$item}
+    }
+}
+Set-CallVoiceCatalog @()
+function Get-CallVoiceName([string]$key){
+    $selected=Get-EditorValue $key
+    foreach($item in $script:ttsChoices[$key]){
+        if($item.Tag -ceq $selected){return $item.Content}
+    }
+}
 
 function Set-CenterChoices($box,$items,[string]$selected){
     # Do not close a dropdown or reset focus when a new status arrives.
@@ -19,7 +38,9 @@ function Set-CenterChoices($box,$items,[string]$selected){
             [Windows.Automation.AutomationProperties]::SetName($option,$item.Content)
         }
     }
-    if($box.SelectedValue -cne $selected){$box.SelectedValue=$selected}
+    # WPF can retain a pending SelectedValue even with no items after deletion.
+    if(!$box.Items.Count){$box.SelectedValue=$null}
+    elseif($box.SelectedValue -cne $selected){$box.SelectedValue=$selected}
     $box.ToolTip=[string]$box.SelectedItem.Content
 }
 function Get-VoiceModel($clip,[string]$language){
@@ -40,16 +61,39 @@ function Test-SelectedModel([string]$voiceId,[string]$language){
     return [bool]$script:speechEngines.models.$model
 }
 
+$script:asrChoices=[ordered]@{
+    'sensevoice'=@{engine='asr';name='SenseVoice';label='SenseVoice · CPU';install=10;hint='识别速度快，适合日常通话。'}
+    'qwen3-asr-0.6b-int8'=@{engine='qwenAsr';name='Qwen3-ASR';label='Qwen3-ASR 0.6B INT8 · CPU';install=4;hint='只用 CPU，不占显存。开口前可能要多等一会儿。'}
+}
+function Set-AsrChoices {
+    $uiAsrModel.Items.Clear()
+    foreach($id in $script:asrChoices.Keys){
+        $choice=$script:asrChoices[$id]
+        $engine=$choice.engine
+        if($script:speechEngines.$engine){
+            Add-CallChoice $uiAsrModel $id $choice.label $choice.hint
+        }else{
+            $hint="在「安装环境.cmd」选 $($choice.install) 安装 $($choice.name)，完成后重启 DragonBot。"
+            Add-CallChoice $uiAsrModel $id "$($choice.name) · 未安装（选 $($choice.install)）" $hint
+            $item=$uiAsrModel.Items[$uiAsrModel.Items.Count-1]
+            $item.IsEnabled=$false
+            $item.Foreground=$window.FindResource('Muted')
+            [Windows.Controls.ToolTipService]::SetShowOnDisabled($item,$true)
+        }
+    }
+}
+
 # Reuse the language-filtered call catalog. The reserved @call entry follows
 # future call changes; a concrete ID pins just this companion's QQ speaker.
 function Sync-QQVoicePicker {
     $zh=$script:stats.qqVoiceLanguage -eq 'zh'
-    $source=if($zh){$uiTtsZh}else{$uiTtsJa}
+    $source=if($zh){'ttsZh'}else{'ttsJa'}
     $key=if($zh){'qqTtsZh'}else{'qqTtsJa'}
     $selected=$script:stats[$key]
     if($null -eq $selected){$selected='@call'}
-    $label=if($source.SelectedItem){'跟随通话 · '+$source.SelectedItem.Content}else{'跟随通话 · 未配置'}
-    $options=@([pscustomobject]@{Tag='@call';Content=$label})+@($source.Items)
+    $name=Get-CallVoiceName $source
+    $label=if($name){'跟随通话 · '+$name}else{'跟随通话 · 未配置'}
+    $options=@([pscustomobject]@{Tag='@call';Content=$label})+$script:ttsChoices[$source]
     $script:syncQQPicker=$true
     try{
         $uiQQVoiceZh.IsChecked=$zh
@@ -75,30 +119,56 @@ $uiQQVoicePicker.Add_SelectionChanged({
     Send-Preference $sender.Tag $sender.SelectedItem.Tag
 })
 $uiQQVoiceImport.Add_Click({Open-VoiceEditor $script:stats.qqVoiceId})
-function Sync-CallCenter([bool]$busy){
+function Sync-CallCenter([bool]$busy,[bool]$preview){
     if($script:centerSync){return}
     $script:centerSync=$true
     try{
         $sound=Get-EditorValue 'callSound'
+        $subscribed=$script:subscriptionCall
+        if($subscribed -and $sound -eq 'vc'){$sound='native'}
+        $localAsr=$script:localAsrCall
+        $uiAsrSettings.Visibility=if($localAsr){'Visible'}else{'Collapsed'}
+        $asrId=Get-EditorValue 'asrModel'
+        $uiSenseLanguageRow.Visibility=if($localAsr -and $asrId -eq 'sensevoice'){'Visible'}else{'Collapsed'}
+        $asr=$script:asrChoices[$asrId]
+        $asrEngine=$asr.engine
+        $uiSoundNative.Visibility=if($localAsr){'Collapsed'}else{'Visible'}
+        if($localAsr -and $sound -notin @('zh','ja')){
+            $sound=if((Get-CallVoiceName 'ttsZh') -and (Test-SelectedModel (Get-EditorValue 'ttsZh') 'zh')){'zh'}else{'ja'}
+        }
+        $apiVisibility=if($subscribed -or $localAsr){'Collapsed'}else{'Visible'}
+        $uiSubscriptionSightOptions.Visibility=if($subscribed -or $localAsr){'Visible'}else{'Collapsed'}
+        $uiSoundVc.Visibility=$apiVisibility
+        $uiRvcSection.Visibility=$apiVisibility
+        $uiJumpToRvc.Visibility=$apiVisibility
+        $uiNativeSettings.Visibility=$apiVisibility
+        $uiCaptionMethod.Visibility=if($localAsr -or $script:fixedCaption){'Collapsed'}else{'Visible'}
+        $uiSoundNative.Content=if($subscribed){'订阅原声'}else{'原生'}
         if($sound -notin @('ja','zh','native','vc')){$sound='ja'}
         $tts=$sound -in @('ja','zh')
         $vc=$sound -eq 'vc'
-        $uiCenterSounds.IsEnabled=$uiVoiceImport.IsEnabled
+        $canChoose=$script:connected -and $script:hasReport -and !$script:pendingUpdate
+        $uiCenterSounds.IsEnabled=$canChoose
         foreach($tab in $uiCenterSounds.Children){$tab.IsChecked=$sound -eq $tab.Tag}
         $uiCenterRvcGroup.Visibility=if($vc){'Visible'}else{'Collapsed'}
         $uiCenterImport.Visibility=if($tts){'Visible'}else{'Collapsed'}
-        $uiCenterImport.IsEnabled=$uiVoiceImport.IsEnabled
-        $uiCenterTune.Visibility=if($tts){'Collapsed'}else{'Visible'}
+        $uiCenterImport.IsEnabled=$canChoose
+        $uiCenterTune.Visibility=if($tts -or $subscribed){'Collapsed'}else{'Visible'}
+        $uiCenterListen.Visibility=if(!$tts -and $subscribed){'Collapsed'}else{'Visible'}
         $uiCenterTune.IsEnabled=$script:connected -and $script:hasReport
         $uiCenterVoiceLabel.Text=switch($sound){'ja'{'日语声线'}'zh'{'中文声线'}'vc'{'原声'}default{'原生声线'}}
         if($tts){
-            $picker=if($sound -eq 'ja'){$uiTtsJa}else{$uiTtsZh}
-            $listen=if($sound -eq 'ja'){$uiSampleJa}else{$uiSampleZh}
-            $uiCenterVoice.Tag=$picker.Tag
-            Set-CenterChoices $uiCenterVoice $picker.Items (Get-EditorValue $picker.Tag)
-            $uiCenterVoice.IsEnabled=$picker.IsEnabled
-            $uiCenterListen.IsEnabled=$listen.IsEnabled
+            $key=if($sound -eq 'ja'){'ttsJa'}else{'ttsZh'}
+            $uiCenterVoice.Tag=$key
+            Set-CenterChoices $uiCenterVoice $script:ttsChoices[$key] (Get-EditorValue $key)
+            $uiCenterVoice.IsEnabled=$canChoose -and $script:state -notin $script:working -and $uiCenterVoice.Items.Count -gt 0
+            $uiCenterListen.IsEnabled=$preview -and $null -ne $uiCenterVoice.SelectedItem
             $uiCenterListen.ToolTip='播放本机参考音，合成时语气可能略有不同'
+        }elseif($subscribed){
+            $uiCenterVoice.Tag='subscription'
+            Set-CenterChoices $uiCenterVoice @(@{Tag='subscription';Content='Codex 默认声线'}) 'subscription'
+            $uiCenterVoice.IsEnabled=$false
+            $uiCenterListen.IsEnabled=$false
         }else{
             $uiCenterVoice.Tag='voiceChoice'
             $choice=Get-EditorValue 'voiceChoice'
@@ -115,7 +185,7 @@ function Sync-CallCenter([bool]$busy){
         $uiCenterRvcEmpty.Text=$uiRvcModelPlaceholder.Text
         $uiLiveBadge.Visibility=if($busy){'Visible'}else{'Collapsed'}
         $notice=$busy -or $script:callPhase -in @('expired','failed') -or $script:launchFailed -or ($script:hasReport -and $script:stats.callAvailable -eq $false)
-        $uiCenterTrialBar.Visibility=if(!$busy){'Visible'}else{'Collapsed'}
+        $uiCenterTrialBar.Visibility=if(!$busy -and ($tts -or !$subscribed)){'Visible'}else{'Collapsed'}
         $uiCenterTrial.Visibility=if($tts){'Visible'}else{'Collapsed'}
         $uiCenterTrialInfo.Margin=if($tts){'10,0,0,0'}else{'0,0,0,0'}
         $hasEngine=$tts -and (Test-SelectedModel $uiCenterVoice.SelectedItem.Tag $sound)
@@ -127,15 +197,25 @@ function Sync-CallCenter([bool]$busy){
         $uiCenterHint.Visibility=if($notice){'Collapsed'}else{'Visible'}
         $uiCenterDescription.Text=if($notice){
             if($busy){'当前通话'}elseif($script:callPhase -eq 'expired'){'邀请已过期'}else{'通话提示'}
+        }elseif($localAsr){
+            "$($asr.name) + $script:localAsrLabel  ·  $engineName"
+        }elseif($subscribed){
+            if($tts){"GPT-Live 订阅  ·  $engineName"}else{'GPT-Live 订阅'}
         }else{
             switch($sound){'ja'{"日语配音  ·  $engineName"}'zh'{"中文配音  ·  $engineName"}'vc'{'实时变声  ·  RVC'}default{'原生对话  ·  GPT-Live'}}
         }
-        $uiCenterHint.Text=if($tts -and $uiCenterVoice.SelectedIndex -lt 0){
+        $uiCenterHint.Text=if($localAsr -and !$script:speechEngines.$asrEngine){
+            "在「安装环境.cmd」选 $($asr.install) 安装 $($asr.name)，或到「通话设置」更换语音识别模型。"
+        }elseif($localAsr -and $uiCenterVoice.SelectedIndex -lt 0){
+            '请选择已安装的本机配音，并为该语言选好声线。'
+        }elseif($tts -and $uiCenterVoice.SelectedIndex -lt 0){
             '请先导入参考音并配置本机合成组件。不可用时可在接听页选原生。'
         }elseif($tts -and !$hasEngine){
             "未安装 $engineName，请在编辑声线中改选可用模型，或安装后重启。"
         }elseif($vc -and !$script:stats.rvcReady){
             '请先在「调节变声」里配置可用模型。准备好之前，接听时会用原声。'
+        }elseif($subscribed -and !$tts){
+            '沿用伙伴的人格和记忆。开启镜头或共享后按变化抽帧，看图会稍慢一些。'
         }else{
             switch($sound){
                 'ja' {'你说中文，她说日语，配中文字幕。'}
@@ -170,7 +250,7 @@ $uiCenterListen.Add_Click({
     }else{Invoke-VoiceSample $uiCenterVoice.Tag}
 })
 $uiCenterTune.Add_Click({Show-CallSection $uiNativeSettings})
-$uiCenterImport.Add_Click({Open-VoiceEditor $uiCenterVoice.SelectedValue})
+$uiCenterImport.Add_Click({Open-VoiceEditor $uiCenterVoice.SelectedItem.Tag})
 $uiCenterRvcSettings.Add_Click({Show-CallSection $uiRvcSection})
 
 $script:auditionSerial=0
@@ -191,6 +271,7 @@ function Update-TrialLabel {
     $uiQQTrialGlyph.Data=if($qq -and ($script:audition -or $script:trialStream)){'M2 1 H14 V13 H2 Z'}else{'M2 1 L12 7 L2 13 Z'}
     $uiCenterTrial.Content=if($script:audition){'取消试听'}elseif($script:trialStream){'停止播放'}else{'合成试听'}
     if($uiCenterVoice.Tag -eq 'voiceChoice'){Update-NativeTrial;return}
+    if($uiCenterVoice.Tag -eq 'subscription'){$uiCenterTrialInfo.Text='';return}
     $trialLang=if($uiCenterVoice.Tag -eq 'ttsJa'){'ja'}else{'zh'}
     $uiCenterTrialInfo.Text=if($script:audition){'正在准备本机声线…'}
         elseif($script:trialStream){'正在播放问候语'}
@@ -306,6 +387,17 @@ function Receive-Audition($item){
 $uiCenterTrial.Add_Click({Start-LocalTrial})
 $uiQQVoiceTrial.Add_Click({Start-LocalTrial})
 
+# The hidden Windows PowerShell launcher may inherit a different module path.
+# Use .NET for the same SHA-256 checks on preview DLLs and voice samples.
+function Get-PanelSha256([string]$path){
+    $sha=[Security.Cryptography.SHA256]::Create()
+    try{
+        $file=[IO.File]::OpenRead($path)
+        try{return [BitConverter]::ToString($sha.ComputeHash($file)).Replace('-','')}
+        finally{$file.Dispose()}
+    }finally{$sha.Dispose()}
+}
+
 # Only a verified WPF SDK is loaded, on demand. Do not depend on the user's
 # normal browser profile. This surface cannot dial, access devices or edit.
 function Initialize-PreviewRuntime {
@@ -319,7 +411,8 @@ function Initialize-PreviewRuntime {
     }
     foreach($name in $hashes.Keys){
         $path=Join-Path $sdk $name
-        if(![IO.File]::Exists($path) -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -cne $hashes[$name]){throw 'SDK'}
+        if(![IO.File]::Exists($path)){throw 'SDK'}
+        if((Get-PanelSha256 $path) -cne $hashes[$name]){throw 'SDK_HASH'}
     }
     [void][Reflection.Assembly]::LoadFrom((Join-Path $sdk 'Microsoft.Web.WebView2.Core.dll'))
     [void][Reflection.Assembly]::LoadFrom((Join-Path $sdk 'Microsoft.Web.WebView2.Wpf.dll'))
@@ -346,12 +439,14 @@ function Stop-CenterPreview {
     if($uiLiveQr.Visibility -ne 'Visible'){$uiLivePicture.Visibility='Visible'}
     if($current.view){try{$current.view.Dispose()}catch{}}
     Stop-PreviewHelper $current
+    if(!$script:quitting){Write-State $script:state}
 }
 function Show-StagePlaceholder($mark,[string]$message){
     Stop-CenterPreview
     $script:centerPreview=@{mark=$mark;phase='static';next=[datetime]::UtcNow.AddSeconds(1)}
     $uiStageEngine.Text='形象'
     $uiLiveArtHint.Text=$message
+    Write-State $script:state
 }
 function Start-CenterPreview($mark,$entry){
     Stop-CenterPreview
@@ -374,7 +469,11 @@ function Start-CenterPreview($mark,$entry){
         [void]$uiCenterStage.Children.Add($view)
         $current.ready=$view.EnsureCoreWebView2Async($null)
     }catch{
-        $hint=if($_.Exception.Message -eq 'SDK'){'未安装本机预览组件'}else{'暂时无法显示动态形象'}
+        $hint=switch($_.Exception.Message){
+            'SDK' {'未安装本机预览组件'}
+            'SDK_HASH' {'预览组件校验失败，请重新安装'}
+            default {'暂时无法显示动态形象'}
+        }
         Show-StagePlaceholder $mark $hint
     }
 }
@@ -400,7 +499,11 @@ function Update-CenterPreview {
         if($p.phase -eq 'starting'){
             if(!$p.helper.task.IsCompleted){return}
             $result=$p.helper.task.Result|ConvertFrom-Json
-            if($result.error -eq 'missing'){Show-StagePlaceholder $mark '在「形象设置」中添加模型';return}
+            if($result.error -eq 'missing'){
+                $hint=if($entry.avatar -eq 'whale'){'在「安装环境」选 11 安装蓝鲸女仆'}else{'在「形象设置」中添加模型'}
+                Show-StagePlaceholder $mark $hint
+                return
+            }
             if($result.url -cnotmatch '^http://127\.0\.0\.1:[1-9][0-9]{0,4}/#[0-9a-f]{48}$'){throw 'origin'}
             if(!$p.ready.IsCompleted){return}
             if($p.ready.Status -ne 'RanToCompletion'){throw 'runtime'}
@@ -433,6 +536,7 @@ function Update-CenterPreview {
             $uiCenterStage.Opacity=1
             $uiStageEngine.Text=$title
             $uiStageLight.Fill='#319F88'
+            Write-State $script:state
         }
     }catch{Show-StagePlaceholder $mark '预览未加载，可在形象设置中检查'}
 }

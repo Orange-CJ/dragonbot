@@ -4,7 +4,7 @@ $root=$env:DRAGONBOT_ROOT
 if(!$root){$root=Split-Path -Parent $PSScriptRoot}
 Set-Location -LiteralPath $root
 $mode=$env:DRAGONBOT_MODE
-if($mode -notin @($null,'','basic','check')){throw '可双击安装环境.cmd，或指定 basic 安装基础环境、check 仅检查。'}
+if($mode -notin @($null,'','default','basic','check')){throw '可双击安装环境.cmd，或指定 default 默认安装、basic 仅基础环境、check 仅检查。'}
 if([Environment]::OSVersion.Platform -ne 'Win32NT' -or !$([Environment]::Is64BitOperatingSystem) -or
    ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64' -and $env:PROCESSOR_ARCHITEW6432 -ne 'AMD64')){throw '需要 Windows x64。'}
 $local=Join-Path $root 'local'

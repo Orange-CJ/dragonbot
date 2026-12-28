@@ -73,6 +73,7 @@ test('Windows launches two simultaneous isolated bots, routes replies and surviv
     assert.equal(run.status,0,run.stderr);
     assert.equal(readFileSync(join(root,'first.reply'),'utf8'),'主账号回信');
     assert.equal(readFileSync(join(root,'second.reply'),'utf8'),'小满回信');
+    assert.equal(readFileSync(join(root,'subscriber.reply'),'utf8'),'一起去看海。');
     const sealed=readFileSync(join(root,'AstraQQ','companions.dpapi'));
     assert.doesNotMatch(sealed.toString(),/primary|alternate|fixture:latest|小满/);
 });

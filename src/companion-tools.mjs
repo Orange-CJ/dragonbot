@@ -2,10 +2,15 @@
 import {createInterface} from 'node:readline';
 import {avatarLibrary} from './calls/avatar.mjs';
 import {chatCandidate,listModels} from './chat/provider.mjs';
-import {parseCompanion} from './companion.mjs';
+import {parseCompanion,flash,deepseekWindow} from './companion.mjs';
 
 delete process.env.OPENAI_API_KEY;
+delete process.env.DEEPSEEK_API_KEY;
 async function handle(req){
+  if(req?.action==='subscription'){
+    const {checkSubscription}=await import('./subscription/codex.mjs');
+    return checkSubscription();
+  }
   if(req?.action==='avatars'){
     try{
       return {models:avatarLibrary().models.map(({id,label})=>({id,label}))};
@@ -13,11 +18,13 @@ async function handle(req){
   }
   if(req?.action==='models'){
     const ids=await listModels({protocol:req.protocol,endpoint:req.endpoint},req.credential);
+    if(req.protocol==='deepseek')return {models:ids.map(id=>({id,label:id===flash?'DeepSeek Flash':'DeepSeek V4 Pro',
+      images:id===flash,window:deepseekWindow}))};
     return {ids,chatCount:req.protocol==='openai'?ids.filter(chatCandidate).length:0};
   }
   if(req?.action==='validate'){
     const profile=parseCompanion(req.profile);
-    return {ok:true,endpoint:profile.endpoint};
+    return {ok:true,endpoint:profile.customEndpoint||profile.endpoint};
   }
   return {error:'invalid'};
 }
