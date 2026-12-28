@@ -4,6 +4,12 @@ $root=$env:DRAGONBOT_ROOT
 if(!$root){$root=Split-Path -Parent $PSScriptRoot}
 Set-Location -LiteralPath $root
 $mode=$env:DRAGONBOT_MODE
+$sources=@('auto','cn','official','offline')
+if($mode -in $sources){$env:DRAGONBOT_SOURCE=$mode;$mode=''}
+if(!$env:DRAGONBOT_SOURCE){
+    $env:DRAGONBOT_SOURCE=if([IO.File]::Exists((Join-Path $root 'offline\bundle.json'))){'offline'}else{'auto'}
+}
+if($env:DRAGONBOT_SOURCE -notin $sources){throw '下载源可选 auto、cn、official 或 offline。'}
 if($mode -notin @($null,'','default','basic','check')){throw '可双击安装环境.cmd，或指定 default 默认安装、basic 仅基础环境、check 仅检查。'}
 if([Environment]::OSVersion.Platform -ne 'Win32NT' -or !$([Environment]::Is64BitOperatingSystem) -or
    ($env:PROCESSOR_ARCHITECTURE -ne 'AMD64' -and $env:PROCESSOR_ARCHITEW6432 -ne 'AMD64')){throw '需要 Windows x64。'}
@@ -38,14 +44,30 @@ function Install-SetupNode {
     [void][IO.Directory]::CreateDirectory($tools)
     $archive=Join-Path $cache "$package.zip"
     if(![IO.File]::Exists($archive)){
-        Write-Host "正在下载便携 Node.js $version，约 38 MB…"
         $part=Join-Path $cache ([guid]::NewGuid().ToString()+'.part')
         try {
-            $curl=Join-Path $env:SystemRoot 'System32\curl.exe'
-            if(![IO.File]::Exists($curl)){throw '缺少系统 curl.exe，请先安装 Node.js 22 或更高版本（含 npm）。'}
-            & $curl -q -fL --proto '=https' --proto-redir '=https' --connect-timeout 20 --max-time 300 --retry 2 -o $part "https://nodejs.org/dist/v$version/$package.zip"
-            if($LASTEXITCODE -ne 0){throw '下载 Node.js 失败，请检查网络后重试，或自行安装 Node.js 22 以上版本。'}
-            if((Get-SetupDigest $part) -ne $zipHash){throw 'Node.js 安装包校验失败，已停止。'}
+            if($env:DRAGONBOT_SOURCE -eq 'offline'){
+                $packed=Join-Path $root ('offline\files\'+$zipHash)
+                if(![IO.File]::Exists($packed)){throw '离线包缺少 Node.js。请完整解压，或使用「安装环境.cmd cn」在线安装。'}
+                Write-Host "读取离线 Node.js $version…"
+                [IO.File]::Copy($packed,$part)
+            }else{
+                $curl=Join-Path $env:SystemRoot 'System32\curl.exe'
+                if(![IO.File]::Exists($curl)){throw '缺少系统 curl.exe，请先安装 Node.js 22 或更高版本（含 npm）。'}
+                $official="https://nodejs.org/dist/v$version/$package.zip"
+                $mirrors=@("https://cdn.npmmirror.com/binaries/node/v$version/$package.zip","https://npmmirror.com/mirrors/node/v$version/$package.zip")
+                $targets=@($official)
+                if($env:DRAGONBOT_SOURCE -eq 'cn'){$targets=$mirrors+@($official)}
+                if($env:DRAGONBOT_SOURCE -eq 'auto'){$targets+=$mirrors}
+                foreach($url in $targets){
+                    Write-Host "下载便携 Node.js $version · $(([Uri]$url).Host) · 约 38 MB"
+                    & $curl -q -fL --proto '=https' --proto-redir '=https' --connect-timeout 8 --speed-limit 2048 --speed-time 20 --max-time 300 -o $part $url
+                    if($LASTEXITCODE -eq 0 -and [IO.File]::Exists($part) -and (Get-SetupDigest $part) -eq $zipHash){break}
+                    if([IO.File]::Exists($part)){[IO.File]::Delete($part)}
+                    Write-Host '该源下载或校验失败。' -ForegroundColor Yellow
+                }
+            }
+            if(![IO.File]::Exists($part) -or (Get-SetupDigest $part) -ne $zipHash){throw 'Node.js 安装包下载或校验失败。请换源重试，或自行安装 Node.js 22 以上版本。'}
             [IO.File]::Move($part,$archive)
         }finally{if([IO.File]::Exists($part)){[IO.File]::Delete($part)}}
     }
@@ -90,7 +112,14 @@ if(!$node){
     if($mode -eq 'check'){throw '未找到 Node.js 22 或更高版本。双击安装环境.cmd 即可配置。'}
     if(!$mode){
         Write-Host "未找到完整的 Node.js 22+ 与 npm。可在项目 local\ 下安装便携 Node.js $version，不改系统 PATH。"
-        $choice=Read-Host '回车继续，输入 N 退出'
+        Write-Host "本次来源 $env:DRAGONBOT_SOURCE。自动选源和国内优先可能使用第三方镜像，下载后校验。"
+        $choice=Read-Host '回车继续，M 切换下载源，N 退出'
+        if($choice -eq 'm'){
+            $number=Read-Host '1 自动选源  2 国内镜像优先  3 仅官方源  4 仅离线文件'
+            if($number -notmatch '^[1-4]$'){throw '请选择 1–4。'}
+            $env:DRAGONBOT_SOURCE=$sources[[int]$number-1]
+            $choice=''
+        }
         if($choice -and $choice -notin @('y','yes')){exit 0}
     }
     Install-SetupNode

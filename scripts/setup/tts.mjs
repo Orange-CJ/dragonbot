@@ -1,8 +1,11 @@
-import {existsSync,lstatSync,readFileSync,readdirSync,statfsSync} from 'node:fs';
+import {existsSync,lstatSync,readFileSync,readdirSync,statfsSync,unlinkSync} from 'node:fs';
 import {delimiter,dirname,join,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {randomUUID} from 'node:crypto';
 import {breezeHome,hasEngine,readVoicePaths,referenceFor} from '../../src/calls/voice-paths.mjs';
 import {blueWhale,projectRoot,silverDragon} from '../../src/paths.mjs';
 import {contained,download,ensureDir,matches,regular,run,save,sha256,unpack} from './files.mjs';
+import {depot,offlineHint,registries,sourceMode} from './sources.mjs';
 
 const hub=JSON.parse(readFileSync(new URL('models.json',import.meta.url),'utf8'));
 const versions={
@@ -25,6 +28,16 @@ const modelRepos={
 };
 const uvHash='6f6a56ca3972fb9cee588969bb47ae8578c8a19e484eb3cb6bea3aeaca8f4646';
 const uvVersion='0.14.0',pythonVersion='3.12.14';
+const pythonBuild='20260929',pythonName='cpython-'+pythonVersion+'+'+pythonBuild+'-x86_64-pc-windows-msvc-install_only_stripped.tar.gz';
+const pythonHash='f38e68f4d612ade6dd50c894fc80b14c0be0c3b5201145d6fff5f20b9323204d';
+const wheel='wheel==0.45.1 --hash=sha256:708e7481cc80179af0e556bbf0cc00b8444c7321e2700b8d8580231d13017248';
+// Keep partially downloaded CUDA wheels resumable, including across hosts.
+const cudaSizes={
+  '224649fa0ab181ec483cc368e3303dda1760e4ba31bea806b88979f855436aaa':1867405006,
+  '267c6724da81b9f0773c4707079f8e92b31fc95bf543845fb06ef9b5fdce99b0':2008471,
+  'cd3232a562ad2a2699d48130255e1b24c07dfe694a40dcd24fad683c752de121':1862081240,
+  '7533a17bed21e5b86b8c49fd79656779779f2c991aef2804af6f318d2022ea6a':2284785
+};
 
 export function modelFiles(home,lang){
   if(!Object.hasOwn(versions,lang))throw Error('未知语音语言');
@@ -68,6 +81,72 @@ async function setupUv(home,cache){
   if(!await matches(exe,uvHash))throw Error('uv 程序校验失败');
   return exe;
 }
+
+async function pythonRuntime(uv,options,cache){
+  // Use the same pinned python-build-standalone release with or without
+  // internet. uv also checks its own embedded digest before extracting.
+  const offline=sourceMode()==='offline';
+  const base=join(offline?depot:cache,'python');
+  const file=join(base,pythonBuild,pythonName);
+  if(!existsSync(join(options.env.UV_PYTHON_INSTALL_DIR,'cpython-'+pythonVersion+'-windows-x86_64-none','python.exe'))){
+    if(offline){
+      if(!await matches(file,pythonHash))throw Error('Python · '+offlineHint);
+    }else{
+      const url='https://releases.astral.sh/github/python-build-standalone/releases/download/'+pythonBuild+'/'+encodeURIComponent(pythonName);
+      await download({url,file,hash:pythonHash,size:21992568});
+    }
+  }
+  run(uv,['python','install',pythonVersion,'--offline','--mirror',pathToFileURL(base).href,'--no-bin','--no-registry'],options);
+}
+
+// Stage only the two pinned CUDA wheels as local URLs. Keep the checked-in
+// requirements unchanged. Offline installs never resolve a registry URL.
+export async function pythonRequirements(text,packages,offline){
+  const lines=text.trim().split(/\r?\n/);
+  for(const [index,line] of lines.entries()){
+    if(!line.includes(' @ '))continue;
+    const m=/^(torch|torchaudio) @ (https:\/\/download-r2\.pytorch\.org\/whl\/cu130\/([\w.%-]+\.whl)) --hash=sha256:([a-f0-9]{64})$/.exec(line);
+    if(!m)throw Error('未知的 Python 依赖来源');
+    const [,name,url,encoded,hash]=m;
+    const file=contained(packages,decodeURIComponent(encoded));
+    if(offline){
+      if(!await matches(file,hash))throw Error(name+' · '+offlineHint);
+    }else await download({url,file,hash,size:cudaSizes[hash]});
+    lines[index]=name+' @ '+pathToFileURL(file).href+' --hash=sha256:'+hash;
+  }
+  const build=lines.filter(s=>/^(?:setuptools|packaging)==/.test(s));
+  // Each source distribution builds in its own tree. Keep the staging
+  // folder short: setuptools' default build/bdist.win-amd64/wheel can
+  // put both package metadata and the word lists over Windows MAX_PATH.
+  const buildOptions=['argbind','julius','randomname']
+    .filter(pkg=>lines.some(line=>line.startsWith(pkg+'==')))
+    .flatMap(pkg=>['--config-settings-package',pkg+':--build-option=--bdist-dir=b']);
+  return {build:[...build,wheel].join('\n'),buildOptions,main:lines.join('\n')};
+}
+
+async function pythonPackages(uv,exe,requirements,cache,options){
+  const mode=sourceMode(),offline=mode==='offline';
+  const packages=join(offline?depot:cache,'python','packages');
+  const {build,buildOptions,main}=await pythonRequirements(readFileSync(requirements,'utf8'),packages,offline);
+  const temp=join(cache,randomUUID());
+  const prep=temp+'-build.txt',all=temp+'-install.txt';
+  const targets=offline?['']:registries('pypi',mode);
+  try{
+    save(prep,build);save(all,main);
+    for(const [i,target] of targets.entries()){
+      if(i)console.log('  Python · 换用 '+new URL(target).host);
+      const args=['pip','install','--python',exe,'--no-deps','--require-hashes','--no-python-downloads',
+        ...(offline?['--offline','--no-index','--find-links',packages]:['--default-index',target])];
+      try{
+        // The three small source distributions use only setuptools. Pin
+        // their build dependencies too, even when installing from a folder.
+        if(buildOptions.length)run(uv,[...args,'--only-binary',':all:','-r',prep],options);
+        run(uv,[...args,'--no-build-isolation',...buildOptions,'-r',all],options);
+        return;
+      }catch(error){if(i+1===targets.length)throw error;}
+    }
+  }finally{for(const file of [prep,all])if(regular(file))unlinkSync(file);}
+}
 async function sources(spec,project,cache){
   for(const [repo,revision,hash,subtree] of spec.sources){
     const base=repo.split('/')[1];
@@ -95,7 +174,8 @@ function environment(home){
   const pathKey=Object.keys(env).find(k=>k.toUpperCase()==='PATH')??'PATH';
   env[pathKey]=[join(dirname(home),'bin'),env[pathKey]].filter(Boolean).join(delimiter);
   return {...env,UV_PYTHON_INSTALL_DIR:join(home,'python'),UV_CACHE_DIR:join(home,'cache','uv'),
-    UV_NO_CONFIG:'1',UV_PYTHON_NO_REGISTRY:'1',UV_HTTP_TIMEOUT:'240',UV_SYSTEM_CERTS:'true',
+    UV_NO_CONFIG:'1',UV_PYTHON_NO_REGISTRY:'1',UV_HTTP_TIMEOUT:'60',UV_HTTP_RETRIES:'1',UV_SYSTEM_CERTS:'true',
+    ...(sourceMode()==='offline'?{UV_OFFLINE:'1'}:{}),
     HF_HOME:join(home,'cache','hf'),HF_HUB_OFFLINE:'1',TRANSFORMERS_OFFLINE:'1',HF_HUB_DISABLE_TELEMETRY:'1',
     GRADIO_ANALYTICS_ENABLED:'False',DO_NOT_TRACK:'1',
     NUMBA_CACHE_DIR:join(home,'cache','numba'),MPLCONFIGDIR:join(home,'cache','mpl'),PYTHONUTF8:'1'};
@@ -186,7 +266,7 @@ export async function installTts(local,lang){
   const cache=join(local,'downloads');
   const space=statfsSync(home);
   const missing=modelFiles(home,lang).filter(item=>!existsSync(item.file)).reduce((sum,item)=>sum+item.size,0);
-  if(space.bavail*space.bsize<missing+(existsSync(exe)?0:8e9))
+  if(space.bavail*space.bsize<missing+(existsSync(exe)?0:sourceMode()==='offline'?8e9:10e9))
     throw Error('磁盘空间不足，建议为这套 TTS 预留 '+(lang==='breeze'?20:15)+' GB');
   ensureDir(project);
   save(marker,identity);
@@ -194,12 +274,12 @@ export async function installTts(local,lang){
   const uv=await setupUv(home,cache);
   const options={env,cwd:home,label:'本地 Python 环境安装'};
   console.log('  准备独立 Python '+pythonVersion+' 和 '+spec.name+' 依赖');
-  run(uv,['python','install',pythonVersion,'--no-bin','--no-registry'],options);
+  await pythonRuntime(uv,options,cache);
   if(!existsSync(exe)){
     if(existsSync(venv)&&!lstatSync(venv).isDirectory())throw Error('虚拟环境目录无效');
     run(uv,['venv','--no-project','--managed-python','--python',pythonVersion,venv],options);
   }
-  run(uv,['pip','install','--python',exe,'--no-deps','--require-hashes','--no-python-downloads','-r',requirements],options);
+  await pythonPackages(uv,exe,requirements,cache,options);
   run(uv,['pip','check','--python',exe],options);
   await sources(spec,project,cache);
   console.log('  检查显卡和推理模块，随后准备模型权重');

@@ -33,15 +33,25 @@ $root=$env:ASTRA_QQ_DIR
 if(!$root){$root=$PSScriptRoot}
 $repo=Split-Path -Parent $root
 $localRoot=Join-Path $repo 'local'
-$launchRoot=$repo
+$script:isPortable=[IO.File]::Exists((Join-Path $repo 'runtime\portable.json'))
+$launchRoot=if($script:isPortable){Split-Path -Parent $repo}else{$repo}
 $localAssets=Join-Path $localRoot 'assets'
-$dir=Join-Path $env:LOCALAPPDATA 'AstraQQ'
+$dir=if($script:isPortable){Join-Path $launchRoot '用户数据'}else{Join-Path $env:LOCALAPPDATA 'AstraQQ'}
 [void][IO.Directory]::CreateDirectory($dir)
 $vault=Join-Path $dir 'qq.dpapi'
 $info=Join-Path $dir 'status.json'
 $utf8=[Text.UTF8Encoding]::new($false)
-$showRequest=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::AutoReset,'Local\AstraQQ_Open_v1')
-$mutex=New-Object Threading.Mutex($false,'Local\AstraQQ_Private_v1')
+# A portable copy must never forward a launch to a different installation.
+$instance=''
+if($script:isPortable){
+    $digest=[Security.Cryptography.SHA256]::Create()
+    try{
+        $identity=$utf8.GetBytes([IO.Path]::GetFullPath($dir).ToUpperInvariant())
+        $instance='_'+[BitConverter]::ToString($digest.ComputeHash($identity)).Replace('-','')
+    }finally{$digest.Dispose()}
+}
+$showRequest=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::AutoReset,('Local\AstraQQ_Open_v1'+$instance))
+$mutex=[Threading.Mutex]::new($false,('Local\AstraQQ_Private_v1'+$instance))
 try {$locked=$mutex.WaitOne(0)} catch [Threading.AbandonedMutexException] {$locked=$true}
 if(!$locked){
     if(!$Background){[void]$showRequest.Set()}
@@ -1509,6 +1519,11 @@ function Stop-Bridge {
    Clear-BridgeDisplay
 }
 function Find-Runtime {
+   if($script:isPortable){
+       $bundled=Join-Path $repo 'runtime\node.exe'
+       if([IO.File]::Exists($bundled)){return $bundled}
+       return
+   }
    $installed = Get-Command node.exe -ErrorAction SilentlyContinue | Select-Object -First 1
    $candidates=@()
    $location=Join-Path $localRoot 'node-path.txt'
@@ -1562,7 +1577,8 @@ function New-BridgeProcess([string]$exe){
   $config.EnvironmentVariables['ASTRA_QQ_LOCAL']=$localRoot
   $config.EnvironmentVariables.Remove('ASTRA_FFMPEG')
   $ffmpeg=Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-  if($ffmpeg){$config.EnvironmentVariables['ASTRA_FFMPEG']=$ffmpeg.Source}
+  if($script:isPortable){$config.EnvironmentVariables['ASTRA_FFMPEG']=Join-Path $localRoot 'bin\ffmpeg.exe'}
+  elseif($ffmpeg){$config.EnvironmentVariables['ASTRA_FFMPEG']=$ffmpeg.Source}
   elseif([IO.File]::Exists((Join-Path $localRoot 'bin\ffmpeg.exe'))){$config.EnvironmentVariables['ASTRA_FFMPEG']=Join-Path $localRoot 'bin\ffmpeg.exe'}
   $config.EnvironmentVariables.Remove('NODE_OPTIONS')
   $config.EnvironmentVariables.Remove('NODE_DEBUG')

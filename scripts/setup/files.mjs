@@ -1,8 +1,9 @@
 import {spawnSync} from 'node:child_process';
 import {createHash,randomUUID} from 'node:crypto';
-import {createReadStream,existsSync,lstatSync,mkdirSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
+import {copyFileSync,createReadStream,existsSync,lstatSync,mkdirSync,readFileSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {basename,dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
 import {projectRoot} from '../../src/paths.mjs';
+import {depot,downloadOrder,offlineHint,preferWorking,sourceMode} from './sources.mjs';
 
 // Launch directly, never via cmd.exe. In particular a pasted directory is data.
 export function run(file,args,{cwd=projectRoot,env=process.env,quiet=false,label=basename(file)}={}){
@@ -14,7 +15,9 @@ export function run(file,args,{cwd=projectRoot,env=process.env,quiet=false,label
   const result=spawnSync(file,args,{cwd,env:clean,windowsHide:true,stdio:quiet?'pipe':'inherit',encoding:'utf8'});
   if(result.error||result.status!==0){
     if(quiet&&result.stderr)console.error(result.stderr.trimEnd());
-    throw Error(label+'未完成（'+(result.error?.code??result.status??'已中止')+'）');
+    const error=Error(label+'未完成（'+(result.error?.code??result.status??'已中止')+'）');
+    error.exitCode=result.status;
+    throw error;
   }
   return result.stdout?.trim();
 }
@@ -57,18 +60,19 @@ export async function matches(path,hash,size){
   for await(const block of createReadStream(path))h.update(block);
   return h.digest('hex')===hash;
 }
-function fetchPart(url,part){
+function fetchPart(url,part,size){
   const curl=join(process.env.SystemRoot,'System32','curl.exe');
   if(!existsSync(curl))throw Error('找不到 Windows 自带的 curl.exe，请更新 Windows。');
-  const args=['-q','-fLS','--proto','=https','--proto-redir','=https','--connect-timeout','20',
-    '--speed-limit','2048','--speed-time','60','--max-time','7200','--retry','2',
+  const args=['-q','-fLS','--proto','=https','--proto-redir','=https','--connect-timeout','10',
+    '--speed-limit','2048','--speed-time','30','--max-time','7200','--retry','1',
+    ...(size?['--max-filesize',String(size)]:[]),
     ...(process.stdout.isTTY?['-#']:['-s']),'-C','-','-o',part,url];
   run(curl,args,{label:'下载 '+basename(part,'.part')});
 }
 
 // Never stream into a live file. Keep an interrupted transfer, discard a
 // complete but invalid transfer, and refuse to replace unrelated local assets.
-export async function download({url,file,hash,size},transfer=fetchPart){
+export async function download({url,file,hash,size},transfer=fetchPart,order=downloadOrder){
   if(!url.startsWith('https://')||!/^[a-f0-9]{64}$/.test(hash))throw Error('下载清单无效');
   ensureDir(dirname(file));
   if(existsSync(file)){
@@ -82,18 +86,50 @@ export async function download({url,file,hash,size},transfer=fetchPart){
     if(await matches(part,hash,size)){renameSync(part,file);return file;}
     if(!size||s.size>=size)unlinkSync(part);
   }
-  console.log('  下载 '+basename(file)+(size?' · '+(size/1e6).toFixed(1)+' MB':''));
-  try{await transfer(url,part);}catch(error){
-    // A server that rejects ranges must be retried from zero next time.
-    if(/\b33\b|\b36\b/.test(error.message)&&regular(part))unlinkSync(part);
-    throw error;
+  // An explicit local source (--asr-from etc.) is never sent to the network.
+  const custom=transfer!==fetchPart&&order===downloadOrder;
+  const offline=!custom&&sourceMode()==='offline';
+  const sources=offline||custom?[url]:await order(url);
+  if(offline){
+    const cached=join(depot,'files',hash);
+    if(!regular(cached))throw Error(basename(file)+' · '+offlineHint);
+    transfer=()=>copyFileSync(cached,part);
   }
-  if(!await matches(part,hash,size)){
-    if(regular(part))unlinkSync(part);
-    throw Error('下载校验失败，已丢弃 '+basename(file)+'，请重试');
+  const name=basename(file);
+  console.log('  '+(offline||custom?'读取 ':'下载 ')+name+(size?' · '+(size/1e6).toFixed(1)+' MB':'')+
+    (offline||custom||!sources.length?'':' · '+new URL(sources[0]).host));
+  let failure;
+  for(const [index,address] of sources.entries()){
+    if(index)console.log('  '+name+' · 换用 '+new URL(address).host);
+    // A second host might not support ranges. If a partial prefix was
+    // corrupt, retry that host from zero before giving up on it.
+    const resume=!offline&&!custom&&regular(part);
+    for(let attempt=0;attempt<2;attempt++){
+      try{
+        await transfer(address,part,size);
+        if(!await matches(part,hash,size)){
+          if(regular(part))unlinkSync(part);
+          failure=Error(name+' 下载校验失败，已丢弃。'+(offline?offlineHint:''));
+          if(resume&&!attempt)continue;
+          break;
+        }
+      }catch(error){
+        failure=error;
+        // Preserve valid prefixes across HTTP errors like 403 or 503.
+        // Only reset a rejected range, or an oversized transfer.
+        const badRange=resume&&[33,36].includes(error.exitCode);
+        if(regular(part)&&(badRange||error.exitCode===63||size&&lstatSync(part).size>=size)){
+          unlinkSync(part);
+          if(resume&&!attempt)continue;
+        }
+        break;
+      }
+      renameSync(part,file);
+      if(!offline&&!custom)preferWorking(url,address);
+      return file;
+    }
   }
-  renameSync(part,file);
-  return file;
+  throw failure??Error(offlineHint);
 }
 
 // Extract only explicitly selected files from a verified archive.

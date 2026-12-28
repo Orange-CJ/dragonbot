@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 import {createReadStream, existsSync} from 'node:fs';
 import {delimiter,join} from 'node:path';
 import {spawnSync} from 'node:child_process';
-import {blueWhale, ffmpegSha256, modelRoot, localRoot, projectRoot, tunnelExe, tunnelSha256} from '../src/paths.mjs';
+import {blueWhale, ffmpegSha256, modelRoot, localRoot, projectRoot, portableRoot, tunnelExe, tunnelSha256} from '../src/paths.mjs';
 import {voicePaths, referenceCatalog} from '../src/calls/voice-paths.mjs';
 import {canSpeak,hasModel,hasEngine} from '../src/calls/live-speech.mjs';
 import {asrAvailable,qwenAsr} from '../src/calls/local-asr.mjs';
@@ -58,9 +58,9 @@ report('FFmpeg',(process.env.PATH??'').split(delimiter).some(dir=>dir&&existsSyn
   await matches(join(localRoot,'bin','ffmpeg.exe'),ffmpegSha256),
   '可运行安装环境.cmd 选 FFmpeg，未安装时本机语音可使用 WAV');
 report('个人插画', existsSync(join(localRoot, 'assets', 'astra-ns.jpg')), '未配置时使用默认界面');
-const previewDir=join(process.env.LOCALAPPDATA??'','AstraQQ','components','webview2','1.0.4443.33');
+const previewDir=join(portableRoot?localRoot:join(process.env.LOCALAPPDATA??'','AstraQQ'),'components','webview2','1.0.4443.33');
 const previewFiles=['Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.Wpf.dll','WebView2Loader.dll'];
-report('通话中心动态预览组件',!!process.env.LOCALAPPDATA&&previewFiles.every(name=>existsSync(join(previewDir,name))),
+report('通话中心动态预览组件',!!(portableRoot||process.env.LOCALAPPDATA)&&previewFiles.every(name=>existsSync(join(previewDir,name))),
   '可运行 npm run setup:preview，未安装时显示静态头像');
 const dragon=loadAvatar();
 const renderers=avatarRuntimes();

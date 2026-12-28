@@ -6,6 +6,7 @@ import {projectRoot} from '../src/paths.mjs';
 import {components,installComponent} from './setup/components.mjs';
 import {installDeps,npmRunner,pinRuntime} from './setup/npm.mjs';
 import {run} from './setup/files.mjs';
+import {bundleType,sourceMode,sourceNames} from './setup/sources.mjs';
 
 // Explicit opt-in list for the default plan. A new engine must never start
 // downloading weights just because it was added to the component catalog.
@@ -22,6 +23,7 @@ const help=[
   '  --basic                  仅安装基础环境',
   '  --check                  仅检查，不安装',
   '  --repair                 重新安装所选 npm 依赖',
+  '  --source cn              本次国内镜像优先，可换 auto、official 或 offline',
   '  --memory --preview --phone --ffmpeg     可按需组合',
   '  --asr                    本地识别 SenseVoice（约 240 MB）',
   '  --qwen-asr               本地识别 Qwen3-ASR 0.6B INT8（约 987 MB）',
@@ -46,6 +48,12 @@ const prompts={
 const clean=value=>value.trim().replace(/^"(.*)"$/,'$1').replace(/^'(.*)'$/,'$1').trim();
 
 export function parseArgs(args){
+  const source=args.indexOf('--source');
+  if(source>=0){
+    if(!args[source+1]?.trim()||args.lastIndexOf('--source')!==source)throw Error('--source 需要一个下载源');
+    const mode=sourceMode(args[source+1]);
+    return {...parseArgs([...args.slice(0,source),...args.slice(source+2)]),source:mode};
+  }
   if(!args.length)return {menu:true};
   if(args.length===1&&['--menu','--check','--help'].includes(args[0]))return {[args[0].slice(2)]:true};
   const selected=new Map();
@@ -102,10 +110,19 @@ export function menuChoice(line){
   return {selected:entries.includes('d')?withDefaults(selected):selected,localPaths};
 }
 
-export async function menu(ask){
+export async function menu(ask,initial=sourceMode()){
+  let mode=initial;
+  console.log('\n下载源 · '+sourceNames[mode]+'    输入 M 更换，仅本次安装生效。');
+  if(mode==='offline'){
+    const type=bundleType();
+    console.log(type==='full'?'完整离线包 · 回车装基础组件，输入 D 1234 可一次装齐，再输入 Y 确认配音。':
+      type==='base'?'基础离线包 · 回车即可安装。如需 1–4，先输入 M 切到在线源，或使用完整离线包。':
+        '只读取随包文件，不联网下载。需要补装未打包的组件时请先切换下载源。');
+  }
+  else if(mode!=='official')console.log('可从第三方镜像下载公开组件，按项目清单校验。仅使用原站请选「仅官方源」。');
   console.log('\n回车或 D  默认安装（基础环境和第 5–11 项）');
   const show=keys=>keys.forEach(key=>console.log('  '+String(numbered.indexOf(key)+1).padStart(2)+'  '+components[key]));
-  console.log('\n可选下载（默认跳过，输入 1234 可全选四项）');
+  console.log('\n可选模型（默认跳过，输入 1234 可全选四项）');
   show(optional);
   console.log('\n默认组件（可按编号单独补装）');
   show(defaults);
@@ -120,13 +137,23 @@ export async function menu(ask){
   while(!plan){
     const line=await ask('请选择，直接回车默认安装 > ');
     if(line===null)return {cancel:true};
+    if(line.trim().toLowerCase()==='m'){
+      const option=await ask('下载源  1 自动选源  2 国内镜像优先  3 仅官方源  4 仅离线文件（回车保留）> ');
+      if(option===null)return {cancel:true};
+      const key=option.trim();
+      if(key&&!/^[1-4]$/.test(key)){console.log('请输入 1–4，原下载源未变。');continue;}
+      if(key)mode=['auto','cn','official','offline'][Number(key)-1];
+      console.log('本次下载源 · '+sourceNames[mode]+'。请继续选择组件。');
+      continue;
+    }
     try{plan=menuChoice(line);}catch(error){console.log(error.message);}
   }
   if(!plan.selected)return plan;
+  if(mode!==initial)plan.source=mode;
   const voices=['zh','ja','breeze'].filter(k=>plan.selected.has(k)&&!plan.localPaths?.has(k));
   if(voices.length){
     console.log('\n已选 '+voices.map(k=>components[k]).join('、')+'。');
-    console.log('另需下载 Python、PyTorch 等。建议预留 '+(15*voices.length+(voices.includes('breeze')?5:0))+' GB。');
+    console.log((mode==='offline'?'将使用随包的 Python、PyTorch 等。':'另需下载 Python、PyTorch 等。')+'建议预留 '+(15*voices.length+(voices.includes('breeze')?5:0))+' GB。');
     if(voices.includes('breeze')){
       console.log('Breeze TTS 2 需要支持 BF16 的显卡。已有完整环境将优先复用。');
       console.log('模型许可 https://huggingface.co/BreezeBlue/Breeze-TTS-2/blob/main/LICENSE');
@@ -149,14 +176,14 @@ export async function menu(ask){
   }
   return plan;
 }
-async function promptPlan(){
+async function promptPlan(initial){
   const terminal=createInterface({input:process.stdin,output:process.stdout,crlfDelay:Infinity});
   const rows=terminal[Symbol.asyncIterator]();
   try{return await menu(async message=>{
     process.stdout.write(message);
     const next=await rows.next();
     return next.done?null:next.value;
-  });}finally{terminal.close();}
+  },initial);}finally{terminal.close();}
 }
 
 export async function applyOptions(selected,context,install=installComponent){
@@ -179,12 +206,15 @@ async function main(){
   if(plan.help){console.log(help);return;}
   if(process.platform!=='win32'||process.arch!=='x64'||Number(process.versions.node.split('.')[0])<22)
     throw Error('需要 Windows x64 和 64 位 Node.js 22+（含 npm）。');
-  if(plan.menu)plan=await promptPlan();
+  const mode=plan.source??sourceMode();
+  if(plan.menu)plan=await promptPlan(mode);
   if(plan.cancel){console.log('已退出。');return;}
   const local=join(projectRoot,'local');
   const doctor=()=>run(process.execPath,[join(projectRoot,'scripts','doctor.mjs'),...(plan.check?[]:['--compact'])],
     {env:{...process.env,ASTRA_QQ_LOCAL:local},label:'环境检查，请根据上面的缺少项处理'});
   if(plan.check){doctor();return;}
+  process.env.DRAGONBOT_SOURCE=plan.source??mode;
+  console.log('本次下载源 · '+sourceNames[process.env.DRAGONBOT_SOURCE]);
   console.log('\n配置基础环境 · Node.js '+process.version);
   if(!existsSync(join(projectRoot,'package-lock.json')))throw Error('缺少 package-lock.json，请完整解压源码。');
   const npm=npmRunner(local);

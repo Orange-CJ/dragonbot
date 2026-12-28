@@ -4,6 +4,13 @@ import {fileURLToPath} from 'node:url';
 
 // Paths are independent of the working directory chosen by the Windows launcher.
 export const projectRoot = fileURLToPath(new URL('../', import.meta.url));
+// The self-contained distribution has a separate data folder beside app/.
+// Do not redirect LOCALAPPDATA itself. Windows, browsers and Codex own theirs.
+export const portableRoot = existsSync(join(projectRoot, 'runtime', 'portable.json'))
+  ? join(projectRoot, '..') : null;
+export function dataRoot() {
+  return portableRoot ? join(portableRoot, '用户数据') : join(process.env.LOCALAPPDATA, 'AstraQQ');
+}
 // The panel uses this folder. Isolated tests may supply a temporary one.
 export const localRoot = isAbsolute(process.env.ASTRA_QQ_LOCAL ?? '')
   ? process.env.ASTRA_QQ_LOCAL : join(projectRoot, 'local');

@@ -32,6 +32,7 @@ import { createRecall } from './memory/recall.mjs';
 import { companionScope,openVault } from './memory/vault.mjs';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
+import {dataRoot} from './paths.mjs';
 
 // The only stdout reader is the GUI. No message text or exception bodies are logged.
 const emit=(type,extra={})=>process.stdout.write(JSON.stringify({type,...extra})+'\n');
@@ -39,7 +40,7 @@ let key=process.env.OPENAI_API_KEY;
 delete process.env.OPENAI_API_KEY;
 const recall=createRecall();
 let bot, endScan, configure, editMemory, localCall, localBili, disconnect, refreshRvc, active=false, memoryKey, testOnce=false, liveOnce=false;
-const sharedRoot=join(process.env.LOCALAPPDATA,'AstraQQ');
+const sharedRoot=dataRoot();
 let folder=sharedRoot,pendingLogin,pendingChoices,confirmBinding=false,subscriptionCatalog;
 let studio,native,phone,voiceLibrary,importVoice,reloadVoices,voiceChanges,voiceReplies,changeQQ,closing=false;
 const input=createInterface({input:process.stdin,terminal:false});

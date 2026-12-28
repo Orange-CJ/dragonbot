@@ -1,7 +1,9 @@
 import {createHash} from 'node:crypto';
 import {mkdir, mkdtemp, readFile, rename, rmdir, stat, unlink, writeFile} from 'node:fs/promises';
 import {dirname, join, resolve} from 'node:path';
-import {modelRoot} from '../src/paths.mjs';
+import {localRoot, modelRoot, projectRoot} from '../src/paths.mjs';
+import {download} from './setup/files.mjs';
+import {installDeps, npmRunner} from './setup/npm.mjs';
 
 const revision = '75c43b069aac4d136ba6bc1122f995fedcfd2781';
 const origin = 'https://huggingface.co/Xenova/bge-small-zh-v1.5/resolve/' + revision + '/';
@@ -18,19 +20,6 @@ function verify(bytes, path, size, hash) {
   }
 }
 
-async function download(path, size) {
-  const response = await fetch(origin + path, {signal: AbortSignal.timeout(180_000)});
-  if (!response.ok || !response.url.startsWith('https://')) throw Error(path + ' HTTP ' + response.status);
-  const chunks = [];
-  let count = 0;
-  for await (const chunk of response.body) {
-    count += chunk.byteLength;
-    if (count > size) throw Error(path + ' 超出预期大小');
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks);
-}
-
 async function install(from) {
   const parent = dirname(modelRoot);
   await mkdir(parent, {recursive: true});
@@ -40,13 +29,15 @@ async function install(from) {
     for (const [path, size, hash] of manifest) {
       const name = path.split('/').at(-1);
       const license = name === 'LICENSE';
-      console.log((from || license ? '读取 ' : '下载 ') + name);
-      const bytes = license
-        ? await readFile(new URL('../src/memory/engine/BGE-LICENSE.txt', import.meta.url))
-        : from ? await readFile(join(from, name)) : await download(path, size);
-      verify(bytes, path, size, hash);
       const dest = join(staging, name);
-      await writeFile(dest, bytes, {flag: 'wx'});
+      if (!license && !from) {
+        created.push(dest + '.part');
+        await download({url: origin + path, file: dest, hash, size});
+      } else {
+        const bytes = await readFile(license ? new URL('../src/memory/engine/BGE-LICENSE.txt', import.meta.url) : join(from, name));
+        verify(bytes, path, size, hash);
+        await writeFile(dest, bytes, {flag: 'wx'});
+      }
       created.push(dest);
     }
     await rename(staging, modelRoot);
@@ -58,9 +49,12 @@ async function install(from) {
 }
 
 async function main(args) {
+  const withDeps = args[0] === '--with-deps';
+  if (withDeps) args = args.slice(1);
   const check = args.length === 1 && args[0] === '--check';
   const from = args.length === 2 && args[0] === '--from' && args[1] ? resolve(args[1]) : null;
   if (args.length && !check && !from) throw Error('用法为 node scripts/setup-memory.mjs [--check | --from 目录]');
+  if (withDeps && !check) installDeps(join(projectRoot, 'src', 'memory', 'engine'), npmRunner(localRoot), localRoot);
   const current = await stat(modelRoot).catch(error => {
     if (error.code !== 'ENOENT') throw error;
   });

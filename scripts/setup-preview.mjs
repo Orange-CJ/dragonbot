@@ -3,6 +3,8 @@ import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {readFileSync,writeFileSync,mkdirSync,existsSync,lstatSync} from 'node:fs';
 import {unzipSync} from 'fflate';
+import {localRoot} from '../src/paths.mjs';
+import {download} from './setup/files.mjs';
 
 const version='1.0.4443.33';
 const pack='microsoft.web.webview2';
@@ -21,10 +23,9 @@ async function setup(){
   let bytes;
   if(process.argv[3])bytes=readFileSync(process.argv[3]);
   else{
-    console.log('下载 Microsoft WebView2 WPF '+version);
-    const res=await fetch(url,{signal:AbortSignal.timeout(60000)});
-    if(!res.ok)throw Error('下载失败 '+res.status);
-    bytes=new Uint8Array(await res.arrayBuffer());
+    console.log('准备 Microsoft WebView2 WPF '+version);
+    const file=join(localRoot,'downloads',pack+'.'+version+'.nupkg');
+    bytes=readFileSync(await download({url,file,hash:digest,size:9863386}));
   }
   if(createHash('sha256').update(bytes).digest('hex')!==digest)throw Error('安装包校验失败，已停止安装');
   const content=unzipSync(bytes,{filter:entry=>files.has(entry.name)});

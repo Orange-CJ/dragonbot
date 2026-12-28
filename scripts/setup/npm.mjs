@@ -1,7 +1,31 @@
 import {copyFileSync,existsSync,lstatSync,mkdtempSync,readFileSync,renameSync,rmSync} from 'node:fs';
-import {dirname,isAbsolute,join,resolve} from 'node:path';
-import {randomUUID} from 'node:crypto';
+import {dirname,isAbsolute,join,relative,resolve} from 'node:path';
+import {createHash,randomUUID} from 'node:crypto';
 import {ensureDir,regular,run,save} from './files.mjs';
+import {depot,offlineHint,registries,sourceMode} from './sources.mjs';
+
+// Only the temporary installation lock references local tarballs. Verify
+// with the shipped lock, never with hashes supplied by the offline bundle.
+export function localPackage(integrity,root=depot){
+  if(!/^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity))throw Error('离线 npm 依赖缺少 SHA-512');
+  const digest=Buffer.from(integrity.slice(7),'base64').toString('hex');
+  const file=join(root,'npm',digest+'.tgz');
+  if(!regular(file)||createHash('sha512').update(readFileSync(file)).digest('hex')!==digest)
+    throw Error('npm · '+offlineHint);
+  return file;
+}
+
+export function localLock(lock,stage,root=depot){
+  const copy=structuredClone(lock);
+  for(const [name,pkg] of Object.entries(copy.packages)){
+    if(!name)continue;
+    if(pkg.os&&!pkg.os.includes('win32')||pkg.cpu&&!pkg.cpu.includes('x64'))continue;
+    // npm treats percent-encoded Chinese path segments in file: specs
+    // literally. Relative paths also keep private absolute paths out.
+    pkg.resolved='file:'+relative(stage,localPackage(pkg.integrity,root)).replaceAll('\\','/');
+  }
+  return copy;
+}
 
 function ready(root,lock){
   try{
@@ -27,7 +51,18 @@ export function npmRunner(local){
     existsSync(pin)&&readFileSync(pin,'utf8').trim()].find(s=>s&&isAbsolute(s)&&/[\\/]npm-cli\.js$/i.test(s)&&existsSync(s));
   if(!cli)throw Error('没有找到 npm，请双击安装环境.cmd 配置便携版。');
   return {cli,exec(args,cwd){
-    run(process.execPath,[cli,...args,'--ignore-scripts','--no-audit','--no-fund','--no-update-notifier'],{cwd,label:'npm 安装，请检查网络或 npm 源'});
+    const mode=sourceMode(),offline=mode==='offline';
+    const targets=offline?['']:registries('npm',mode);
+    for(const [i,registry] of targets.entries()){
+      if(i)console.log('  npm · 换用 '+new URL(registry).host);
+      const options=offline?['--offline']:['--fetch-retries=1','--fetch-retry-mintimeout=500','--fetch-timeout=30000',
+        ...(registry?['--registry='+registry,'--replace-registry-host=npmjs']:[])];
+      try{
+        run(process.execPath,[cli,...args,...options,'--ignore-scripts','--no-audit','--no-fund','--no-update-notifier'],
+          {cwd,label:offline?'离线 npm 安装':'npm 安装，请检查网络或 npm 源'});
+        return;
+      }catch(error){if(i+1===targets.length)throw error;}
+    }
   }};
 }
 
@@ -42,7 +77,9 @@ export function installDeps(root,npm,local,repair=false){
   const modules=join(root,'node_modules');
   const backup=join(area,'previous-'+randomUUID());
   try{
-    for(const file of ['package.json','package-lock.json'])copyFileSync(join(root,file),join(stage,file));
+    copyFileSync(join(root,'package.json'),join(stage,'package.json'));
+    if(sourceMode()==='offline')save(join(stage,'package-lock.json'),JSON.stringify(localLock(lock,stage)));
+    else copyFileSync(join(root,'package-lock.json'),join(stage,'package-lock.json'));
     npm.exec(['ci','--include=dev','--prefix',stage],stage);
     if(!ready(stage,lock))throw Error('npm 没有装齐锁文件中要求的依赖，已保留原环境');
     if(existsSync(modules)){

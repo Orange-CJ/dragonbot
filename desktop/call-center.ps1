@@ -403,7 +403,8 @@ function Get-PanelSha256([string]$path){
 function Initialize-PreviewRuntime {
     if($script:centerSdk){return}
     if(![Environment]::Is64BitProcess){throw 'SDK'}
-    $sdk=Join-Path $dir 'components\webview2\1.0.4443.33'
+    $sdkRoot=if($script:isPortable){$localRoot}else{$dir}
+    $sdk=Join-Path $sdkRoot 'components\webview2\1.0.4443.33'
     $hashes=[ordered]@{
         'Microsoft.Web.WebView2.Core.dll'='93698A7F03AD4EB61E011223BB705E3C1A2A8B8D0585208B0DB3FB09C6367816'
         'Microsoft.Web.WebView2.Wpf.dll'='9A33CB7ACDB47E2A507807E975BB19390C82731DA231E66328856933297128D8'

@@ -1,9 +1,11 @@
 # Local overlay. Runtime state lives under %LOCALAPPDATA%\AstraQQ.
 /local/
+/实现.md
 /dist/
 /.dragonbot-update-*/
 /release/
 /outputs/
+/offline/
 /work/
 /data/
 /logs/

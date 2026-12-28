@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {runtimeDigest,modelDigest,localVersion,whaleVersion,whaleDigest} from '../src/calls/avatar.mjs';
 import {digest,packFiles} from '../src/calls/avatar-package.mjs';
 import {ensureDir,matches,save} from './setup/files.mjs';
+import {depot,downloadOrder,offlineHint,preferWorking,sourceMode} from './setup/sources.mjs';
 import {silverSource,silverFiles} from './setup/silver-lock.mjs';
 import {whaleSource,studioSource,whaleFiles,studioFiles} from './setup/whale-lock.mjs';
 
@@ -132,10 +133,17 @@ export function install({model,studioDir,compiler,local,decisions=false}){
 
 // Fetch only locked files, not the other characters or Studio's bundled assets.
 // Keep verified files in the download cache so an interruption is resumable.
-async function fetchBytes(request,url,size){
-  for(let attempt=0;attempt<3;attempt++){
+async function fetchBytes(request,url,size,hash){
+  if(request===fetch&&sourceMode()==='offline'){
+    const path=join(depot,'files',hash);
+    if(!await matches(path,hash,size))throw Error('形象 · '+offlineHint);
+    return readFileSync(path);
+  }
+  const choices=request===fetch?await downloadOrder(url):[url];
+  for(let attempt=0;attempt<Math.max(3,choices.length);attempt++){
+    const source=choices[attempt%choices.length];
     try{
-      const response=await request(url,{redirect:'error',signal:AbortSignal.timeout(30000)});
+      const response=await request(source,{redirect:'error',signal:AbortSignal.timeout(16000)});
       if(!response.ok)throw Error('HTTP '+response.status);
       const bytes=Buffer.alloc(size);
       let offset=0;
@@ -144,9 +152,11 @@ async function fetchBytes(request,url,size){
         bytes.set(chunk,offset);offset+=chunk.length;
       }
       if(offset!==size)throw Error('文件不完整');
+      if(digest(bytes)!==hash)throw Error('下载校验失败');
+      if(request===fetch)preferWorking(url,source);
       return bytes;
     }catch(error){
-      if(attempt===2)throw Error('下载 '+url+' 失败，'+error.message);
+      if(attempt+1>=Math.max(3,choices.length)||request!==fetch)throw Error('下载 '+url+' 失败，'+error.message);
       await wait(400*(attempt+1));
     }
   }
@@ -168,7 +178,7 @@ async function fetchFiles(dir,source,manifest,request){
         throw Error('缓存校验失败，未覆盖。请移走后重试 '+path);
       }
       const url='https://raw.githubusercontent.com/'+source+'/'+name;
-      const bytes=await fetchBytes(request,url,size);
+      const bytes=await fetchBytes(request,url,size,hash);
       if(digest(bytes)!==hash)throw Error('下载校验失败 '+name);
       save(path,bytes);
     }

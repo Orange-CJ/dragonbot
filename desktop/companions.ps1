@@ -21,7 +21,7 @@ function New-CompanionRecord([string]$id,[string]$name){
         deepseekChatModel='deepseek-flash';deepseekVoiceModel='deepseek-flash';deepseekAuxModel='deepseek-flash'
         deepseekChatEffort='none';deepseekVoiceEffort='none';deepseekAuxEffort='none';deepseekWindow=0
         customProtocol='responses';customModel='';customVoiceModel='';customAuxModel='';customWindow=0
-        openaiKey='';customKey='';useEnv=$true;deepseekKey='';useDeepLocal=$true
+        openaiKey='';customKey='';useEnv=(!$script:isPortable);deepseekKey='';useDeepLocal=(!$script:isPortable)
     }
 }
 function New-WhaleCompanionRecord {

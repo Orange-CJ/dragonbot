@@ -3,7 +3,8 @@ import {asrFiles,qwenAsr,qwenAsrFiles} from '../../src/calls/local-asr.mjs';
 import {join} from 'node:path';
 import {ffmpegSha256,projectRoot,tunnelSha256} from '../../src/paths.mjs';
 import {download,ensureDir,matches,run,save,unpack} from './files.mjs';
-import {installDeps} from './npm.mjs';
+import {installDeps,localPackage} from './npm.mjs';
+import {sourceMode} from './sources.mjs';
 import {linkBreeze} from './breeze.mjs';
 import {linkRvc} from './rvc.mjs';
 import {installTts} from './tts.mjs';
@@ -24,13 +25,15 @@ export const components={
   'qwen-asr':'Qwen3-ASR 0.6B INT8 · 本地识别，约 987 MB，可单独装，另需中文或日语配音'
 };
 const esbuildHash='c7bee37877d0aa6a046e52783fa0a2cf1a9ce5579d68bb3083bda99d4bff18ef';
+const esbuildPackage='sha512-5ebpxr3nWMzrL/rnUI755Jkuee0bHL/Gq0WTF9lvcpv73wAp5eu8MfBUgWK9bhWvZjj7yX8etf/8tI8Ney695g==';
 
 async function compiler(local,npm){
   const dir=join(local,'avatar-build');
   ensureDir(dir);
   const file=join(dir,'node_modules','@esbuild','win32-x64','esbuild.exe');
   if(!existsSync(file)){
-    npm.exec(['install','--no-save','--no-package-lock','--prefix',dir,'@esbuild/win32-x64@0.28.2'],dir);
+    const target=sourceMode()==='offline'?localPackage(esbuildPackage):'@esbuild/win32-x64@0.28.2';
+    npm.exec(['install','--no-save','--no-package-lock','--prefix',dir,target],dir);
   }
   if(!await matches(file,esbuildHash))throw Error('esbuild 版本或文件校验不符，未运行。请检查 local/avatar-build');
   return file;

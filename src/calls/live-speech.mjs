@@ -1,6 +1,7 @@
 import {spawn} from 'node:child_process';
 import {dirname} from 'node:path';
 import {createInterface} from 'node:readline';
+import {portableRoot} from '../paths.mjs';
 import {voicePaths,referenceFor,hasEngine,speechRunner} from './voice-paths.mjs';
 export {hasEngine,breezeHome,modelAvailability} from './voice-paths.mjs';
 import {modelsByLanguage,modelFor} from './tts-models.mjs';
@@ -25,7 +26,10 @@ function workerEnv(reference){
   for(const [k,v] of Object.entries(process.env)){
     if(/^(localappdata|appdata|userprofile|windir|systemroot|systemdrive|homedrive|homepath|temp|tmp|comspec|processor_architecture|number_of_processors|pathext|path|programdata|programfiles(\(x86\))?|commonprogramfiles|public|os|lang|cuda_path|cuda_visible_devices|astra_ffmpeg)$/i.test(k))env[k]=v;
   }
-  return {...env,HF_HUB_OFFLINE:'1',HF_HUB_DISABLE_TELEMETRY:'1',PYTHONUTF8:'1',
+  // PyTorch's Windows cache calls getpass.getuser() even with a custom
+  // cache path. Give the isolated portable child a label, not a login.
+  return {...env,...(portableRoot?{USERNAME:'DragonBot'}:{}),
+    HF_HUB_OFFLINE:'1',HF_HUB_DISABLE_TELEMETRY:'1',PYTHONUTF8:'1',
     ...(reference.imported||reference.legacy?{ASTRA_REFERENCE_DIR:dirname(reference.file)}:{}),
     ...(reference.bundled?{ASTRA_BUNDLED_REFERENCE:'1'}:{}),
     ASTRA_REFERENCE_ID:reference.id,ASTRA_REFERENCE_SHA256:reference.sha256};
