@@ -15,6 +15,50 @@ const finalMark=/[。！？!?]|[.](?=\s|$)/u;
 const tone=s=>/[!！]/.test(s)?'bright':/ふふ|でしょ|だぞ|じゃん/.test(s)?'tease':
   /大丈夫|おやすみ|安心/.test(s)?'soft':'warm';
 
+// Reuse the already requested Live2D decisions for this phrase. The audio
+// worker only receives one of its established styles, never a rule name,
+// visual cue, or arbitrary string from a model.
+const deliveryStyles={
+  neutral:'warm',happy:'bright',amused:'tease',smug:'tease',shy:'quiet',
+  concerned:'soft',annoyed:'tease',surprised:'bright',tender:'warm'
+};
+function phraseDelivery(){
+  const choices=new Map();
+  function decision(e,allowed){
+    const id=e?.source_event_id,answers=e?.event?.decision?.answers;
+    if(e?.type!=='decision.event'||e.source_event_type!=='session.output_transcript.delta'||
+        e.event?.type!=='decision.completed'||typeof id!=='string'||!id||id.length>160||
+        choices.has(id)||!Array.isArray(answers)||answers.length>8)return;
+    const read=name=>answers.find(a=>a?.type==='choice'&&a.name===name)?.choice;
+    const expression=read('expression'),gesture=read('gesture'),intensity=read('intensity');
+    if(!allowed?.expression?.includes(expression)||!allowed.gesture?.includes(gesture)||
+        !['low','medium','high'].includes(intensity))return;
+    if(choices.size>=128)choices.delete(choices.keys().next().value);
+    choices.set(id,{expression,intensity,at:performance.now()});
+  }
+  function select(ids){
+    let best;
+    const now=performance.now();
+    for(const id of ids){
+      const c=choices.get(id);
+      if(!c||now-c.at>30000)continue;
+      // A custom face has no implied vocal meaning. Never infer one
+      // from its display name or the author's free-form trigger text.
+      if(!Object.hasOwn(deliveryStyles,c.expression)){best=undefined;continue;}
+      const {expression,intensity}=c;
+      const rank=expression==='neutral'?0:intensity==='low'?1:intensity==='medium'?2:3;
+      if(best&&rank<best.rank)continue;
+      let style=deliveryStyles[expression];
+      if(style==='bright'&&intensity==='low')style='warm';
+      if(expression==='annoyed'&&intensity==='high')style='quiet';
+      if(expression==='tender'&&intensity==='high')style='soft';
+      best={id,rank,style};
+    }
+    return best;
+  }
+  return {decision,select,clear:()=>choices.clear()};
+}
+
 // Start a complete Mandarin clause while Live is still composing the next.
 // Keep short pickups ("嗯，", "好，") with the answer, and never split a
 // thousands separator even when its following digits arrive in another event.
@@ -36,6 +80,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
   const maxSegments=sessionBudget(250,duration);
   if(!['ja','zh'].includes(language))throw new Error('unsupported language');
   const chinese=language==='zh';
+  const delivery=reactions&&!chinese&&voice.model==='irodori'?phraseDelivery():null;
   const captions=chinese?null:createCaptionContext();
   let captionTurn,observer,assessed=false;
   const feed=voiceFeed(waitMs),seen=new Set(),history=[],queue=[],gate=speechGate(language);
@@ -56,6 +101,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
   }
   function stopPending(){
     clearTimeout(timer);clearTimeout(playTimeout);
+    delivery?.clear();
     captionTurn=undefined;
     epoch.abort();pending='';spans.length=queue.length=0;shown=null;continuation=null;
   }
@@ -144,12 +190,17 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
   }
   function flush(n=pending.length){
     clearTimeout(timer);
-    const raw=pending.slice(0,n).trim();
+    const segment=pending.slice(0,n),raw=segment.trim();
     pending=pending.slice(n);
-    const cues=[];
+    const cues=[],words=delivery?new Set():null;
     for(let left=n;left>0&&spans.length;){
       const s=spans[0],used=Math.min(left,s.size);
-      if(s.id)cues.push(s.id);
+      if(s.id){
+        cues.push(s.id);
+        // A delta can end one line and start the next ("。でも").
+        // Only let the words actually spoken in this clip color it.
+        if(words&&spoken.test(segment.slice(n-left,n-left+used)))words.add(s.id);
+      }
       left-=used;s.size-=used;
       if(!s.size)spans.shift();
     }
@@ -167,6 +218,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     if(user)continuation=remember?{pair:null}:null;
     if(captions&&(user||!captionTurn))captionTurn=captions.begin(user);
     const job={id:randomUUID(),user,raw,cues:cues.slice(-24),turn:continuation,captionTurn,end:latestInput,signal:epoch.signal};
+    if(words)job.toneIds=job.cues.filter(id=>words.has(id));
     if(faces){
       // The same utterance can span several short TTS clips. Charge only
       // for the first and bind its decision to that exact audio packet.
@@ -209,7 +261,11 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     const line=needJapanese?job.line:raw;
     if(!line)throw new Error('Japanese unavailable');
     job.line=line;
-    const clip=await voice.speak(line,tone(line),signal);
+    // Never hold up speech for Decisions. A sentence queued behind another
+    // clip can use decisions that arrived while the worker was occupied.
+    const choice=delivery?.select(job.toneIds);
+    if(choice){job.tone=choice.style;job.toneCue=choice.id;}
+    const clip=await voice.speak(line,job.tone??tone(line),signal);
     if(signal.aborted)return;
     // A slow subtitle should never hold up the voice indefinitely.
     if(!job.zh&&captionGrace>0)await Promise.race([translated,wait(captionGrace)]);
@@ -227,6 +283,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
       first.sent=true;first.sentText=first.zh||first.line;
       shown=first;
       feed.publish({type:'speak',id:first.id,end:first.end,zh:first.sentText,...first.clip,
+        ...(first.toneCue?{tone:first.tone,toneCue:first.toneCue}:{}),
         ...(first.aux===false?{aux:false}:{}),
         ...(first.cues.length?{cues:first.cues}:{})});
       playTimeout=setTimeout(()=>control({action:'skipped',id:first.id}),first.clip.duration+18000);
@@ -278,6 +335,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     return history.filter(paired).map(p=>({...p}));
   }
   return {kind:chinese?'live-zh':'live-ja',start,listen,output,control,poll:feed.poll,stop,resume,
+    ...(delivery?{decision:delivery.decision}:{}),
     // Subscription vision must follow playback, not text queued for TTS.
     observeSpeech(listener){observer=listener;},
     // Video travels directly on WebRTC. No stills are requested or decoded.

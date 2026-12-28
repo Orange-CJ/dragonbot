@@ -16,7 +16,7 @@ function fixture(t,overrides={}){
   const voiceReplies=createVoiceReplies({
     available:(language,id)=>language==='ja'&&['iro','nagi'].includes(id),
     speech:options=>{
-      const worker={options,ready:Promise.resolve('warm-up'),closed:false,
+      const worker={options,model:'irodori',ready:Promise.resolve('warm-up'),closed:false,
         async speak(text,tone){spoken.push({text,tone});return 'clip';},
         close(){this.closed=true;}};
       workers.push(worker);
@@ -323,6 +323,7 @@ test('turning off QQ or switching speakers retires a borrowed reference only aft
     pool.select('iro');
     pool.call(true);
     const lease=pool.borrow({language:'ja',voiceId:'iro',accelerated:true,signal:new AbortController().signal});
+    assert.equal(lease.model,'irodori');
     pool.select(replacement);
     assert(!f.workers[0].closed);assert.equal(f.workers.length,1);
     assert.equal(await lease.speak('まだ話せるよ。','warm'),'clip');

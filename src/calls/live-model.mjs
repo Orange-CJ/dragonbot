@@ -240,6 +240,9 @@ export async function connectLive({key,sdp,context,signal,delegate,onClosed,reme
   }
   const {session,transport}=await result.json();
   if(typeof session?.id!=='string'||!session.id||!transport?.sdp)throw new Error('live invalid');
+  // The attached socket receives the same decisions as the face over
+  // WebRTC. Reuse just the configured output choices, never add a trigger.
+  const outputChoices=enabled&&hybrid?.decision?cueIds(triggers)['session.output_transcript.delta']:undefined;
   const endpoint='wss://api.openai.com/v1/live/sessions/'+encodeURIComponent(session.id)+'/attach';
   const ledger=transcriptLedger({remember:remember&&!hybrid}),jobs=new Set();
   let ws,done=false,closing=false,closeTimeout,closingSent=false,attempts=0,jobRunning=false;
@@ -329,6 +332,10 @@ export async function connectLive({key,sdp,context,signal,delegate,onClosed,reme
       }
       if(hybrid){
         if(!alive())return;
+        if(e.type==='decision.event'){
+          if(direct&&outputChoices)hybrid.decision?.(e,outputChoices);
+          return;
+        }
         if(e.type==='session.input_transcript.delta'){
           const heard=hybrid.listen(e);
           if(!direct||!heard)return;

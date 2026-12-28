@@ -266,10 +266,11 @@
         if(pending?.reply&&at-pending.at<6000)return applyReply(pending.reply,at);
         if(!pending)activeClip={id:m.id,at};
       }
-      let best,padding;
+      let best,padding,voiced;
       for(const id of spokenIds){
         const src=sources.get(id);
         if(!src?.queued||!src.choice||at-src.at>=30000)continue;
+        if(id===m?.toneCue&&!src.filler)voiced=src.choice;
         if(src.filler)padding=src;
         else if(!best||best.order<src.order)best=src;
       }
@@ -279,7 +280,11 @@
       if(best){
         if(visible?.side===output)visible=null;
         if(!best.filler)latest.set(output,best);
-        show(best.choice,output,'live',at);
+        // Start with the same expressive beat that colored this clip.
+        // Keep the latest motion and allow a newer custom face to win.
+        const sameBeat=voiced&&voiced.expression!=='neutral'&&expressions.includes(voiced.expression)&&
+          expressions.includes(best.choice.expression)&&(best.choice.expression==='neutral'||voiced.power>best.choice.power);
+        show(sameBeat?{...voiced,gesture:best.choice.gesture}:best.choice,output,'live',at);
       }else{
         clipFallback={start:at,text:typeof m?.zh==='string'?m.zh.slice(0,240):'',tone:m?.tone};
         fallbackClip(at);

@@ -16,7 +16,7 @@ const hear=(c,n,s)=>c.listen(fragment(n,s));
 function make(t,overrides={}){
   const ac=new AbortController(),lines=[],translations=[];
   let closed=0;
-  const voice={close(){closed++;},async speak(ja,tone,signal){lines.push({ja,tone,signal});return clip;}};
+  const voice={model:'irodori',close(){closed++;},async speak(ja,tone,signal){lines.push({ja,tone,signal});return clip;}};
   const c=liveJapanese({voice,signal:ac.signal,remember:true,settleMs:20,waitMs:75,captionGrace:0,
     translate:async(s,opts)=>{translations.push({s,...opts});return {out:'译文 '+s,ja:'翻訳だよ。'};},...overrides});
   t.after(()=>ac.abort());
@@ -45,6 +45,131 @@ test('Live Japanese keeps context and persona without changing the original Mand
   assert.equal(ja.audio.output.voice,'marin');
 });
 
+const output='session.output_transcript.delta',input='session.input_transcript.delta';
+function expression(i,name,intensity='medium',side=output,gesture='none'){
+  const answers=Object.entries({expression:name,intensity,gesture}).map(([name,choice])=>({type:'choice',name,choice}));
+  return {type:'decision.event',source_event_id:'e'+i,source_event_type:side,event:{type:'decision.completed',decision:{answers}}};
+}
+async function wired(t,{reject=false,cueRules,...overrides}={}){
+  const f=make(t,{reactions:true,...overrides}),sessions=[];
+  let socket;
+  class Socket extends EventEmitter{
+    constructor(){super();socket=this;this.readyState=1;queueMicrotask(()=>this.emit('open'));}
+    close(){this.emit('close');}
+    send(data){if(JSON.parse(data).type==='session.close')this.push({type:'session.closed'});}
+    push(e){this.emit('message',Buffer.from(JSON.stringify(e)));}
+  }
+  const voice=await connectLive({key:'fake',sdp:'offer',signal:f.ac.signal,hybrid:f.c,context:{},
+    Socket,reactions:true,avatarMode:'full',cueRules,onClosed(){},
+    fetcher:async(_,opts)=>{
+      sessions.push(JSON.parse(opts.body).session);
+      if(reject&&sessions.length===1)return Response.json({error:{code:'unsupported'}},{status:422});
+      return Response.json({session:{id:'fixture'},transport:{sdp:'answer'}},{status:201});
+    }});
+  t.after(()=>voice.close());
+  f.c.start();
+  return {...f,sessions,emit:event=>socket.push(event),output:(n,s)=>socket.push({type:output,...fragment(n,s)})};
+}
+test('Japanese speech reuses existing assistant choices on the attached socket, even with out-of-order fragments',async t=>{
+  const f=await wired(t);
+  assert.equal(f.sessions.length,1);
+  assert.equal(f.sessions[0].triggers.length,2);
+  assert.deepEqual(f.sessions[0].triggers[1].decisions.questions.map(q=>q.name),['expression','intensity','gesture']);
+  f.output(1,'もう');f.output(2,'そばに');
+  f.emit(expression(2,'concerned','high'));
+  f.emit(expression(1,'amused','low'));
+  f.emit(expression(3,'neutral'));f.output(3,'いるよ');
+  f.emit(expression(4,'surprised','high'));f.output(4,'！');
+  assert.equal(f.lines.length,1);assert.equal(f.lines[0].tone,'soft');
+  assert.equal(f.lines[0].ja,'もうそばにいるよ！');
+  const m=await f.read();
+  assert.deepEqual(m.cues,['e1','e2','e3','e4']);assert.equal(m.toneCue,'e2');assert.equal(m.tone,'soft');
+  ack(f.c,m);
+  f.emit(expression(5,'smug'));f.output(5,'私の勝ちだね。');
+  assert.equal(f.lines[1].tone,'tease');ack(f.c,await f.read());
+  assert.deepEqual(f.c.resume(),[]);
+});
+test('new or interrupted lines never inherit a late, invalid, or caller-side decision',async t=>{
+  const f=await wired(t,{remember:false});
+  f.emit(expression(1,'shy'));f.output(1,'最初だよ。');
+  assert.equal(f.lines[0].tone,'quiet');
+  const first=await f.read();
+  hear(f.c,2,'等等');
+  assert.equal(f.c.control({action:'began',id:first.id}),false);
+  f.emit(expression(1,'amused'));f.emit(expression(3,'amused','high',input));
+  f.emit(expression(3,'__proto__'));f.emit(expression(3,'surprised','broken'));
+  f.emit(expression(3,'shy','medium',output,'unavailable'));
+  f.emit({...expression(3,'amused'),event:{type:'decision.failed'}});
+  f.output(3,'次だよ。');
+  assert.equal(f.lines.at(-1).tone,'warm');
+  f.emit(expression(3,'amused'));
+  const m=await f.read();assert.equal(m.toneCue,undefined);ack(f.c,m);
+  f.output(4,'今日はどうしたの？');assert.equal(f.lines.at(-1).tone,'warm');
+  ack(f.c,await f.read());assert.deepEqual(f.c.resume(),[]);
+});
+test('custom expressions and listen-only rules cannot inject a delivery style',async t=>{
+  const cueRules={expressions:{
+    face_1:{enabled:true,name:'bright',side:'output',when:'smile'},
+    happy:{enabled:true,name:'hello',side:'input',when:'greeting'}
+  },gestures:{move_1:{enabled:true,name:'custom',side:'output',when:'goodbye'}}};
+  const f=await wired(t,{cueRules});
+  f.emit(expression(1,'happy'));f.output(1,'あのね。');
+  const a=await f.read();assert.equal(a.toneCue,undefined);ack(f.c,a);
+  f.emit(expression(2,'amused','high'));f.output(2,'ねえ、');
+  f.emit(expression(3,'face_1'));f.output(3,'こっちだよ。');
+  const b=await f.read();assert.equal(b.toneCue,undefined);ack(f.c,b);
+  f.emit(expression(4,'shy','medium',output,'move_1'));f.output(4,'またね。');
+  const d=await f.read();assert.equal(d.toneCue,'e4');ack(f.c,d);
+  assert.deepEqual(f.lines.map(x=>x.tone),['warm','warm','quiet']);
+});
+test('tone state belongs to the call, not a shared speaker, captions or remembered dialogue',async t=>{
+  const tones=[];
+  const voice={model:'irodori',async speak(s,tone){tones.push(tone);return clip;},close(){}};
+  const a=await wired(t,{voice,remember:true}),b=await wired(t,{voice,remember:false});
+  for(const f of [a,b])hear(f.c,1,'今天有点累，能陪我坐会儿吗？');
+  a.output(2,'ここに');a.emit(expression(2,'concerned'));
+  b.output(2,'ここに');b.output(3,'いるよ。');
+  const mb=await b.read();assert.equal(mb.toneCue,undefined);ack(b.c,mb);
+  a.output(3,'いるよ。');
+  const ma=await a.read();assert.equal(ma.toneCue,'e2');ack(a.c,ma);
+  assert.equal(ma.zh,mb.zh);
+  assert.deepEqual(a.c.resume(),[{user:'今天有点累，能陪我坐会儿吗？',assistant:ma.zh}]);
+  assert.deepEqual(b.c.resume(),[]);
+  a.ac.abort();b.ac.abort();
+  const reopened=await wired(t,{voice});
+  reopened.output(2,'ここにいるよ。');ack(reopened.c,await reopened.read());
+  assert.deepEqual(tones,['warm','soft','warm']);
+});
+test('a delta ending one line and starting another only colors the spoken part',async t=>{
+  const f=await wired(t);
+  f.output(1,'また明日ね');
+  f.emit(expression(2,'shy'));f.output(2,'。でも');
+  const first=await f.read();assert.equal(first.toneCue,undefined);ack(f.c,first);
+  f.output(3,'少し照れるな。');
+  const next=await f.read();assert.equal(next.toneCue,'e2');ack(f.c,next);
+  assert.deepEqual(f.lines.map(x=>x.tone),['warm','quiet']);
+});
+test('a queued phrase can still use a late choice without re-rendering its predecessor',async t=>{
+  const first=Promise.withResolvers(),spoken=[];
+  const f=await wired(t,{voice:{model:'irodori',close(){},speak(line,tone){
+    spoken.push({line,tone});return spoken.length===1?first.promise:Promise.resolve(clip);
+  }}});
+  f.output(1,'最初の言葉。');f.output(2,'本当に来たの？');
+  assert.equal(spoken.length,1);f.emit(expression(1,'smug'));f.emit(expression(2,'surprised'));
+  first.resolve(clip);
+  const a=await f.read();assert.equal(a.toneCue,undefined);ack(f.c,a);
+  const b=await f.read();assert.equal(b.toneCue,'e2');ack(f.c,b);
+  assert.deepEqual(spoken.map(x=>x.tone),['warm','bright']);
+});
+test('no decision route or no Irodori retains the old immediately available local tones',async t=>{
+  const f=await wired(t,{reject:true});
+  assert.equal(f.sessions.length,2);assert.equal(f.sessions[1].triggers,undefined);
+  f.emit(expression(1,'shy'));f.output(1,'すごい！');assert.equal(f.lines[0].tone,'bright');
+  ack(f.c,await f.read());
+  const noFace=make(t);assert.equal(noFace.c.decision,undefined);
+  const other=make(t,{reactions:true,voice:{model:'voxcpm',close(){}}});
+  assert.equal(other.c.decision,undefined);
+});
 test('a purely visual response has no fabricated user turn, no JPEG and no prerecorded greeting',async t=>{
   const {c,read,lines}=make(t);
   spoken(c,1,'青に');spoken(c,1,'青に');spoken(c,2,'変わった');spoken(c,3,'よ。');

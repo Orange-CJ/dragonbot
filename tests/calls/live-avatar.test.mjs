@@ -300,6 +300,19 @@ test('a stream of matching partials does not replay the same tilt every second',
     r.advance(500);
   }
 });
+test('an Irodori clip can start with its chosen expression while keeping the latest gesture',()=>{
+  const r=face();
+  r.event(fragment(output,'one','そばに'),'tts');
+  r.event(response(output,'one','concerned','none','high'));
+  r.event(fragment(output,'two','いるよ。',300),'tts');
+  r.event(response(output,'two','neutral','nod','low'));
+  r.start({cues:['one','two'],toneCue:'one',tone:'soft'});
+  assert.equal(r.sample().expression,'concerned');assert.equal(r.sample().gesture,'nod');
+  r.phase('idle');r.advance(500);
+  r.event(fragment(output,'three','こっちだよ。',500),'tts');
+  r.event(response(output,'three','happy'));
+  r.start({cues:['three'],toneCue:'one'});assert.equal(r.state(),'happy');
+});
 test('invalid decisions, late results, instructions and replay cannot drive the face',()=>{
   const r=face();
   r.event(fragment(input,'a','这样啊'));

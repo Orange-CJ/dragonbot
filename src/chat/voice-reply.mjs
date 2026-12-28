@@ -107,7 +107,7 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=canSpe
     }
     signal.addEventListener('abort',close,{once:true});
     return lease={
-      ready:active.ready,close,get closed(){return scope.signal.aborted||active.closed;},
+      model:active.model,ready:active.ready,close,get closed(){return scope.signal.aborted||active.closed;},
       async speak(text,tone,cancel){
         const stop=cancel?AbortSignal.any([scope.signal,cancel]):scope.signal;
         stop.throwIfAborted();
