@@ -140,6 +140,8 @@
   "tests/calls/aux-reaction.test.mjs",
   "tests/calls/avatar-cues.test.mjs",
   "tests/calls/avatar-library.test.mjs",
+  "tests/calls/breeze-worker.test.mjs",
+  "tests/calls/breeze_worker_test.py",
   "tests/calls/call-skill.test.mjs",
   "tests/calls/caption-context.test.mjs",
   "tests/calls/deepseek-recovery.test.mjs",

@@ -3,6 +3,8 @@
 The executable, model and upstream inference code come from the selected
 local installation. No studio server, network request or audio file output.
 """
+import base64
+from contextlib import closing
 from functools import lru_cache
 import json
 import os
@@ -16,6 +18,80 @@ WHALE_DIRECTION = (
     '保持参考音里说话人的音色和自然音高，像坐在身边和熟人聊天一样，轻快亲昵，带一点笑意。'
     '咬字清晰，气息平稳，语速适中，语调起伏柔和。'
 )
+
+
+FADE = 120  # 5 ms at 24 kHz
+
+
+def fade_tail(audio, np):
+    # A codec EOS can land on a voiced sample. Never fade a normal join.
+    tail = audio[-FADE:]
+    tail *= np.linspace(1., 0., len(tail), dtype=np.float32)
+
+
+def stream_pcm(chunks, np, emit, cancelled):
+    """Send mono 24 kHz S16LE. Keep 5 ms for the true end or a gain change."""
+    frames = samples = sent = index = 0
+    lead = tail = np.empty(0, dtype=np.float32)
+    audible = False
+    gain = 2.2  # about +7 dB max while the full sentence peak is unknown
+
+    def write(audio):
+        nonlocal index, sent
+        for offset in range(0, len(audio), 48000):
+            if cancelled():
+                return
+            pcm = (audio[offset:offset + 48000] * 32767).astype('<i2')
+            emit(index, base64.b64encode(pcm).decode('ascii'))
+            index += 1
+            sent += len(pcm)
+
+    # Generator finalization releases Breeze's codec request on early exit.
+    with closing(chunks):
+        if cancelled():
+            return
+        for chunk in chunks:
+            if cancelled():
+                return
+            frames += chunk.codec_frames
+            audio = np.asarray(chunk.audio, dtype=np.float32).reshape(-1)
+            samples += len(audio)
+            if (chunk.codec_frames <= 0 or frames >= MAX_FRAMES or chunk.sample_rate != 24000 or
+                    not 0 < len(audio) <= 48000 or samples >= 24 * 24000 or not np.isfinite(audio).all()):
+                raise ValueError('bounded speech')
+            if not index:
+                lead = np.concatenate((lead, audio))
+                if not audible:
+                    loud = np.abs(lead) >= .003
+                    if not loud.any():
+                        lead = lead[-2160:]  # 90 ms of breath before speech
+                        continue
+                    audible = True
+                    lead = lead[max(0, int(np.argmax(loud)) - 2160):]
+                if len(lead) <= 5520:  # 230 ms after trimming
+                    continue
+                audio = lead
+
+            # Match the whole-clip peak ceiling. Only lower gain on a new
+            # peak, ramping over the unsent tail. Pauses never boost gain.
+            peak = float(np.max(np.abs(audio)))
+            if peak * gain > .76:
+                lower = .76 / peak
+                tail *= np.linspace(1., lower / gain, len(tail), dtype=np.float32)
+                gain = lower
+            ready = np.concatenate((tail, audio * gain))
+            write(ready[:-FADE])
+            if cancelled():
+                return
+            tail = ready[-FADE:]
+    # EOS can fall exactly on a codec frame without a separate is_final chunk.
+    if cancelled():
+        return
+    if not index:
+        raise ValueError('empty or silent')
+    fade_tail(tail, np)
+    write(tail)
+    return sent
 
 
 def start():
@@ -81,7 +157,7 @@ def start():
         templates.encode_prompt_audio = lru_cache(maxsize=1)(templates.encode_prompt_audio)
 
     @torch.inference_mode()
-    def synth(text, wave_only=False):
+    def synth(text, wave_only=False, *, emit=None, cancelled=None):
         if (not isinstance(text, str) or not 1 <= len(text) <= 110 or
                 re.search(r'[\x00-\x1f<>\\\[\]]|https?:', text, re.I) or not re.search(r'\w', text)):
             raise ValueError('text')
@@ -95,19 +171,24 @@ def start():
                                           guidance_scale=guidance, guidance_scale_ref=None, guidance_scale_ins=None)
         if inputs['input_ids'].shape[-1] + MAX_FRAMES > stream.config.max_seq_len:
             raise ValueError('context')
+        chunks = stream.iter_audio_chunks(inputs, request_id='local', seed=seed)
+        if emit is not None:
+            return stream_pcm(chunks, np, emit, cancelled)
         audio = []
         frames = 0
-        for chunk in stream.iter_audio_chunks(inputs, request_id='local', seed=seed):
+        for chunk in chunks:
             frames += chunk.codec_frames
             audio.append(np.asarray(chunk.audio, dtype=np.float32).reshape(-1).copy())
         if not audio or frames >= MAX_FRAMES:
             raise ValueError('bounded speech')
+        samples = np.concatenate(audio)
+        fade_tail(samples, np)
         return dict(accelerated=accelerated,
-                    **tts_runtime.encode(np.concatenate(audio), stream.sample_rate, np, sf, wave_only))
+                    **tts_runtime.encode(samples, stream.sample_rate, np, sf, wave_only))
     return synth
 
 
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import tts_runtime
-    tts_runtime.run_worker(start, HELLO)
+    tts_runtime.run_worker(start, HELLO, streaming=True)
