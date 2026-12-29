@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import {sessionBudget} from './call-options.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
-import {voiceFeed,mandarinLine} from './live-hybrid.mjs';
+import {voiceFeed,mandarinLine,streamPcm} from './live-hybrid.mjs';
 import {speechGate} from './live-interruption.mjs';
 import {createCaptionContext} from './caption-context.mjs';
 import {sensitive,restorable} from '../memory/memory.mjs';
@@ -76,7 +76,7 @@ function mandarinBoundary(text){
 // Keep the next sentence rendering while this one plays, but never replace
 // a speech packet on the wire before the phone has acknowledged it.
 export function liveJapanese(options){return liveConversation({...options,language:'ja'});}
-export function liveConversation({voice,signal,translate,language='ja',remember=false,reactions=false,faces,settleMs=720,waitMs=9500,captionGrace=225,duration}){
+export function liveConversation({voice,signal,translate,language='ja',streaming=false,remember=false,reactions=false,faces,settleMs=720,waitMs=9500,captionGrace=225,duration}){
   const maxSegments=sessionBudget(250,duration);
   if(!['ja','zh'].includes(language))throw new Error('unsupported language');
   const chinese=language==='zh';
@@ -100,7 +100,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     return true;
   }
   function stopPending(){
-    clearTimeout(timer);clearTimeout(playTimeout);
+    clearTimeout(timer);clearTimeout(playTimeout);playTimeout=null;
     delivery?.clear();
     captionTurn=undefined;
     epoch.abort();pending='';spans.length=queue.length=0;shown=null;continuation=null;
@@ -234,12 +234,28 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     job.sentText=job.zh;
     feed.publish({type:'subtitle',id:job.id,zh:job.zh});
   }
+  function header(job){
+    return {id:job.id,end:job.end,zh:job.zh||job.line,
+      ...(job.toneCue?{tone:job.tone,toneCue:job.toneCue}:{}),
+      ...(job.aux===false?{aux:false}:{}),
+      ...(job.cues.length?{cues:job.cues}:{})};
+  }
   async function render(job){
     const {raw,signal}=job;
     if(chinese){
       // The spoken line is already its own caption. Never request a translation
       // or use the native Live audio as a second speaker.
       job.zh=job.line=mandarinLine(raw);
+      if(streaming){
+        // Skipping one clip must not cancel the rest of this epoch.
+        job.cancel=new AbortController();
+        const active=AbortSignal.any([signal,job.cancel.signal]);
+        return streamPcm(voice,job.line,tone(job.line),active,header(job),clip=>{
+          job.clip=clip;
+          if(job.sent)feed.publish(clip);
+          else if(queue[0]===job)pump();
+        });
+      }
       const clip=await voice.speak(job.line,tone(job.line),signal);
       if(!signal.aborted)job.clip=clip;
       return;
@@ -274,20 +290,21 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
   function pump(){
     if(ended||!started)return;
     while(queue[0]?.failed){
-      queue.shift();
-      if(!queue.length)feed.publish({type:'error',kind:'voice'});
+      const failed=queue.shift();
+      if(shown===failed)shown=null;
+      if(failed.sent||!queue.length)feed.publish({type:'error',kind:'voice'});
     }
     const first=queue[0];
     if(!first)return;
     if(first.clip&&!first.sent){
       first.sent=true;first.sentText=first.zh||first.line;
       shown=first;
-      feed.publish({type:'speak',id:first.id,end:first.end,zh:first.sentText,...first.clip,
-        ...(first.toneCue?{tone:first.tone,toneCue:first.toneCue}:{}),
-        ...(first.aux===false?{aux:false}:{}),
-        ...(first.cues.length?{cues:first.cues}:{})});
-      playTimeout=setTimeout(()=>control({action:'skipped',id:first.id}),first.clip.duration+18000);
+      feed.publish(first.clip.type==='pcm'?first.clip:{type:'speak',...header(first),...first.clip});
     }
+    // The worker deadline covers synthesis. Only start the playback deadline
+    // once the whole clip has a known duration and is actually offered.
+    if(first.clip?.duration&&!playTimeout)
+      playTimeout=setTimeout(()=>control({action:'skipped',id:first.id}),first.clip.duration+18000);
     if(rendering)return;
     const next=queue.slice(0,2).find(j=>!j.clip&&!j.failed);
     if(!next)return;
@@ -302,7 +319,9 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
       first.began=true;caption(first);return true;
     }
     if(d.action!=='played'&&d.action!=='skipped')return false;
-    clearTimeout(playTimeout);queue.shift();
+    if(first.cancel&&d.action==='played'&&(!first.began||!first.clip.duration))return false;
+    clearTimeout(playTimeout);playTimeout=null;queue.shift();
+    if(d.action==='skipped')first.cancel?.abort();
     if(d.action==='played'&&first.began){
       gate.rememberVoice(first.line);
       observer?.('assistant',first.line);
@@ -327,7 +346,9 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
       if(follow){acceptSpeech(follow);return true;}
     }
     if(first.sentText!==first.zh&&first.zh)caption(first);
-    else feed.publish({type:'idle'});
+    // Don't wake a pending poll with idle just before publishing a ready
+    // PCM prefix. The replaced idle packet would cost another round trip.
+    else if(queue[0]?.clip?.type!=='pcm'||queue[0].failed)feed.publish({type:'idle'});
     pump();return true;
   }
   function resume(){
