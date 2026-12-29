@@ -23,7 +23,7 @@ const help=[
   '  --basic                  仅安装基础环境',
   '  --check                  仅检查，不安装',
   '  --repair                 重新安装所选 npm 依赖',
-  '  --source cn              本次国内镜像优先，可换 auto、official 或 offline',
+  '  --source cn              源码包默认国内镜像优先，可换 auto、official 或 offline',
   '  --memory --preview --phone --ffmpeg     可按需组合',
   '  --asr                    本地识别 SenseVoice（约 240 MB）',
   '  --qwen-asr               本地识别 Qwen3-ASR 0.6B INT8（约 987 MB）',
@@ -233,7 +233,7 @@ async function main(){
   if(results.some(r=>!r.ok)){
     console.log('部分组件未完成。可重新运行安装器，只选需要重试的项目。');
     if(results.some(r=>!r.ok&&r.key==='memory'))
-      console.log('单独重试向量记忆请选 5。要更换下载源，请先输入 M，选择 2 可优先使用国内镜像。');
+      console.log('单独重试向量记忆请选 5。要更换下载源，请先输入 M。');
     process.exitCode=1;
   }
   if(!healthy)process.exitCode=1;

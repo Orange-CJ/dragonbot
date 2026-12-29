@@ -5,7 +5,8 @@ import {randomUUID} from 'node:crypto';
 import {breezeHome,hasEngine,readVoicePaths,referenceFor} from '../../src/calls/voice-paths.mjs';
 import {blueWhale,projectRoot,silverDragon} from '../../src/paths.mjs';
 import {contained,download,ensureDir,matches,regular,run,save,sha256,unpack} from './files.mjs';
-import {depot,offlineHint,registries,sourceMode} from './sources.mjs';
+import {depot,offlineHint,sourceMode} from './sources.mjs';
+import {preparePackages} from './pypi.mjs';
 
 const hub=JSON.parse(readFileSync(new URL('models.json',import.meta.url),'utf8'));
 const versions={
@@ -124,27 +125,32 @@ export async function pythonRequirements(text,packages,offline){
   return {build:[...build,wheel].join('\n'),buildOptions,main:lines.join('\n')};
 }
 
-async function pythonPackages(uv,exe,requirements,cache,options){
+export async function pythonPackages(uv,exe,requirements,cache,options){
   const mode=sourceMode(),offline=mode==='offline';
   const packages=join(offline?depot:cache,'python','packages');
-  const {build,buildOptions,main}=await pythonRequirements(readFileSync(requirements,'utf8'),packages,offline);
+  const plan=await pythonRequirements(readFileSync(requirements,'utf8'),packages,offline);
+  const {build,buildOptions,main}=plan;
   const temp=join(cache,randomUUID());
   const prep=temp+'-build.txt',all=temp+'-install.txt';
-  const targets=offline?['']:registries('pypi',mode);
+  const args=['pip','install','--python',exe,'--no-deps','--require-hashes','--no-python-downloads',
+    '--offline','--no-index','--find-links',packages];
+  function install(){
+    if(buildOptions.length)run(uv,[...args,'--only-binary',':all:','-r',prep],options);
+    run(uv,[...args,'--no-build-isolation',...buildOptions,'-r',all],options);
+  }
   try{
     save(prep,build);save(all,main);
-    for(const [i,target] of targets.entries()){
-      if(i)console.log('  Python · 换用 '+new URL(target).host);
-      const args=['pip','install','--python',exe,'--no-deps','--require-hashes','--no-python-downloads',
-        ...(offline?['--offline','--no-index','--find-links',packages]:['--default-index',target])];
-      try{
-        // The three small source distributions use only setuptools. Pin
-        // their build dependencies too, even when installing from a folder.
-        if(buildOptions.length)run(uv,[...args,'--only-binary',':all:','-r',prep],options);
-        run(uv,[...args,'--no-build-isolation',...buildOptions,'-r',all],options);
-        return;
-      }catch(error){if(i+1===targets.length)throw error;}
+    if(!offline){
+      // Older installers populated the venv but did not keep a wheel folder.
+      // Let uv reuse a complete installation before requesting any files.
+      if(existsSync(join(dirname(dirname(exe)),'Lib','site-packages','torch'))){
+        try{install();return;}
+        catch{console.log('  现有 Python 环境需要补齐依赖，正在检查缓存…');}
+      }
+      await preparePackages(plan,packages);
     }
+    console.log('  正在从本地文件安装 Python 依赖…');
+    install();
   }finally{for(const file of [prep,all])if(regular(file))unlinkSync(file);}
 }
 async function sources(spec,project,cache){

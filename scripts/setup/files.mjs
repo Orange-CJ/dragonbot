@@ -80,11 +80,13 @@ export async function matches(path,hash,size){
   for await(const block of createReadStream(path))h.update(block);
   return h.digest('hex')===hash;
 }
-async function fetchPart(url,part,size){
+async function fetchPart(url,part,size,canSwitch){
   const curl=join(process.env.SystemRoot,'System32','curl.exe');
   if(!existsSync(curl))throw Error('找不到 Windows 自带的 curl.exe，请更新 Windows。');
-  const args=['-q','-fsSL','--proto','=https','--proto-redir','=https','--connect-timeout','10',
-    '--speed-limit','2048','--speed-time','20','--max-time','7200','--retry','1',
+  // Switch a slow source promptly. Keep the last route usable on slow links.
+  const args=['-q','-fsSL','--proto','=https','--proto-redir','=https','--connect-timeout',canSwitch?'6':'10',
+    '--speed-limit',canSwitch?'65536':'2048','--speed-time',canSwitch?'8':'20',
+    '--max-time','7200','--retry',canSwitch?'0':'1',
     ...(size?['--max-filesize',String(size)]:[]),
     '-C','-','-o',part,'--write-out','%{http_code}\\n%{url_effective}',url];
   const {code,out}=await capture(curl,args);
@@ -102,12 +104,13 @@ async function fetchPart(url,part,size){
 
 // Never stream into a live file. Keep an interrupted transfer, discard a
 // complete but invalid transfer, and refuse to replace unrelated local assets.
-export async function download({url,file,hash,size,name=basename(file)},transfer=fetchPart,order=downloadOrder){
+export async function download({url,file,hash,size,name=basename(file),batch},transfer=fetchPart,order=downloadOrder){
+  const log=batch?()=>{}:console.log;
   if(!url.startsWith('https://')||!/^[a-f0-9]{64}$/.test(hash))throw Error('下载清单无效');
   ensureDir(dirname(file));
   if(existsSync(file)){
     if(await matches(file,hash,size)){
-      if(name!==basename(file))console.log('  已校验缓存 · '+name);
+      if(name!==basename(file))log('  已校验缓存 · '+name);
       return file;
     }
     throw Error('已有文件校验失败，未覆盖。请移走后重试 '+file);
@@ -122,9 +125,9 @@ export async function download({url,file,hash,size,name=basename(file)},transfer
   // An explicit local source (--asr-from etc.) is never sent to the network.
   const custom=transfer!==fetchPart&&order===downloadOrder;
   const offline=!custom&&sourceMode()==='offline';
-  const pending=setTimeout(()=>console.log('  正在选择下载源 · '+name+' …'),500);
+  const pending=batch?undefined:setTimeout(()=>log('  正在选择下载源 · '+name+' …'),500);
   let sources;
-  try{sources=offline||custom?[url]:await order(url);}
+  try{sources=offline||custom?[url]:[...await order(url)];}
   finally{clearTimeout(pending);}
   if(offline){
     const cached=join(depot,'files',hash);
@@ -133,33 +136,41 @@ export async function download({url,file,hash,size,name=basename(file)},transfer
   }
   const local=offline||custom,errors=[];
   const received=()=>{try{return lstatSync(part).size;}catch{return 0;}};
+  const originalCount=sources.length;
   for(const [index,address] of sources.entries()){
     const host=local?'':new URL(address).host;
-    console.log('  '+(local?'读取 ':index?'换源下载 ':'下载 ')+name+(size?' · '+formatBytes(size):'')+(host?' · '+host:''));
+    const canSwitch=!local&&index+1<sources.length;
+    batch?.start(host,index);
+    log('  '+(local?'读取 ':index?'换源下载 ':'下载 ')+name+(size?' · '+formatBytes(size):'')+(host?' · '+host:''));
     // A second host might not support ranges. If a partial prefix was
     // corrupt, retry that host from zero before giving up on it.
     const resume=!offline&&!custom&&regular(part);
     for(let attempt=0;attempt<2;attempt++){
       const initial=local?0:received();
-      if(initial)console.log('  从 '+formatBytes(initial)+' 继续下载');
-      if(attempt)console.log('  续传未成功，重新下载本文件');
+      if(initial)log('  从 '+formatBytes(initial)+' 继续下载');
+      if(attempt)log('  续传未成功，重新下载本文件');
       try{
-        const work=()=>transfer(address,part,size);
-        const redirect=local?await work():await withProgress({total:size,initial},received,work);
-        if(transfer===fetchPart&&redirect)console.log('  实际来源 '+host+redirect);
-        if(size>100e6)console.log('  正在校验 '+name+' …');
+        const work=()=>transfer(address,part,size,canSwitch);
+        const redirect=local||batch?await work():await withProgress({total:size,initial},received,work);
+        if(transfer===fetchPart&&redirect)log('  实际来源 '+host+redirect);
+        if(size>100e6)log('  正在校验 '+name+' …');
         if(!await matches(part,hash,size)){
           if(regular(part))unlinkSync(part);
           throw Error('下载校验失败，已丢弃。'+(offline?offlineHint:''));
         }
       }catch(error){
         const detail=(host?host+' · ':'')+error.message;
-        console.log('  '+detail);
+        log('  '+detail);
         // Preserve valid prefixes across HTTP errors like 403 or 503.
         // Only reset a rejected range, or an oversized transfer.
         const badRange=resume&&[33,36].includes(error.exitCode);
         if(regular(part)&&(badRange||error.exitCode===63||size&&lstatSync(part).size>=size))unlinkSync(part);
         if(resume&&!attempt&&!regular(part))continue;
+        // All mirrors may be slow, and the official host may be blocked.
+        // Give one proven, slow path a final chance with relaxed limits.
+        if(canSwitch&&sources.length===originalCount&&error.exitCode===28&&received()>initial)
+          sources.push(address);
+        batch?.failed(host,error);
         errors.push(detail);
         break;
       }

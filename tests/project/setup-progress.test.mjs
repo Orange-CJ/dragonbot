@@ -68,3 +68,13 @@ test('工作失败时关闭当前行，显示实际进度，窄终端缩短进�
   assert.match(rows.at(-1),/15%.*\n$/);
   assert.doesNotMatch(rows.join(''),/100%|剩余/);
 });
+test('一批依赖共用一行进度，换源状态可见，结束只打印一次 100%',()=>{
+  const {rows,stream}=output(false);
+  let status='选源中';
+  const draw=meter({stream,total:100,status:()=>status});
+  draw(0);status='清华 · 换源 1 次';
+  draw(55);draw(100);draw(100,true);
+  assert.match(rows[0],/选源中/);
+  assert.match(rows[1],/55%.*清华 · 换源 1 次/);
+  assert.equal(rows.filter(s=>s.includes('100%')).length,1);
+});

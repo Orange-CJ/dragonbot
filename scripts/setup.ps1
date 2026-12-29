@@ -7,7 +7,7 @@ $mode=$env:DRAGONBOT_MODE
 $sources=@('auto','cn','official','offline')
 if($mode -in $sources){$env:DRAGONBOT_SOURCE=$mode;$mode=''}
 if(!$env:DRAGONBOT_SOURCE){
-    $env:DRAGONBOT_SOURCE=if([IO.File]::Exists((Join-Path $root 'offline\bundle.json'))){'offline'}else{'auto'}
+    $env:DRAGONBOT_SOURCE=if([IO.File]::Exists((Join-Path $root 'offline\bundle.json'))){'offline'}else{'cn'}
 }
 if($env:DRAGONBOT_SOURCE -notin $sources){throw '下载源可选 auto、cn、official 或 offline。'}
 if($mode -notin @($null,'','default','basic','check')){throw '可双击安装环境.cmd，或指定 default 默认安装、basic 仅基础环境、check 仅检查。'}
@@ -61,10 +61,11 @@ function Install-SetupNode {
                 if($env:DRAGONBOT_SOURCE -eq 'auto'){$targets+=$mirrors}
                 foreach($url in $targets){
                     Write-Host "下载便携 Node.js $version · $(([Uri]$url).Host) · 约 38 MB"
-                    & $curl -q -fL --progress-bar --proto '=https' --proto-redir '=https' --connect-timeout 8 --speed-limit 2048 --speed-time 20 --max-time 300 -o $part $url
+                    $speed=if($url -eq $targets[-1]){@('--speed-limit','2048','--speed-time','20')}else{@('--speed-limit','65536','--speed-time','8')}
+                    & $curl -q -fL --progress-bar --proto '=https' --proto-redir '=https' --connect-timeout 8 @speed --max-time 300 -o $part $url
                     if($LASTEXITCODE -eq 0 -and [IO.File]::Exists($part) -and (Get-SetupDigest $part) -eq $zipHash){break}
                     if([IO.File]::Exists($part)){[IO.File]::Delete($part)}
-                    Write-Host '该源下载或校验失败。' -ForegroundColor Yellow
+                    if($url -ne $targets[-1]){Write-Host '该源过慢或不可用，正在切换下载源…' -ForegroundColor Yellow}
                 }
             }
             if(![IO.File]::Exists($part) -or (Get-SetupDigest $part) -ne $zipHash){throw 'Node.js 安装包下载或校验失败。请换源重试，或自行安装 Node.js 22 以上版本。'}
@@ -113,7 +114,8 @@ if(!$node){
     if($mode -eq 'check'){throw '未找到 Node.js 22 或更高版本。双击安装环境.cmd 即可配置。'}
     if(!$mode){
         Write-Host "未找到完整的 Node.js 22+ 与 npm。可在项目 local\ 下安装便携 Node.js $version，不改系统 PATH。"
-        Write-Host "本次来源 $env:DRAGONBOT_SOURCE。自动选源和国内优先可能使用第三方镜像，下载后校验。"
+        $sourceName=@{cn='国内镜像优先';auto='自动选源';offline='仅离线文件';official='仅官方源'}[$env:DRAGONBOT_SOURCE]
+        Write-Host "本次来源 $sourceName。自动选源和国内优先可能使用第三方镜像，下载后校验。"
         $choice=Read-Host '回车继续，M 切换下载源，N 退出'
         if($choice -eq 'm'){
             $number=Read-Host '1 自动选源  2 国内镜像优先  3 仅官方源  4 仅离线文件'

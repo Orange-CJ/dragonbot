@@ -6,8 +6,8 @@ import {projectRoot} from '../../src/paths.mjs';
 
 export const depot=join(projectRoot,'offline');
 export const sourceNames=Object.freeze({auto:'自动选源',cn:'国内镜像优先',official:'仅官方源',offline:'仅离线文件'});
-export function sourceMode(value=process.env.DRAGONBOT_SOURCE||(existsSync(join(depot,'bundle.json'))?'offline':'auto')){
-  const mode=value?.trim().toLowerCase()||'auto';
+export function sourceMode(value=process.env.DRAGONBOT_SOURCE){
+  const mode=value?.trim().toLowerCase()||(existsSync(join(depot,'bundle.json'))?'offline':'cn');
   if(!Object.hasOwn(sourceNames,mode))throw Error('下载源请选择 auto、cn、official 或 offline');
   return mode;
 }

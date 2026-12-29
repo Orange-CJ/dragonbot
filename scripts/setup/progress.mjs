@@ -11,7 +11,7 @@ function clock(seconds){
   return (n>=3600?Math.floor(n/3600)+':':'')+two(Math.floor(n/60)%60)+':'+two(n%60);
 }
 
-export function meter({total,initial=0,stream=process.stdout,now=()=>performance.now()}={}){
+export function meter({total,initial=0,stream=process.stdout,now=()=>performance.now(),status}={}){
   let start=now(),lastChange=start,lastBytes=initial,base=initial,lastPrint=-Infinity,lastStep=-1;
   let firstData;
   const tty=stream.isTTY;
@@ -19,6 +19,7 @@ export function meter({total,initial=0,stream=process.stdout,now=()=>performance
     const t=now();
     const bytes=typeof value==='number'?value:undefined;
     const fraction=total>0&&bytes!==undefined?Math.min(1,bytes/total):null;
+    if(!done&&fraction===1)return;
     const step=fraction===null?0:Math.floor(fraction*4);
     if(bytes<lastBytes){base=bytes;start=t;firstData=undefined;} // server restarted the transfer
     if(bytes>base)firstData??=t;
@@ -27,7 +28,8 @@ export function meter({total,initial=0,stream=process.stdout,now=()=>performance
     lastPrint=t;lastStep=step;
     const elapsed=Math.floor((t-start)/1000),wait=Math.floor((t-lastChange)/1000);
     const active=(t-firstData)/1000;
-    const narrow=tty&&stream.columns<77;
+    const note=status?.();
+    const narrow=tty&&stream.columns<(note?98:77);
     const width=narrow?10:20;
     let line='  ';
     if(fraction!==null){
@@ -45,6 +47,7 @@ export function meter({total,initial=0,stream=process.stdout,now=()=>performance
         if(!done&&!narrow&&total>bytes)line+='  剩余 '+clock((total-bytes)/rate);
       }
     }
+    if(note)line+='  '+note;
     if(tty){stream.cursorTo(0);stream.clearLine(0);}
     stream.write(line+(done||!tty?'\n':''));
   };
