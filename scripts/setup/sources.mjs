@@ -2,6 +2,7 @@
 // It never changes package manager preferences or runtime API endpoints.
 import {existsSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {asrFiles,qwenAsrFiles} from '../../src/calls/local-asr.mjs';
 import {projectRoot} from '../../src/paths.mjs';
 
 export const depot=join(projectRoot,'offline');
@@ -23,14 +24,34 @@ export function bundleType(root=depot){
 export const offlineHint='离线文件缺失或损坏，请重新解压，或在安装菜单输入 M 切换下载源。';
 
 const github=url=>['https://gh-proxy.com/'+url,'https://gh-proxy.org/'+url];
-// These two repositories have different commit IDs but identical bytes for
-// the three BGE artifacts. Never rewrite unrelated Hugging Face repositories.
-export const bgeOrigin='https://huggingface.co/Xenova/bge-small-zh-v1.5/resolve/75c43b069aac4d136ba6bc1122f995fedcfd2781/';
-const bgeMirror='https://modelscope.cn/models/Xenova/bge-small-zh-v1.5/resolve/08d7186b7de51be7c12444137221ad96825593d6/';
-const familyOf=url=>url.startsWith(bgeOrigin)?bgeOrigin:new URL(url).host;
+// ModelScope has its own namespaces and commit IDs. Pair only the files in
+// the installer manifests, keeping the original digests and local cache keys.
+const hf='https://huggingface.co/',ms='https://modelscope.cn/models/';
+const mirrors=new Map();
+function pin(origin,repo,revision,paths){
+  const base=ms+repo+'/resolve/'+revision+'/';
+  for(const path of paths)mirrors.set(origin+path,{url:base+path,family:origin});
+}
+export const bgeOrigin=hf+'Xenova/bge-small-zh-v1.5/resolve/75c43b069aac4d136ba6bc1122f995fedcfd2781/';
+pin(bgeOrigin,'Xenova/bge-small-zh-v1.5','08d7186b7de51be7c12444137221ad96825593d6',
+  ['tokenizer.json','tokenizer_config.json','onnx/model_quantized.onnx']);
+
+function pinAsr(files,repo,revision){
+  const urls=Object.values(files).map(f=>f.url).filter(url=>url.startsWith(hf));
+  const origin=urls[0].match(/^https:\/\/huggingface\.co\/[^/]+\/[^/]+\/resolve\/[a-f0-9]{40}\//)?.[0];
+  if(!origin||!urls.every(url=>url.startsWith(origin)))throw Error('语音识别模型清单无效');
+  pin(origin,repo,revision,urls.map(url=>url.slice(origin.length)));
+}
+pinAsr(asrFiles,'WEAAEW/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17','59ee0bceb05d61d4148341323e509db2899bd9a2');
+pinAsr(qwenAsrFiles,'jkman2023/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25','fb4dfc8713d81f913e21042e4d66e5b5cc27dc8a');
+
+export const ttsModels=JSON.parse(readFileSync(new URL('models.json',import.meta.url),'utf8'));
+for(const {repo,revision,files,modelscope} of ttsModels){
+  if(modelscope)pin(hf+repo+'/resolve/'+revision+'/',modelscope.repo,modelscope.revision,files.map(f=>f.file));
+}
+const familyOf=url=>mirrors.get(url)?.family??new URL(url).host;
 const routes=[
-  [bgeOrigin,(p,url)=>[bgeMirror+p,url.replace('https://huggingface.co/','https://hf-mirror.com/')]],
-  ['https://huggingface.co/',p=>['https://hf-mirror.com/'+p]],
+  [hf,(p,url)=>[mirrors.get(url)?.url,'https://hf-mirror.com/'+p].filter(Boolean)],
   ['https://raw.githubusercontent.com/',p=>{
     const js=p.replace(/^([^/]+\/[^/]+)\/([0-9a-f]{40})\//,'$1@$2/');
     return ['https://cdn.jsdmirror.com/gh/'+js,'https://cdn.jsdelivr.net/gh/'+js,'https://gcore.jsdelivr.net/gh/'+js];
@@ -73,6 +94,9 @@ export async function downloadOrder(url,mode=sourceMode(),probe=fetch){
     })).catch(()=>'').finally(()=>abort.abort()));
   }
   const first=await preferred.get(family);
+  // HF Mirror can redirect to the same CDN as the original URL. Try an
+  // independent host next if that redirect stalls or the probe timed out.
+  if(mirrors.has(url)&&(!first||first==='hf-mirror.com'))options.push(options.shift());
   const i=options.findIndex(u=>new URL(u).host===first);
   if(i>0)options.unshift(options.splice(i,1)[0]);
   return options;

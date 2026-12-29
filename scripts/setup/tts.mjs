@@ -5,10 +5,9 @@ import {randomUUID} from 'node:crypto';
 import {breezeHome,hasEngine,readVoicePaths,referenceFor} from '../../src/calls/voice-paths.mjs';
 import {blueWhale,projectRoot,silverDragon} from '../../src/paths.mjs';
 import {contained,download,ensureDir,matches,regular,run,save,sha256,unpack} from './files.mjs';
-import {depot,offlineHint,sourceMode} from './sources.mjs';
+import {depot,offlineHint,sourceMode,ttsModels} from './sources.mjs';
 import {preparePackages} from './pypi.mjs';
 
-const hub=JSON.parse(readFileSync(new URL('models.json',import.meta.url),'utf8'));
 const versions={
   zh:{folder:'VoxCPM',name:'中文 VoxCPM2',sources:[
     ['OpenBMB/VoxCPM','300e4260b509066151d623dc9c0aa922cf82232b','16c9072d1142eb813a23adba3a4191cd14469bf52f28e30a790b4dd0ab2a6345','src/voxcpm']
@@ -42,7 +41,7 @@ const cudaSizes={
 
 export function modelFiles(home,lang){
   if(!Object.hasOwn(versions,lang))throw Error('未知语音语言');
-  const records=hub.filter(item=>modelRepos[lang].includes(item.repo));
+  const records=ttsModels.filter(item=>modelRepos[lang].includes(item.repo));
   if(records.length!==modelRepos[lang].length)throw Error('语音模型清单不完整');
   return records.flatMap(({repo,revision,files})=>{
     const id=repo==='Sony/SilentCipher'?repo.toLowerCase():repo;
@@ -51,6 +50,7 @@ export function modelFiles(home,lang){
       lang==='breeze'?join(home,versions.breeze.folder,'models','Breeze-TTS-2'):join(dir,'snapshots',revision);
     return files.map(item=>({
       url:'https://huggingface.co/'+repo+'/resolve/'+revision+'/'+item.file,
+      name:repo.split('/')[1]+' · '+item.file,
       file:contained(folder,item.file),size:item.bytes,hash:item.sha256,
       ...(lang==='ja'?{ref:join(dir,'refs','main'),revision}:{})
     }));

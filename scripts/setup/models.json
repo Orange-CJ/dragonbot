@@ -2,6 +2,10 @@
   {
     "repo": "openbmb/VoxCPM2",
     "revision": "7936080b41163874f38610f46f438e2c0757f9fd",
+    "modelscope": {
+      "repo": "openbmb/VoxCPM2",
+      "revision": "8d81fcb3ba8f2aeb5a6ea5c219e9eb9d171e0bac"
+    },
     "files": [
       {
         "file": "audiovae.pth",
@@ -43,6 +47,10 @@
   {
     "repo": "Aratako/Irodori-TTS-v5-Small",
     "revision": "041d283300abd513046421c706165700e0b2c1dd",
+    "modelscope": {
+      "repo": "Aratako/Irodori-TTS-v5-Small",
+      "revision": "4f36f0a5f61d19d70b2b07f9c45642220c07e88d"
+    },
     "files": [
       {
         "file": "model.safetensors",
@@ -64,6 +72,10 @@
   {
     "repo": "Aratako/Semantic-DACVAE-Japanese-32dim",
     "revision": "2ad9673b0a5e8c81a387e50fe5a83b5d9af97444",
+    "modelscope": {
+      "repo": "Aratako/Semantic-DACVAE-Japanese-32dim",
+      "revision": "0f99e4ab48f3417ed4271e8305f0c6bc932a128c"
+    },
     "files": [
       {
         "file": "weights.pth",
@@ -75,6 +87,10 @@
   {
     "repo": "Sony/SilentCipher",
     "revision": "a1c4d021905e0dc5b24be5f68db5fc4dba410ee1",
+    "modelscope": {
+      "repo": "AI-ModelScope/SilentCipher",
+      "revision": "168808253ec8f4183cbc9487dc57df39079a1cc0"
+    },
     "files": [
       {
         "file": "16_khz/97561_iteration/dec_c.ckpt",
@@ -126,6 +142,10 @@
   {
     "repo": "BreezeBlue/Breeze-TTS-2",
     "revision": "3e28c5151381a722f1d8661b4118c298caa77aa4",
+    "modelscope": {
+      "repo": "BreezeBlue/Breeze-TTS-2",
+      "revision": "42ce3b5a19587f45bb274943c0bcc4e6a6071788"
+    },
     "files": [
       {
         "file": "LICENSE",

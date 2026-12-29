@@ -9,7 +9,8 @@ import {menu, parseArgs} from '../../scripts/setup.mjs';
 import {download, sha256} from '../../scripts/setup/files.mjs';
 import {localLock} from '../../scripts/setup/npm.mjs';
 import {bgeOrigin, bundleType, candidates, downloadOrder, registries, sourceMode} from '../../scripts/setup/sources.mjs';
-import {pythonRequirements} from '../../scripts/setup/tts.mjs';
+import {modelFiles,pythonRequirements} from '../../scripts/setup/tts.mjs';
+import {asrFiles,qwenAsrFiles} from '../../src/calls/local-asr.mjs';
 
 function temp(t){
   const dir=mkdtempSync(join(tmpdir(),'离线 安装-'));
@@ -39,6 +40,78 @@ test('向量记忆的魔搭文件固定到对应提交，其他模型和仅官�
   }
   const other=bgeOrigin.replace(/resolve\/\w+\//,'resolve/main/')+'tokenizer.json';
   assert.deepEqual(candidates(other,'cn'),[other.replace('huggingface.co','hf-mirror.com'),other]);
+});
+test('三套配音和两套识别的每份 HF 文件都有独立的魔搭版本，只改下载站点',t=>{
+  const root=temp(t);
+  const tts=['ja','zh','breeze'].flatMap(lang=>modelFiles(root,lang));
+  const asr=Object.values({...asrFiles,...qwenAsrFiles});
+  const urls=[...tts,...asr].map(f=>f.url).filter(url=>url.startsWith('https://huggingface.co/'));
+  assert.equal(new Set(urls).size,42);
+  const repositories=new Map();
+  for(const url of urls){
+    const [origin,path]=url.split(/\/resolve\/[a-f0-9]{40}\//);
+    const [scope,...fallback]=candidates(url,'cn');
+    const target=scope.match(/^https:\/\/modelscope\.cn\/models\/([\w.-]+\/[\w.-]+)\/resolve\/([a-f0-9]{40})\/(.+)$/);
+    assert.ok(target,url);
+    assert.equal(target[3],path);
+    const repo=origin.slice('https://huggingface.co/'.length);
+    const expected=repo.replace('Sony/','AI-ModelScope/').replace('csukuangfj/','WEAAEW/').replace('csukuangfj2/','jkman2023/');
+    assert.equal(target[1],expected);
+    if(!repositories.has(repo))repositories.set(repo,target[2]);
+    assert.equal(target[2],repositories.get(repo));
+    assert.deepEqual(fallback,[url.replace('huggingface.co','hf-mirror.com'),url]);
+    assert.deepEqual(candidates(url,'official'),[url]);
+    assert.deepEqual(candidates(url,'offline'),[]);
+    assert.deepEqual(candidates(url+'?signed=1','cn'),[url+'?signed=1']);
+    for(const other of [url+'.other',url.replace(/\/resolve\/\w+\//,'/resolve/main/')]){
+      assert.ok(!candidates(other,'cn').some(x=>x.startsWith('https://modelscope.cn/')));
+    }
+  }
+  assert.equal(repositories.size,7);
+  const [a,b]=tts.filter(f=>f.url.endsWith('/dec_m_0.ckpt'));
+  assert.notEqual(a.name,b.name);
+  assert.notEqual(a.file,b.file);
+  assert.notEqual(a.hash,b.hash);
+  assert.ok(a.file.includes(join('models--sony--silentcipher','snapshots',a.revision)));
+  assert.equal(new URL(candidates(asrFiles['silero_vad.onnx'].url,'cn')[0]).host,'gh-proxy.com');
+});
+test('自动选源按模型分别探测，HF Mirror 卡住或所有探测超时时优先尝试独立线路',async t=>{
+  const root=temp(t);
+  const [sense,next]=Object.values(asrFiles);
+  const outcomes=async (item,host)=>downloadOrder(item.url,'auto',async url=>new Response(null,
+    {status:new URL(url).host===host?200:503}));
+  assert.deepEqual((await outcomes(sense,'hf-mirror.com')).map(url=>new URL(url).host),
+    ['hf-mirror.com','modelscope.cn','huggingface.co']);
+  assert.equal((await downloadOrder(next.url,'auto',()=>assert.fail('同一模型不重复探测')))[0],candidates(next.url,'cn')[1]);
+  const qwen=Object.values(qwenAsrFiles).find(f=>f.url.endsWith('/encoder.int8.onnx'));
+  assert.equal((await outcomes(qwen,'huggingface.co'))[0],qwen.url);
+  const silent=modelFiles(root,'ja').find(f=>f.url.endsWith('/dec_m_0.ckpt'));
+  assert.deepEqual(await outcomes(silent,''),candidates(silent.url,'cn'));
+});
+test('配音模型跨站续传，校验失败后丢弃坏文件，从下一站重新下载',async t=>{
+  setMode(t,'cn');
+  const item=modelFiles(temp(t),'ja').find(f=>f.url.endsWith('/dec_m_0.ckpt'));
+  const file=join(temp(t),'test.ckpt'),seen=[];
+  await download({...item,file,hash:sha256('pinned'),size:6},async(url,part)=>{
+    seen.push(url);
+    if(seen.length===1){
+      writeFileSync(part,'pin');
+      throw Object.assign(Error('连接中断'),{exitCode:18});
+    }
+    if(seen.length===2){
+      assert.equal(readFileSync(part,'utf8'),'pin');
+      writeFileSync(part,'bad',{flag:'a'});
+      return;
+    }
+    assert.equal(existsSync(part),false);
+    writeFileSync(part,url===item.url?'pinned':'broken');
+  },url=>downloadOrder(url));
+  // A corrupt prefix could have come from the first host. Retry the second
+  // from zero before rejecting its output and falling back to the original.
+  const [scope,mirror,official]=candidates(item.url,'cn');
+  assert.deepEqual(seen,[scope,mirror,mirror,official]);
+  assert.equal(readFileSync(file,'utf8'),'pinned');
+  assert.equal(existsSync(file+'.part'),false);
 });
 test('所有来源均未连接时保留文件名、站点和失败原因，不误报安装完成',async t=>{
   setMode(t,'cn');

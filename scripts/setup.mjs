@@ -6,7 +6,7 @@ import {projectRoot} from '../src/paths.mjs';
 import {components,installComponent} from './setup/components.mjs';
 import {installDeps,npmRunner,pinRuntime} from './setup/npm.mjs';
 import {run} from './setup/files.mjs';
-import {bundleType,sourceMode,sourceNames} from './setup/sources.mjs';
+import {bundleType,candidates,sourceMode,sourceNames,ttsModels} from './setup/sources.mjs';
 
 // Explicit opt-in list for the default plan. A new engine must never start
 // downloading weights just because it was added to the component catalog.
@@ -156,7 +156,11 @@ export async function menu(ask,initial=sourceMode()){
     console.log((mode==='offline'?'将使用随包的 Python、PyTorch 等。':'另需下载 Python、PyTorch 等。')+'建议预留 '+(15*voices.length+(voices.includes('breeze')?5:0))+' GB。');
     if(voices.includes('breeze')){
       console.log('Breeze TTS 2 需要支持 BF16 的显卡。已有完整环境将优先复用。');
-      console.log('模型许可 https://huggingface.co/BreezeBlue/Breeze-TTS-2/blob/main/LICENSE');
+      const model=ttsModels.find(m=>m.repo==='BreezeBlue/Breeze-TTS-2');
+      const license='https://huggingface.co/'+model.repo+'/resolve/'+model.revision+'/LICENSE';
+      const [domestic]=candidates(license,'cn');
+      if(mode==='cn'||mode==='auto')console.log('模型许可（魔搭） '+domestic);
+      console.log('模型许可（原站） https://huggingface.co/'+model.repo+'/blob/'+model.revision+'/LICENSE');
     }
     if(voices.includes('ja'))console.log('日语自带「银龙」声线，无需另备参考音。');
     if(voices.includes('zh'))console.log('VoxCPM 2 支持中文和日语。中文自带「大肥鱼」声线，无需另备参考音。');
