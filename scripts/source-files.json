@@ -140,6 +140,7 @@
   "tests/calls/call-skill.test.mjs",
   "tests/calls/caption-context.test.mjs",
   "tests/calls/deepseek-recovery.test.mjs",
+  "tests/calls/irodori_memory_test.py",
   "tests/calls/irodori_style_test.py",
   "tests/calls/live-auto-record.test.mjs",
   "tests/calls/live-avatar.test.mjs",

@@ -1,7 +1,7 @@
 """Offline voice worker for a single reference. Stdout is a private protocol pipe, never a log."""
 from pathlib import Path
 from dataclasses import replace
-import sys, os, json, io, time, contextlib, base64, subprocess, re, math
+import sys, os, json, io, time, contextlib, base64, subprocess, re, gc
 
 root=Path(sys.argv[1]).resolve()
 project=root/'Irodori-TTS'
@@ -52,6 +52,52 @@ class CallReference:
             self.encoded = self.cache.encode(codec, wav_paths, **options)
         return self.encoded
 
+GRAPH_HEADROOM = 1536 * 1024**2
+CUDA_OOM = re.compile(r'cuda(?: (?:driver )?error)?:?\s+out of memory|cuda_error_out_of_memory|'
+                      r'(?:cublas|cudnn)_status_alloc_failed', re.I)
+GRAPH_ERROR = re.compile(r'cuda[ _]?graph|graph (?:capture|replay|launch)|captur(?:e|ing)', re.I)
+
+
+class IrodoriRuntime:
+    """One speaker, with at most one retry per downgrade in this worker."""
+
+    def __init__(self, cuda, load, accelerated):
+        self.cuda = cuda
+        self.load = load
+        self.graph_ok = accelerated
+        self.low_vram = False
+        self.model = None
+
+    def synthesize(self, request):
+        while True:
+            use_graph = False
+            try:
+                if self.model is None:
+                    self.model = self.load(self.low_vram)
+                # Temporary pressure skips only this utterance. A failed
+                # capture disables subsequent captures in the same worker.
+                use_graph = self.graph_ok and self.cuda.mem_get_info()[0] >= GRAPH_HEADROOM
+                req = replace(request, rf_cuda_graph=use_graph)
+                return self.model.synthesize(req, log_fn=None), use_graph
+            except RuntimeError as exc:
+                oom = isinstance(exc, self.cuda.OutOfMemoryError) or CUDA_OOM.search(str(exc))
+                if use_graph and (oom or GRAPH_ERROR.search(str(exc))):
+                    self.graph_ok = False
+                elif oom and not self.low_vram:
+                    self.graph_ok = False
+                    self.low_vram = True
+                else:
+                    raise
+
+            # Leave the exception handler before releasing memory: its
+            # traceback can still hold the failed load or a captured graph.
+            if self.low_vram and self.model is not None:
+                self.model.unload()
+                self.model = None
+            gc.collect()
+            self.cuda.empty_cache()
+
+
 def start():
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import tts_runtime
@@ -68,36 +114,33 @@ def start():
     from irodori_tts.inference_runtime import InferenceRuntime,RuntimeKey,SamplingRequest,download_hf_checkpoint
     from irodori_tts import reference,codec
     reference.load_audio=codec.load_audio=read_wav
-    model=InferenceRuntime.from_key(RuntimeKey(checkpoint=str(download_hf_checkpoint('Aratako/Irodori-TTS-v5-Small')),
-        model_device='cuda',codec_device='cuda',model_precision='bf16',codec_precision='fp32',
-        low_vram=torch.cuda.mem_get_info()[0]<7*1024**3))
-    if not model.watermarker.ready:raise RuntimeError('watermark')
-    if hasattr(model, '_reference_wavs'):
-        model._reference_wavs = CallReference(model._reference_wavs, ref)
-    # One worker serves one utterance at a time. Fall back for a busy GPU or
-    # an unsupported driver, keeping the sample count and the encoder unchanged.
-    graph_ok=(sys.argv[2:]==['--accelerated']) and not model.key.low_vram and torch.version.hip is None
+    key = RuntimeKey(checkpoint=str(download_hf_checkpoint('Aratako/Irodori-TTS-v5-Small')),
+                     model_device='cuda', codec_device='cuda', model_precision='bf16', codec_precision='fp32')
+    speaker = None
+
+    def load(low_vram):
+        nonlocal speaker
+        model = InferenceRuntime.from_key(replace(key, low_vram=low_vram))
+        if not model.watermarker.ready:
+            raise RuntimeError('watermark')
+        if hasattr(model, '_reference_wavs'):
+            # The CPU reference survives a reload, including if the voice
+            # has since been removed from the library during the call.
+            if speaker is None:
+                speaker = CallReference(model._reference_wavs, ref)
+            model._reference_wavs = speaker
+        return model
+
+    runtime = IrodoriRuntime(torch.cuda, load, sys.argv[2:] == ['--accelerated'] and torch.version.hip is None)
+
     def synth(text,tone,wave_only=False):
-        nonlocal graph_ok
         if not isinstance(text,str) or not 1<=len(text)<=110 or re.search(r'[\[\]<>\\\x00-\x1f]',text):raise ValueError('text')
         text,tag,how=delivery(ref.stem,text,tone)
         words=re.sub(r'([？。！!?])(?=.{8,})',r'\1[soft inhalation]',text,count=1) if len(text)>=24 else text
         line=f'<soft>[{tag}]{words}</soft>'
-        use_graph=graph_ok and torch.cuda.mem_get_info()[0]>=1536*1024**2
         req=SamplingRequest(text=line,style_caption=how,ref_wav=str(ref),num_steps=40,
-                            duration_scale=0.95,seed=2406,max_seconds=23.0,rf_cuda_graph=use_graph)
-        retry=False
-        try:
-            result=model.synthesize(req,log_fn=None)
-        except RuntimeError as exc:
-            if not use_graph or not (isinstance(exc,torch.cuda.OutOfMemoryError)
-                or re.search(r'graph|captur',str(exc),re.I)):
-                raise
-            graph_ok=False
-            retry=True
-        if retry:
-            torch.cuda.empty_cache()
-            result=model.synthesize(replace(req,rf_cuda_graph=False),log_fn=None)
+                            duration_scale=0.95,seed=2406,max_seconds=23.0)
+        result, accelerated = runtime.synthesize(req)
         samples=result.audios[0].detach().cpu().float().numpy().squeeze()
         sr=int(result.sample_rate)
         if samples.ndim!=1 or sr!=48000 or not sr*.23<len(samples)<=sr*24 or not np.all(np.isfinite(samples)):
@@ -119,7 +162,7 @@ def start():
                 if p.returncode==0 and len(p.stdout)>1000:
                     payload=p.stdout;fmt='mp3'
             except (OSError,subprocess.TimeoutExpired):pass
-        return dict(accelerated=use_graph and not retry,sound=base64.b64encode(payload).decode('ascii'),fmt=fmt,duration=round(1000*len(samples)/sr))
+        return dict(accelerated=accelerated,sound=base64.b64encode(payload).decode('ascii'),fmt=fmt,duration=round(1000*len(samples)/sr))
     return synth
 
 def run():
