@@ -170,6 +170,7 @@
   "tests/calls/tts-models.test.mjs",
   "tests/calls/voice-import.test.mjs",
   "tests/calls/voice-settings.test.mjs",
+  "tests/calls/voxcpm_graphs_test.py",
   "tests/calls/whale-avatar.test.mjs",
   "tests/chat/companions.test.mjs",
   "tests/chat/dialogue.test.mjs",

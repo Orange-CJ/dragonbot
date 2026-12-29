@@ -12,7 +12,6 @@ entry = root / 'voice' / 'live-irodori.py'
 with patch.object(sys, 'argv', [str(entry), str(root)]):
     worker = runpy.run_path(str(entry))
 IrodoriRuntime = worker['IrodoriRuntime']
-MIB = 1024**2
 
 
 class CudaOOM(RuntimeError):
@@ -34,7 +33,7 @@ class MemoryTest(unittest.TestCase):
         self.graph = replace(self.req, rf_cuda_graph=True)
         self.cuda = Mock()
         self.cuda.OutOfMemoryError = CudaOOM
-        self.cuda.mem_get_info.return_value = (2048 * MIB, 8192 * MIB)
+        self.cuda.mem_get_info.return_value = (0, 8192 * 1024**2)
         self.full = Mock()
         self.small = Mock()
         self.load = Mock(side_effect=[self.full, self.small])
@@ -43,14 +42,12 @@ class MemoryTest(unittest.TestCase):
     def speak(self):
         return self.engine.synthesize(self.req)
 
-    def test_loads_normally_without_a_free_memory_gate_and_rechecks_each_sentence(self):
-        self.load.side_effect = lambda low: self.full
-        self.cuda.mem_get_info.side_effect = [(size, 8192 * MIB)
-                                             for size in (1536 * MIB - 1, 1536 * MIB, 0, 2048 * MIB)]
-        self.assertEqual([self.speak()[1] for _ in range(4)], [False, True, False, True])
+    def test_graphs_on_first_and_later_requests_without_querying_free_memory(self):
+        self.assertTrue(self.speak()[1])
+        self.assertTrue(self.speak()[1])
         self.load.assert_called_once_with(False)
-        self.assertEqual(self.full.synthesize.call_args_list,
-                         [call(req, log_fn=None) for req in (self.req, self.graph, self.req, self.graph)])
+        self.assertEqual(self.full.synthesize.call_args_list, [call(self.graph, log_fn=None)] * 2)
+        self.cuda.mem_get_info.assert_not_called()
         self.cuda.empty_cache.assert_not_called()
 
     def test_graph_oom_or_capture_error_retries_without_graph_once_and_keeps_model(self):
@@ -77,7 +74,7 @@ class MemoryTest(unittest.TestCase):
         self.assertEqual(self.load.call_args_list, [call(False), call(True)])
         self.assertEqual(self.small.synthesize.call_args_list, [call(self.req, log_fn=None)] * 2)
         self.assertEqual(self.cuda.empty_cache.call_count, 2)
-        self.assertEqual(self.cuda.mem_get_info.call_count, 1)
+        self.cuda.mem_get_info.assert_not_called()
 
     def test_initial_load_oom_releases_partial_model_before_retry(self):
         attempts = []
@@ -110,11 +107,14 @@ class MemoryTest(unittest.TestCase):
         self.assertEqual(self.full.synthesize.call_args_list, [call(self.req, log_fn=None)] * 2)
         self.cuda.mem_get_info.assert_not_called()
 
-    def test_temporary_skip_then_oom_goes_straight_to_offload(self):
-        self.cuda.mem_get_info.return_value = (1024 * MIB, 8192 * MIB)
-        self.full.synthesize.side_effect = RuntimeError('CUDA error: out of memory')
-        self.assertFalse(self.speak()[1])
-        self.full.synthesize.assert_called_once_with(self.req, log_fn=None)
+    def test_oom_after_successful_graph_uses_plain_mode_before_offload(self):
+        self.full.synthesize.side_effect = ['first', RuntimeError('CUDA error: out of memory'), 'second', CudaOOM()]
+        self.small.synthesize.return_value = 'third'
+        self.assertEqual(self.speak(), ('first', True))
+        self.assertEqual(self.speak(), ('second', False))
+        self.assertEqual(self.speak(), ('third', False))
+        self.assertEqual(self.full.synthesize.call_args_list,
+                         [call(req, log_fn=None) for req in (self.graph, self.graph, self.req, self.req)])
         self.small.synthesize.assert_called_once_with(self.req, log_fn=None)
 
     def test_offload_oom_stops_retrying_and_does_not_poison_later_utterances(self):

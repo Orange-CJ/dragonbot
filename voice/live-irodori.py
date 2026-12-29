@@ -52,7 +52,6 @@ class CallReference:
             self.encoded = self.cache.encode(codec, wav_paths, **options)
         return self.encoded
 
-GRAPH_HEADROOM = 1536 * 1024**2
 CUDA_OOM = re.compile(r'cuda(?: (?:driver )?error)?:?\s+out of memory|cuda_error_out_of_memory|'
                       r'(?:cublas|cudnn)_status_alloc_failed', re.I)
 GRAPH_ERROR = re.compile(r'cuda[ _]?graph|graph (?:capture|replay|launch)|captur(?:e|ing)', re.I)
@@ -74,9 +73,8 @@ class IrodoriRuntime:
             try:
                 if self.model is None:
                     self.model = self.load(self.low_vram)
-                # Temporary pressure skips only this utterance. A failed
-                # capture disables subsequent captures in the same worker.
-                use_graph = self.graph_ok and self.cuda.mem_get_info()[0] >= GRAPH_HEADROOM
+                # Only a failed attempt disables graphs for this worker.
+                use_graph = self.graph_ok
                 req = replace(request, rf_cuda_graph=use_graph)
                 return self.model.synthesize(req, log_fn=None), use_graph
             except RuntimeError as exc:

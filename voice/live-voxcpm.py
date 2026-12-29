@@ -41,7 +41,7 @@ def start():
     lm = model.tts_model
     prompt = lm.build_prompt_cache(reference_wav_path=str(reference))
     accelerated = False
-    if sys.argv[2:] == ['--accelerated'] and torch.cuda.mem_get_info()[0] >= 1536 * 1024**2:
+    if sys.argv[2:] == ['--accelerated']:
         try:
             graphs(model)
             accelerated = True
