@@ -7,6 +7,31 @@ import {createCalls} from '../../src/calls/live.mjs';
 const file=name=>readFileSync(new URL('../../web/call/'+name,import.meta.url),'utf8');
 const worklet=file('live-pcm.js');
 
+test('manual and automatic recording share a 48 kHz call mix regardless of the device rate',async()=>{
+  const client=file('live-client.js');
+  const dial=client.slice(client.indexOf('async function dial()'),client.indexOf('function desktopError('));
+  for(const rate of [44100,48000,96000,192000]){
+    for(const automatic of [true,false]){
+      let prepared;
+      class AudioContext{
+        constructor(options){this.sampleRate=options?.sampleRate??rate;}
+        async resume(){}
+      }
+      const view={
+        window:{AudioContext,RTCPeerConnection:class{}},
+        // Cancel at the microphone prompt, after the shared graph is created.
+        navigator:{mediaDevices:{async getUserMedia(){view.serial++;return {getTracks:()=>[]};}}},
+        mode:()=>'ready',document:{visibilityState:'visible'},expiry:Infinity,serial:0,
+        localAsr:false,cameraDefault:false,offeredRecording:'video',$:()=>({checked:automatic}),
+        setMode(){},setTimeout(){},recorder:{prepare:context=>prepared=context}
+      };
+      await runInNewContext(dial+'\ndial()',view);
+      assert.equal(view.ctx.sampleRate,48000);
+      assert.equal(prepared,automatic?view.ctx:undefined);
+    }
+  }
+});
+
 function processor(video=false,sampleRate=48000){
   let PCM;const chunks=[];
   class Base{

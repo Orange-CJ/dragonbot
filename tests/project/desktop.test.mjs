@@ -170,6 +170,32 @@ function Get-Companion {return @{name='mock'}}
 function ConvertTo-BridgeLine($msg){return ($msg|ConvertTo-Json -Compress -Depth 5)}
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Resolve-Path 'desktop/imports.ps1').Path)))
 $script:activeId='one'
+# Preview only. The same panel handles skipped notes and rejected files.
+function Get-ImportFile {return 'sample.md'}
+function Stop-VoiceSample {}
+function Test-NotePreview($answer){
+  [void]$writer.GetStringBuilder().Clear()
+  Open-FileImport 'memory'
+  $req=$writer.ToString()|ConvertFrom-Json
+  if($req.action -ne 'preview' -or $req.kind -ne 'memory'){throw 'expected preview only'}
+  $answer.request=$req.request
+  [void]$writer.GetStringBuilder().Clear()
+  Receive-FileImport $answer
+  if($writer.ToString()){throw 'preview sent another command'}
+}
+$counts=@{notes=2;turns=0;summaries=0;pinned=0;duplicates=0;skipped=1;kept=0}
+Test-NotePreview @{result='preview';counts=$counts;sample='safe';revision='preview';longNotes=@(@{noteNumber=2});longNoteCount=1}
+if(!$uiImportConfirm.IsEnabled -or $uiImportWarning.Text -notmatch '第 2 条记忆超过 80 字，已跳过.*2 到 80 字'){throw 'skipped long note'}
+Test-NotePreview @{result='noteTooLong';noteNumber=2;lineNumber=4}
+if($uiImportConfirm.IsEnabled -or $uiImportSample.Text -or $script:importPanel.revision -or
+    $uiImportWarning.Text -notmatch '第 2 条记忆.*第 4 行.*太长.*2 到 80 字' -or $uiImportWarning.Text -match 'UTF-8'){throw 'rejected long note'}
+$counts.notes=0
+$counts.skipped=4
+Test-NotePreview @{result='unchanged';counts=$counts;longNotes=@(@{noteNumber=1},@{noteNumber=2},@{noteNumber=3});longNoteCount=4}
+if($uiImportConfirm.IsEnabled -or $uiImportWarning.Text -notmatch '没有可新增.*等 4 条记忆.*2 到 80 字'){throw 'all skipped'}
+Test-NotePreview @{result='format'}
+if($uiImportConfirm.IsEnabled -or $uiImportWarning.Text -notmatch 'UTF-8'){throw 'wrong format message'}
+[void](Close-FileImport)
 [void]$writer.GetStringBuilder().Clear()
 Open-MemoryExport
 $preview=$writer.ToString()|ConvertFrom-Json

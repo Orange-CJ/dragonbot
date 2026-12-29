@@ -6,6 +6,7 @@ import {join} from 'node:path';
 import {randomBytes} from 'node:crypto';
 import {createDialogue} from '../../src/chat/dialogue.mjs';
 import {initial} from '../../src/memory/memory.mjs';
+import {importMemory} from '../../src/memory/import.mjs';
 import {createRecall} from '../../src/memory/recall.mjs';
 import {openVault} from '../../src/memory/vault.mjs';
 import {testWithBge} from '../support/bge.mjs';
@@ -233,6 +234,62 @@ function fixture(t,body,ext='.json'){
   writeFileSync(file,typeof body==='string'||Buffer.isBuffer(body)?body:JSON.stringify(body));
   return {type:'import',kind:'memory',file,action:'preview'};
 }
+
+test('memory preview locates long notes without returning their text or writing any data',t=>{
+  const data={notes:[],turns:[]};
+  let writes=0;
+  const preview=req=>importMemory(data,req,undefined,'test-preview',0,()=>{writes++;});
+  for(const ext of ['.txt','.md','.json']){
+    for(const size of [80,81,2000,2001]){
+      const notes=['喜欢去湖边看星星','云'.repeat(size),'书桌上有一盆薄荷'];
+      const body=ext==='.json'?{version:2,notes:notes.map(text=>({text}))}:
+        notes.map(s=>ext==='.md'?'- '+s:s).join('\r\n');
+      const result=preview(fixture(t,body,ext));
+      if(size===2001){
+        assert.deepEqual(result,{result:'noteTooLong',noteNumber:2});
+      }else{
+        assert.equal(result.result,'preview');
+        assert.equal(result.counts.notes,size===80?3:2);
+        assert.equal(result.counts.skipped,size===80?0:1);
+        if(size===80)assert.equal(result.longNotes,undefined);
+        else{
+          assert.deepEqual(result.longNotes,[{noteNumber:2}]);
+          assert.equal(result.sample,notes[0]+'\n'+notes[2]);
+          assert.ok(!JSON.stringify(result).includes('云'));
+        }
+      }
+    }
+  }
+  assert.equal(writes,0);
+  assert.deepEqual(data,{notes:[],turns:[]});
+});
+
+test('memory preview distinguishes source lines, UTF-16 limits, skipped notes and other errors',t=>{
+  const data=sample(),before=structuredClone(data);
+  let writes=0;
+  const preview=(body,ext)=>importMemory(data,fixture(t,body,ext),undefined,'test-preview',0,()=>{writes++;});
+  const json=(text,extra={})=>({version:2,notes:[{text}],...extra});
+  const long='月'.repeat(81),huge='云'.repeat(2001);
+  assert.deepEqual(preview('\r\n* 喜欢星空\r\n\r\n- '+huge,'.md'),{result:'noteTooLong',noteNumber:2,lineNumber:4});
+  assert.deepEqual(preview({version:2,notes:[{text:huge,lineNumber:99,noteNumber:777}]}),{result:'noteTooLong',noteNumber:1});
+  const skipped=preview(['',long,'','🐉'.repeat(81),'https://example.org','🐉'.repeat(1000),long].join('\n'),'.txt');
+  assert.equal(skipped.result,'unchanged');
+  assert.equal(skipped.counts.skipped,5);
+  assert.equal(skipped.longNoteCount,4);
+  assert.deepEqual(skipped.longNotes,[{noteNumber:1,lineNumber:2},{noteNumber:2,lineNumber:4},{noteNumber:4,lineNumber:6}]);
+  assert.equal(preview(json('🐉'.repeat(80))).result,'preview');
+  assert.equal(preview(json('🐉'.repeat(1000)+'月')).result,'noteTooLong');
+  assert.deepEqual(preview(json('密码是abcdef'+long)),{result:'secret'});
+  for(const body of [json(42),json(huge+'\0'),json('合格记忆',{turns:[{user:'山'.repeat(6401),assistant:'好的'}]}),
+      json('合格记忆',{digest:{text:'水'.repeat(16001)}}),'{bad',Buffer.of(0xff),{version:2,notes:Array(4097).fill({text:long})}]){
+    assert.deepEqual(preview(body),{result:'format'});
+  }
+  assert.deepEqual(preview(Buffer.alloc(4194305),'.txt'),{result:'tooLarge'});
+  assert.equal(preview('喜欢看星星\n'.repeat(4096),'.md').counts.duplicates,4095);
+  assert.deepEqual(preview('喜欢看星星\n'.repeat(4097),'.txt'),{result:'format'});
+  assert.equal(writes,0);
+  assert.deepEqual(data,before);
+});
 
 test('v2 import stages only eligible memory, folds duplicate notes, appends no tasks and keeps local turns last',async t=>{
   const a=setup(),b=setup(),before=structuredClone(a.saved());

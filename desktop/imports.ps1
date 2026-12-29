@@ -352,6 +352,11 @@ function Send-FileImport([string]$action){
         $pending.worker.StandardInput.Flush()
     }catch{Receive-FileImport @{request=$pending.request;result='file'}}
 }
+function Get-ImportNotePosition($position){
+    $label="第 $($position.noteNumber) 条记忆"
+    if($position.lineNumber){$label+="（文件第 $($position.lineNumber) 行）"}
+    return $label
+}
 function Receive-FileImport($item){
     $pending=$script:importPanel
     if(!$pending -or !$pending.request -or $item.request -ne $pending.request -or
@@ -401,7 +406,13 @@ function Receive-FileImport($item){
         }
         $pending.revision=$item.revision
         $pending.ready=$item.result -eq 'preview'
-        if(!$pending.ready){$uiImportWarning.Text='没有可新增的内容。'}
+        $uiImportWarning.Text=if($pending.ready){''}else{'没有可新增的内容。'}
+        if(!$voice -and $item.longNotes){
+            $labels=@($item.longNotes | ForEach-Object {Get-ImportNotePosition $_})
+            $where=$labels -join '、'
+            if($item.longNoteCount -gt $labels.Count){$where+="等 $($item.longNoteCount) 条记忆"}
+            $uiImportWarning.Text+="$($where)超过 80 字，已跳过。如需导入，请拆成每条 2 到 80 字。"
+        }
     }else{
         $uiImportWarning.Text=switch($item.result){
             'busy' {'正在回复消息，请稍后再试。'}
@@ -410,6 +421,7 @@ function Receive-FileImport($item){
             'offline' {'请等这位伙伴启动完成后重试。'}
             'conflict' {'文件或本地内容有变化，请重新选择并预览。'}
             'secret' {'内容疑似含有密钥或登录信息，请移除后重试。'}
+            'noteTooLong' {"$(Get-ImportNotePosition $item)太长，无法预览整个文件。请拆成每条 2 到 80 字后重试。"}
             'format' {'请用 UTF-8 编码，JSON 须为 Astra v2 格式，TXT 或 Markdown 每行写一条记忆。'}
             'tooLarge' {if($voice){'WAV 不能超过 32 MB。'}else{'记忆文件不能超过 4 MB。'}}
             'storage' {'记忆没有写入，请检查本机存储。'}
@@ -427,7 +439,7 @@ function Receive-FileImport($item){
         }
         if(!$pending.ready){
             $uiImportSummary.Text='没有导入'
-            $uiImportDetail.Text='可以重新选择一个文件。'
+            $uiImportDetail.Text=if($item.result -eq 'noteTooLong'){'修改并保存后，请重新选择这个文件。'}else{'可以重新选择一个文件。'}
         }
         if($item.result -notin @('busy','name','sameName','review','calling','model','transcript')){$pending.ready=$false}
     }

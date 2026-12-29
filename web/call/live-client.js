@@ -1221,7 +1221,9 @@ async function dial(){
   try{
     try{
       const Audio=window.AudioContext||window.webkitAudioContext;
-      if(Audio){ctx=new Audio();ctx.resume().catch(()=>{});}
+      // Both WAV and MP4 use this mix, including recordings started mid-call.
+      // Windows AAC can reject a 96/192 kHz device default after start().
+      if(Audio){ctx=new Audio({sampleRate:48000});ctx.resume().catch(()=>{});}
     }catch{}
     // Load the local recorder code while the microphone is being opened.
     // Recording itself still waits for an accepted, visible call.
