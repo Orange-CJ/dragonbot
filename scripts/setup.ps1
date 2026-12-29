@@ -61,7 +61,7 @@ function Install-SetupNode {
                 if($env:DRAGONBOT_SOURCE -eq 'auto'){$targets+=$mirrors}
                 foreach($url in $targets){
                     Write-Host "下载便携 Node.js $version · $(([Uri]$url).Host) · 约 38 MB"
-                    & $curl -q -fL --proto '=https' --proto-redir '=https' --connect-timeout 8 --speed-limit 2048 --speed-time 20 --max-time 300 -o $part $url
+                    & $curl -q -fL --progress-bar --proto '=https' --proto-redir '=https' --connect-timeout 8 --speed-limit 2048 --speed-time 20 --max-time 300 -o $part $url
                     if($LASTEXITCODE -eq 0 -and [IO.File]::Exists($part) -and (Get-SetupDigest $part) -eq $zipHash){break}
                     if([IO.File]::Exists($part)){[IO.File]::Delete($part)}
                     Write-Host '该源下载或校验失败。' -ForegroundColor Yellow
@@ -72,6 +72,7 @@ function Install-SetupNode {
         }finally{if([IO.File]::Exists($part)){[IO.File]::Delete($part)}}
     }
     if((Get-SetupDigest $archive) -ne $zipHash){throw "缓存校验失败，请移走 local\downloads\$package.zip 后重试。"}
+    Write-Host '安装包校验通过，正在解压 Node.js …'
     $stage=Join-Path $tools ('.unpack-'+[guid]::NewGuid().ToString())
     try{
         # Windows PowerShell 5.1's ZIP reader can hit MAX_PATH inside npm.

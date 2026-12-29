@@ -33,7 +33,7 @@ async function compiler(local,npm){
   const file=join(dir,'node_modules','@esbuild','win32-x64','esbuild.exe');
   if(!existsSync(file)){
     const target=sourceMode()==='offline'?localPackage(esbuildPackage):'@esbuild/win32-x64@0.28.2';
-    npm.exec(['install','--no-save','--no-package-lock','--prefix',dir,target],dir);
+    await npm.exec(['install','--no-save','--no-package-lock','--prefix',dir,target],dir);
   }
   if(!await matches(file,esbuildHash))throw Error('esbuild 版本或文件校验不符，未运行。请检查 local/avatar-build');
   return file;
@@ -68,7 +68,8 @@ export async function installAsrFiles(root,from,files){
 export async function installComponent(name,values,{local,npm,repair}){
   function script(file,...args){
     run(process.execPath,[join(projectRoot,'scripts',file+'.mjs'),...args],
-      {env:{...process.env,ASTRA_QQ_LOCAL:local},label:components[name]});
+      {env:{...process.env,ASTRA_QQ_LOCAL:local},label:components[name],
+        failurePrefix:name==='memory'?'向量检索未就绪。':undefined});
   }
   switch(name){
     case 'asr':case 'qwen-asr': {
@@ -77,13 +78,15 @@ export async function installComponent(name,values,{local,npm,repair}){
       const lock=readFileSync(new URL('./asr-lock.json',import.meta.url));
       save(join(root,'package-lock.json'),lock,{replace:true});
       save(join(root,'package.json'),JSON.stringify(JSON.parse(lock).packages[''],null,2),{replace:true});
-      installDeps(root,npm,local,repair);
+      await installDeps(root,npm,local,repair);
       await installAsrFiles(root,values[0],name==='asr'?asrFiles:qwenAsrFiles);
       if(name==='qwen-asr')return '已就绪，可在通话中心的通话设置中选择 Qwen3-ASR';
       return '本地识别已就绪，通话请选中文或日语配音';
     }
     case 'memory':
-      installDeps(join(projectRoot,'src','memory','engine'),npm,local,repair);
+      console.log('  1/3  安装向量引擎 · npm 依赖（含 ONNX 运行库）');
+      try{await installDeps(join(projectRoot,'src','memory','engine'),npm,local,repair);}
+      catch(error){throw Error('向量引擎 · '+error.message);}
       script('setup-memory',...(values.length?['--from',values[0]]:[]));
       break;
     case 'preview': {

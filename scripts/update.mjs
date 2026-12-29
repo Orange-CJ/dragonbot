@@ -24,7 +24,7 @@ function readDependencies(bytes){
 
 // Download and validate source dependencies before touching the application.
 // Do not install the optional vector engine if the user hasn't selected it.
-export function stageDependencies(root,files,work){
+export async function stageDependencies(root,files,work){
   const deps=[];
   for(const dir of ['','src/memory/engine/']){
     const name=dir+'package-lock.json',lock=files.get(name);
@@ -42,7 +42,7 @@ export function stageDependencies(root,files,work){
     mkdirSync(temp,{recursive:true});
     for(const f of ['package.json','package-lock.json'])writeFileSync(join(temp,f),files.get(dir+f),{flag:'wx'});
     console.log('正在准备新的 '+(dir?'向量检索':'应用')+' 依赖…');
-    installDeps(temp,npmRunner(join(root,'local')),join(work.stage,'npm-cache'));
+    await installDeps(temp,npmRunner(join(root,'local')),join(work.stage,'npm-cache'));
     deps.push({path,incoming:join(temp,'node_modules'),backup:join(work.stage,dir?'old-engine':'old-modules')});
   }
   return deps;
@@ -54,10 +54,10 @@ export async function update(root,{check=false,approve=yes,log=console.log,clien
   const checkout=existsSync(join(root,'.git'));
   if(portable&&checkout)throw Error('同时存在两种目录结构，请在解压后的 DragonBot 根目录运行。');
   log('正在检查 GitHub · '+repository);
-  function apply(plan,finish){
+  async function apply(plan,finish){
     const work=workspace(root);
     try{
-      const deps=portable?[]:prepare(root,plan.files,work);
+      const deps=portable?[]:await prepare(root,plan.files,work);
       applyArchive(root,plan,work,{deps,finish});
     }finally{work.close();}
   }
@@ -92,7 +92,7 @@ export async function update(root,{check=false,approve=yes,log=console.log,clien
       if(check)return 'available';
       if(!await approve(current.first?'首次更新将备份待替换的源码文件，再同步 main。':'同步 main，保留 local 和个人数据。'))return 'cancelled';
     }
-    apply(plan);
+    await apply(plan);
   }
   log('更新完成。请双击「启动 DragonBot.cmd」打开面板。');
   return 'updated';

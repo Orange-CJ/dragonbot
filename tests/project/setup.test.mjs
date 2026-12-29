@@ -170,12 +170,12 @@ test('不会写入多重硬链接，也不会把合法空的 Python 包文件判
   await assert.rejects(download({file:join(root,'model'),url:'https://example.invalid/y',hash:sha256('new')},()=>assert.fail()),/临时下载路径/);
   assert.equal(readFileSync(other,'utf8'),'private');
 });
-test('npm 失败时保留原依赖，清理临时目录',t=>{
+test('npm 失败时保留原依赖，清理临时目录',async t=>{
   const root=scratch(t),local=join(root,'local'),original=join(root,'node_modules','existing.js');
   put(original,'still working');
   put(join(root,'package.json'),'{}');
   put(join(root,'package-lock.json'),'{"packages":{}}');
-  assert.throws(()=>installDeps(root,{exec(args,cwd){
+  await assert.rejects(installDeps(root,{async exec(args,cwd){
     assert.notEqual(cwd,root);
     assert.equal(args[0],'ci');
     throw Error('npm unavailable');

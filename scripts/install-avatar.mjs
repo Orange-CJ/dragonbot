@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {runtimeDigest,modelDigest,localVersion,whaleVersion,whaleDigest} from '../src/calls/avatar.mjs';
 import {digest,packFiles} from '../src/calls/avatar-package.mjs';
 import {ensureDir,matches,save} from './setup/files.mjs';
+import {withProgress} from './setup/progress.mjs';
 import {depot,downloadOrder,offlineHint,preferWorking,sourceMode} from './setup/sources.mjs';
 import {silverSource,silverFiles} from './setup/silver-lock.mjs';
 import {whaleSource,studioSource,whaleFiles,studioFiles} from './setup/whale-lock.mjs';
@@ -161,7 +162,7 @@ async function fetchBytes(request,url,size,hash){
     }
   }
 }
-async function fetchFiles(dir,source,manifest,request){
+async function fetchFiles(dir,source,manifest,request,verified){
   ensureDir(dir);
   const queue=Object.entries(manifest);
   let failure;
@@ -174,13 +175,14 @@ async function fetchFiles(dir,source,manifest,request){
         folder=join(folder,part);ensureDir(folder);
       }
       if(existsSync(path)){
-        if(await matches(path,hash,size))continue;
+        if(await matches(path,hash,size)){verified(size);continue;}
         throw Error('缓存校验失败，未覆盖。请移走后重试 '+path);
       }
       const url='https://raw.githubusercontent.com/'+source+'/'+name;
       const bytes=await fetchBytes(request,url,size,hash);
       if(digest(bytes)!==hash)throw Error('下载校验失败 '+name);
       save(path,bytes);
+      verified(size);
     }
   }
   await Promise.all(Array.from({length:6},()=>worker().catch(error=>{failure??=error;})));
@@ -193,8 +195,16 @@ async function downloadPack(local,version,source,manifest,request){
   // Reuse the pinned renderer across both models, including interrupted legacy downloads.
   const legacy=join(cache,'engine');
   const studioDir=existsSync(legacy)?legacy:join(downloads,'langcore-'+studioSource.split('/').at(-1));
-  await fetchFiles(model,source,manifest,request);
-  await fetchFiles(studioDir,studioSource,studioFiles,request);
+  // Six parallel workers share one line. Only count a file after verifying
+  // it, so retries cannot inflate the total.
+  const total=[...Object.values(manifest),...Object.values(studioFiles)].reduce((sum,[size])=>sum+size,0);
+  let ready=0;
+  const verified=size=>{ready+=size;};
+  console.log('  准备形象与渲染组件 · 按已校验的文件统计');
+  await withProgress({total},()=>ready,async()=>{
+    await fetchFiles(model,source,manifest,request,verified);
+    await fetchFiles(studioDir,studioSource,studioFiles,request,verified);
+  });
   return {model,studioDir};
 }
 export async function installSilver({local,compiler,decisions=false,request=fetch}){

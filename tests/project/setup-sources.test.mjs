@@ -8,7 +8,7 @@ import {pathToFileURL} from 'node:url';
 import {menu, parseArgs} from '../../scripts/setup.mjs';
 import {download, sha256} from '../../scripts/setup/files.mjs';
 import {localLock} from '../../scripts/setup/npm.mjs';
-import {bundleType, candidates, downloadOrder, registries, sourceMode} from '../../scripts/setup/sources.mjs';
+import {bgeOrigin, bundleType, candidates, downloadOrder, registries, sourceMode} from '../../scripts/setup/sources.mjs';
 import {pythonRequirements} from '../../scripts/setup/tts.mjs';
 
 function temp(t){
@@ -25,6 +25,31 @@ function setMode(t,value){
   });
 }
 const origin='https://huggingface.co/org/repo/resolve/abc/model.bin';
+test('向量记忆的魔搭文件固定到对应提交，其他模型和仅官方、离线模式不受影响',async()=>{
+  const base='https://modelscope.cn/models/Xenova/bge-small-zh-v1.5/resolve/08d7186b7de51be7c12444137221ad96825593d6/';
+  for(const path of ['tokenizer.json','tokenizer_config.json','onnx/model_quantized.onnx']){
+    const url=bgeOrigin+path;
+    const mirror=url.replace('huggingface.co','hf-mirror.com');
+    assert.deepEqual(candidates(url,'cn'),[base+path,mirror,url]);
+    assert.deepEqual(candidates(url,'official'),[url]);
+    assert.deepEqual(candidates(url,'offline'),[]);
+    assert.deepEqual(candidates(url+'?private=1','cn'),[url+'?private=1']);
+    const list=await downloadOrder(url,'auto',async address=>new Response(null,{status:address.startsWith(base)?200:503}));
+    assert.equal(list[0],base+path);
+  }
+  const other=bgeOrigin.replace(/resolve\/\w+\//,'resolve/main/')+'tokenizer.json';
+  assert.deepEqual(candidates(other,'cn'),[other.replace('huggingface.co','hf-mirror.com'),other]);
+});
+test('所有来源均未连接时保留文件名、站点和失败原因，不误报安装完成',async t=>{
+  setMode(t,'cn');
+  const file=join(temp(t),'cache'),name='model_quantized.onnx',url=bgeOrigin+'onnx/'+name;
+  await assert.rejects(download({file,name,url,hash:sha256('locked'),size:6},
+    async()=>{throw Error('连接失败');},async()=>candidates(url,'cn')),error=>{
+    assert.match(error.message,/model_quantized\.onnx.*modelscope\.cn.*连接失败.*hf-mirror\.com.*huggingface\.co/);
+    return true;
+  });
+  assert.equal(existsSync(file),false);
+});
 test('M 只选本次来源，保留默认项、1234 和本地配音确认',async()=>{
   const inputs=['m','invalid','M','2','D 1234','Y'];
   const plan=await menu(async()=>inputs.shift()??null,'offline');

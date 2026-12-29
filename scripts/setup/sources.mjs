@@ -23,7 +23,13 @@ export function bundleType(root=depot){
 export const offlineHint='离线文件缺失或损坏，请重新解压，或在安装菜单输入 M 切换下载源。';
 
 const github=url=>['https://gh-proxy.com/'+url,'https://gh-proxy.org/'+url];
+// These two repositories have different commit IDs but identical bytes for
+// the three BGE artifacts. Never rewrite unrelated Hugging Face repositories.
+export const bgeOrigin='https://huggingface.co/Xenova/bge-small-zh-v1.5/resolve/75c43b069aac4d136ba6bc1122f995fedcfd2781/';
+const bgeMirror='https://modelscope.cn/models/Xenova/bge-small-zh-v1.5/resolve/08d7186b7de51be7c12444137221ad96825593d6/';
+const familyOf=url=>url.startsWith(bgeOrigin)?bgeOrigin:new URL(url).host;
 const routes=[
+  [bgeOrigin,(p,url)=>[bgeMirror+p,url.replace('https://huggingface.co/','https://hf-mirror.com/')]],
   ['https://huggingface.co/',p=>['https://hf-mirror.com/'+p]],
   ['https://raw.githubusercontent.com/',p=>{
     const js=p.replace(/^([^/]+\/[^/]+)\/([0-9a-f]{40})\//,'$1@$2/');
@@ -57,7 +63,7 @@ const preferred=new Map();
 export async function downloadOrder(url,mode=sourceMode(),probe=fetch){
   const options=candidates(url,mode);
   if(options.length<2||mode!=='auto')return options;
-  const family=new URL(url).host;
+  const family=familyOf(url);
   if(!preferred.has(family)){
     const abort=new AbortController(),signal=AbortSignal.any([abort.signal,AbortSignal.timeout(4000)]);
     preferred.set(family,Promise.any(options.map(async candidate=>{
@@ -72,7 +78,7 @@ export async function downloadOrder(url,mode=sourceMode(),probe=fetch){
   return options;
 }
 export function preferWorking(url,chosen){
-  if(sourceMode()==='auto')preferred.set(new URL(url).host,Promise.resolve(new URL(chosen).host));
+  if(sourceMode()==='auto')preferred.set(familyOf(url),Promise.resolve(new URL(chosen).host));
 }
 
 export function registries(kind,mode=sourceMode()){

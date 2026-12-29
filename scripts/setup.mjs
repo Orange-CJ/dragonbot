@@ -190,13 +190,13 @@ export async function applyOptions(selected,context,install=installComponent){
   const results=[];
   for(const [key,values] of selected){
     const name=components[key].split(' · ')[0];
-    console.log('\n安装 '+name);
+    console.log('\n['+(results.length+1)+'/'+selected.size+'] 安装 '+name);
     try{
       const detail=await install(key,values,context);
       results.push({key,name,ok:true,detail});
     }catch(error){
       results.push({key,name,ok:false,detail:error.message});
-      console.error('  '+name+' 未完成，继续其余项目。');
+      console.error('  '+name+' 未完成 · '+error.message);
     }
   }
   return results;
@@ -218,7 +218,7 @@ async function main(){
   console.log('\n配置基础环境 · Node.js '+process.version);
   if(!existsSync(join(projectRoot,'package-lock.json')))throw Error('缺少 package-lock.json，请完整解压源码。');
   const npm=npmRunner(local);
-  installDeps(projectRoot,npm,local,plan.repair);
+  await installDeps(projectRoot,npm,local,plan.repair);
   pinRuntime(local,npm);
   const results=await applyOptions(plan.selected,{local,npm,repair:plan.repair});
   console.log('\n检查安装结果');
@@ -232,6 +232,8 @@ async function main(){
     console.log('到「通话中心」选「中文」，点「合成试听」。内置「大肥鱼」优先使用 Breeze TTS 2，未连接时使用 VoxCPM 2。已有声线选择会保留。');
   if(results.some(r=>!r.ok)){
     console.log('部分组件未完成。可重新运行安装器，只选需要重试的项目。');
+    if(results.some(r=>!r.ok&&r.key==='memory'))
+      console.log('单独重试向量记忆请选 5。要更换下载源，请先输入 M，选择 2 可优先使用国内镜像。');
     process.exitCode=1;
   }
   if(!healthy)process.exitCode=1;

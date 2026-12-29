@@ -156,12 +156,12 @@ test('write error or changes during validation undo all earlier replacements',t=
     unchanged(root,files);
   }
 });
-test('optional memory engine stays optional and version-only bumps need no npm request',t=>{
+test('optional memory engine stays optional and version-only bumps need no npm request',async t=>{
   const root=temp(t),work=workspace(root);
   write(root,{...fixture(false),'node_modules/keep':'ok'});
   const files=new Map(Object.entries(fixture(false,next)));
   files.set('src/memory/engine/package-lock.json','{}');
-  try{assert.deepEqual(stageDependencies(root,files,work),[]);}finally{work.close();}
+  try{assert.deepEqual(await stageDependencies(root,files,work),[]);}finally{work.close();}
 });
 
 const releaseName='DragonBot-'+next+'-Windows-x64.zip';
