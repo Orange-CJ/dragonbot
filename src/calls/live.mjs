@@ -14,6 +14,7 @@ import {reactionFeed} from './reply-cues.mjs';
 import {activeRules,enabledSpecials,renderProfile} from '../../web/call/avatar-options.js';
 import {isStockVoice,voiceName} from './voice-settings.mjs';
 import {canSpeak,openSpeech} from './live-speech.mjs';
+import {voicePaths} from './voice-paths.mjs';
 import {conversation,exchange} from './live-hybrid.mjs';
 import {liveConversation} from './live-japanese.mjs';
 import {canConvert,openConverter} from './live-vc-worker.mjs';
@@ -60,6 +61,7 @@ const files=new Map([
   ['/avatar-options.js',['avatar-options.js','text/javascript; charset=utf-8']],
   ['/cubism.js',['live-cubism.js','text/javascript; charset=utf-8']],
   ['/reactions.js',['live-reactions.js','text/javascript; charset=utf-8']],
+  ['/breeze.js',['live-breeze.js','text/javascript; charset=utf-8']],
   ['/voice-stream.js',['live-vc-client.js','text/javascript; charset=utf-8']],
   ['/topics.js',['live-topics.js','text/javascript; charset=utf-8']],
   ['/scene.js',['live-scene.js','text/javascript; charset=utf-8']],
@@ -124,7 +126,8 @@ export const cameraOn=(mode,video)=>mode==='on'||(mode==='invite'&&video===true)
 export function createCalls({key,subscription=false,readContext,callDefaults=()=>({}),recordingDefault=()=>'off',onCommit=()=>{},onStatus=()=>{},delegate,translate,
   localAsr=false,localService='',recognizer=startAsr,canRecognize=model=>asrAvailable(undefined,model),describe,judge,
   companionName,provider=subscription?connectSubscription:connectLive,expose=tunnel,verify=verifyOrigin,phoneRoute=()=>null,now=Date.now,artwork=loadArtwork,avatar=loadAvatar,desktopPort=desktopCallPort,
-  available=canSpeak,speech=openSpeech,residentSpeech,converterAvailable=canConvert,converter=openConverter,makeConversation=conversation,prewarm=false,
+  available=canSpeak,speech=openSpeech,residentSpeech,breezeStreaming=voicePaths.breezeStreaming,
+  converterAvailable=canConvert,converter=openConverter,makeConversation=conversation,prewarm=false,
   inviteLifetime,maxDuration,callTuning=()=>defaults,conversionSettings=()=>undefined,previewVoice=()=>undefined,heartbeat=38000}){
   const relay=subscription||localAsr;
   const canReact=avatar=>relay&&typeof judge==='function'&&!!avatar&&avatar.settings?.intensity!==0;
@@ -359,8 +362,11 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       const snap=await feed.poll(data.after,cancel.signal);
       res.off('close',disconnect);
       if(!active(c)||!snap||res.destroyed)return end(res,200,{});
-      const packet=await c.box.seal(snap.value,(watchingReactions?'reaction:':'reply:')+snap.seq);
-      if(!active(c)||snap.seq!==feed.version)return end(res,200,{});
+      const value=!watchingReactions&&snap.value.type==='speak'&&c.voice?.model==='breeze'
+        ?{...snap.value,breeze:true}:snap.value;
+      const packet=await c.box.seal(value,(watchingReactions?'reaction:':'reply:')+snap.seq);
+      // A PCM prefix survives appends to its own clip, never an interruption or replacement.
+      if(!active(c)||res.destroyed||!(snap.current?snap.current():snap.seq===feed.version))return end(res,200,{});
       return end(res,200,{seq:snap.seq,packet});
     }
     if(path==='/api/end'||path==='/api/ping'){
@@ -476,11 +482,13 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       const sight=localAsr?subscriptionSight({append:async()=>{},describe,signal:c.abort.signal,now,sightTiming:c.sightTiming}):null;
       const subscriptionPhone=localAsr&&subscription?createPhoneSession(c.abort.signal):null;
       if(language){
+        const streaming=breezeStreaming===true&&data.breezeStreaming===true&&language==='zh'&&
+          c.voice.model==='breeze'&&typeof c.voice.stream==='function';
         if(converted){
           c.vcPub=data.pub;
           attachConverter(c);
-        }else c.hybrid=direct?liveConversation({language,voice:c.voice,signal:c.abort.signal,translate:translateCaption,remember,reactions,faces:c.faces,duration:c.duration}):
-          makeConversation({language,voice:c.voice,signal:c.abort.signal,remember,
+        }else c.hybrid=direct?liveConversation({language,streaming,voice:c.voice,signal:c.abort.signal,translate:translateCaption,remember,reactions,faces:c.faces,duration:c.duration}):
+          makeConversation({language,streaming,voice:c.voice,signal:c.abort.signal,remember,
             delegate:subscriptionPhone?args=>delegate({...args,subscriptionPhone}):delegate,
             ...(localAsr?{sight,settleMs:40,faces:c.faces,fullContext:true,resetThread:subscriptionPhone?.reset}:{}),
             duration:c.duration,topics:c.topics,topicContext:context});

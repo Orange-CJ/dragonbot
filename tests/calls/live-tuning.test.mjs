@@ -125,6 +125,14 @@ test('A single-language reference cannot cross over when restoring or changing t
   assert.deepEqual(callOptions({ttsJa:'yun',ttsZh:'sora'},catalog),{...defaults,ttsZh:'iro'});
 });
 
+test('Breeze streaming requires an explicit local boolean',t=>{
+  const root=sandbox(t);
+  for(const breezeStreaming of [undefined,false,'true',1,true]){
+    writeFileSync(join(root,'config.json'),JSON.stringify({breezeStreaming}));
+    assert.equal(readVoicePaths(root).breezeStreaming===true,breezeStreaming===true);
+  }
+});
+
 test('Catalog entries require individual hashes and cannot select arbitrary local files',t=>{
   const root=sandbox(t),dir=join(root,'tts/references');
   mkdirSync(dir,{recursive:true});
