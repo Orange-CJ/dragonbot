@@ -75,3 +75,18 @@ test('Provider failures and send errors do not echo sensitive messages',async()=
  await y.bot.handle(event('hi'));
  assert.equal(y.states.at(-1).name,'sendError');
 });
+test('QQ and the panel distinguish model timeouts from connection failures without raw proxy errors',async()=>{
+  for(const [properties,network,match] of [
+    [{cause:{code:'UND_ERR_CONNECT_TIMEOUT'}},'timeout',/API 回复超时/],
+    [{http:504},'timeout',/API 回复超时/],
+    [{code:'ECONNREFUSED'},'connection',/连不上 API/],
+    [{subscription:'timeout'},'timeout',/订阅回复超时/],
+    [{subscription:'connection'},'connection',/连不上订阅服务/]
+  ]){
+    const x=make('owner',{ask:async()=>{throw Object.assign(Error('private.invalid'),properties);}});
+    await x.bot.handle(event('周末散步去哪好呀'));
+    assert.match(x.sent[0][1],match);
+    assert.equal(x.states.at(-1).network,network);
+    assert.doesNotMatch(JSON.stringify([x.sent,x.states]),/private\.invalid|合成失败/);
+  }
+});

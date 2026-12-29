@@ -88,6 +88,40 @@ test('Portable entrypoint checks extraction before using the panel or initializi
   assert.doesNotMatch(source,/npm|setup\.mjs|Invoke-WebRequest|SetEnvironmentVariable|Start-BitsTransfer/i);
 });
 
+test('Portable assembly rejects stale offline dependencies before writing the release',t=>{
+  const base=fixture(t);
+  const modules=join(base,'DragonBot','node_modules');
+  mkdirSync(modules,{recursive:true});
+  const python=process.env.PYTHON||(process.platform==='win32'?'py':'python3');
+  const result=spawnSync(python,['-I','-B','-c',`
+import json, sys
+from pathlib import Path
+repo, build = map(Path, sys.argv[1:])
+sys.path.insert(0, str(repo / 'scripts/portable'))
+from assemble import runtime_packages
+lock = json.loads((repo / 'package-lock.json').read_text('utf-8'))
+installed = build / 'DragonBot/node_modules/.package-lock.json'
+installed.write_text(json.dumps(lock), 'utf-8')
+index = {'app/' + k + '/package.json' for k in lock['packages'] if k}
+assert runtime_packages(repo, build, index) == index
+def reject(files):
+    try:
+        runtime_packages(repo, build, files)
+    except ValueError as exc:
+        assert 'undici' in str(exc)
+    else:
+        raise AssertionError('accepted stale runtime')
+reject(index - {'app/node_modules/undici/package.json'})
+for key in ('version', 'integrity'):
+    stale = json.loads(json.dumps(lock))
+    stale['packages']['node_modules/undici'][key] = 'stale'
+    installed.write_text(json.dumps(stale), 'utf-8')
+    reject(index)
+`,projectRoot,base],{encoding:'utf8',windowsHide:true,timeout:10000});
+  if(result.error?.code==='ENOENT')return t.skip('Python is needed for portable builds');
+  assert.equal(result.status,0,result.stderr);
+});
+
 test('Portable Breeze can initialize the Windows torch cache without inheriting the login',t=>{
   const base=fixture(t);
   const root=join(base,'app'),calls=join(root,'src','calls');

@@ -103,6 +103,142 @@ for(const desktop of [false,true])test((desktop?'desktop':'phone')+' visibility 
   window.pagehide();assert.equal(closed,1,'leaving the page ends the call');
 });
 
+test('the call page distinguishes reply, translation, synthesis and session failures without private details',()=>{
+  const code=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
+  const handlers=code.slice(code.indexOf('function handleLocal('),code.indexOf('async function pollLocal('))+
+    code.slice(code.indexOf('function sessionFailure('),code.indexOf('function desktopError('));
+  let status;
+  const view={actor:null,converted:false,localAsr:false,voiceStatus:s=>{status=s;},finish:(...s)=>{status=s.join(' ');}};
+  runInNewContext(handlers,view);
+  for(const [kind,pattern] of [
+    ['api-timeout',/API.*回复超时/],['api-connection',/API 连接失败.*网络代理/],
+    ['subscription-timeout',/订阅回复超时.*网络代理/],['subscription-connection',/订阅连接失败.*网络代理/],
+    ['translation',/翻译失败.*通话设置 → 翻译模型/],['translation-timeout',/翻译超时.*网络.*通话设置 → 翻译模型/],
+    ['voice',/配音合成失败/],['voice-timeout',/配音合成超时/]
+  ]){
+    view.handleLocal({type:'error',kind,message:'private'});
+    assert.match(status,pattern);
+    assert.doesNotMatch(status,/private/);
+    if(!kind.startsWith('voice'))assert.doesNotMatch(status,/配音/);
+  }
+  for(const [reason,pattern] of [
+    ['connection',/API 通话连接失败.*网络代理/],['subscription-timeout',/订阅通话连接超时.*网络代理/],
+    ['voice-timeout',/配音预热超时/],['asr',/识别启动失败/],['page-connection',/无法连接电脑/]
+  ]){
+    view.sessionFailure({reason,message:'private'});
+    assert.match(status,pattern);
+    assert.doesNotMatch(status,/private/);
+  }
+});
+
+test('a lost warm-up request is not a voice failure, and a recovered request reports the actual result',async()=>{
+  const code=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
+  const warm=code.slice(code.indexOf('async function prepare('),code.indexOf('function note('));
+  for(const recover of [true,false]){
+    let calls=0,notice='',voice='';
+    const view={token:'fixture',localAsr:true,warmRevision:1,mode:()=>'ready',setTimeout:fn=>fn(),
+      async post(){
+        if(++calls===1||!recover)throw Error('private network details');
+        return {failed:true,code:'voice-timeout'};
+      },
+      finish:s=>{notice=s;},unavailable:lang=>{voice=lang;}};
+    assert.equal(await runInNewContext(warm+"\nprepare('zh',1,false)",view),false);
+    if(recover){
+      assert.equal(notice,'');assert.equal(voice,'zh');assert.ok(view.warmTimedOut);
+    }else{
+      assert.equal(voice,'');assert.match(notice,/连接中断/);assert.doesNotMatch(notice,/配音|private/);
+    }
+  }
+});
+
+test('voice wake in the call client uses microphone only and respects denial and hidden pages',async t=>{
+  const code=readFileSync(new URL('../../web/call/live-client.js',import.meta.url),'utf8');
+  const clientFunctions=code.slice(code.indexOf('async function ice('),code.indexOf("$('start').onclick="))
+    +code.slice(code.indexOf('function showRecordingChoice('),code.indexOf('function language('))
+    +code.slice(code.indexOf('async function init()'),code.lastIndexOf('void init();'));
+  for(const scenario of ['manual','hidden','denied','allowed']){
+    const {calls,log}=setup(t,{recordingDefault:()=>'video'});
+    const page=client(await calls.invite({desktop:true,wake:scenario!=='manual'}));
+    const controls=new Map(),$=name=>{
+      if(!controls.has(name))controls.set(name,{setAttribute(){},hidden:false});
+      return controls.get(name);
+    };
+    let phase='',status='',failure='',answer,request;
+    const devices=[],finished=Promise.withResolvers();
+    const mediaDevices={async getUserMedia(options){
+      devices.push(options);
+      if(scenario==='denied')throw Object.assign(Error('denied'),{name:'NotAllowedError'});
+      return {getAudioTracks:()=>[{}]};
+    }};
+    class LocalPeer{
+      iceGatheringState='complete';
+      addTrack(){}
+      addTransceiver(){}
+      createDataChannel(){return {};}
+      async createOffer(){return {sdp:offer};}
+      async setLocalDescription(desc){this.localDescription=desc;}
+      async setRemoteDescription(desc){answer=desc;finished.resolve();}
+    }
+    const ctx={$,
+      location:{hostname:'127.0.0.1'},document:{visibilityState:scenario==='hidden'?'hidden':'visible',body:{dataset:{}}},
+      token:page.token,navigator:{mediaDevices},window:{RTCPeerConnection:LocalPeer},RTCPeerConnection:LocalPeer,
+      labelCompanion(){},topics:{configure(){}},desktop:false,desktopLayout(){ctx.desktop=true;},
+      show(id,on){$(id).hidden=!on;},say(){},mode:()=>phase,statusLine:msg=>{status=msg;},
+      setMode(m,msg){phase=m;status=msg;if(m==='ready'&&devices.length)finished.resolve();},
+      finish(msg){failure=msg;finished.resolve();},release(){},tick(){},setInterval(){},setTimeout(){},clearTimeout(){},
+      serial:0,ctx:null,recorder:null,actor:null,hybrid:false,converted:false,redeemed:false,choices:[['chooseNative','native']],
+      language(next){ctx.selection=next;},onEvent(){},remote(){},newControl:key,removeHash(){},
+      async post(path,body){
+        if(path==='art')return null;
+        if(path==='session')request=body;
+        const data=await page.post(path,body);
+        assert.ok(data.ok);return data.json();
+      }};
+    await runInNewContext(clientFunctions+'\ninit()',ctx);
+    if(scenario==='allowed'||scenario==='denied')await Promise.race([finished.promise,wait(1200,undefined,{ref:false})]);
+    assert.equal(failure,'',scenario);
+    assert.equal(devices.length,['manual','hidden'].includes(scenario)?0:1,scenario);
+    for(const item of devices){assert.equal(item.video,false);assert.ok(item.audio);}
+    assert.equal(log.provider,scenario==='allowed'?1:0,scenario);
+    if(scenario==='denied'){assert.equal(phase,'ready');assert.match(status,/允许使用麦克风/);}
+    if(scenario==='allowed'){
+      assert.equal(answer?.sdp,'mock answer');
+      assert.ok(!request.autoCamera&&!request.autoRecord);
+    }
+    calls.stop();
+  }
+});
+
+test('only a fresh panel voice wake can auto-answer, once and without auto recording',async t=>{
+  const {calls,advance,log}=setup(t,{recordingDefault:()=>'video',callDefaults:()=>({cameraMode:'on'})});
+  const wake=client(await calls.invite({desktop:true,wake:true}));
+  assert.deepEqual(log.status.at(-1).local,{desktop:true,video:false,wake:true});
+  assert.equal((await wake.post('check',{token:key()})).status,410);
+  const first=await (await wake.check()).json();
+  assert.equal(first.wake,true);
+  assert.equal(first.autoCamera,false);
+  assert.equal(first.autoRecord,'off');
+  assert.equal((await (await wake.check()).json()).wake,undefined);
+  assert.equal(log.provider,0);
+  const session=await wake.post('session',{mode:'native',token:wake.token,control:key(),sdp:offer,autoCamera:true,autoRecord:'video'});
+  assert.equal(session.status,201);
+  const result=await session.json();
+  assert.ok(!result.autoRecord&&!result.autoCamera);
+  calls.stop();
+  const late=client(await calls.invite({desktop:true,wake:true}));
+  advance(21000);
+  assert.equal((await (await late.check()).json()).wake,undefined);
+  calls.stop();
+  for(const opts of [{desktop:true,video:true,wake:true},{desktop:true}]){
+    const ordinary=client(await calls.invite(opts));
+    const response=await ordinary.post('check',{token:ordinary.token,wake:true});
+    assert.equal((await response.json()).wake,undefined);
+    calls.stop();
+  }
+  assert.equal(log.provider,1);
+  assert.equal(log.tunnel,0);
+});
+
 for(const video of [false,true])test('desktop '+(video?'video':'voice')+' overrides phone defaults, skips public transport, redeems once',async t=>{
   const {calls,log}=setup(t,{recordingDefault:()=>'video',callDefaults:()=>({cameraMode:video?'off':'on'})});
   const url=await calls.invite({desktop:true,video});
@@ -343,6 +479,11 @@ test('PC actions stay private and QQ cannot reuse a local invitation',async t=>{
     send:async(target,text)=>messages.push(text),recall:{prune(){},async sync(){},async search(){return [];},mode:'local'}});
   bot.ready();
   assert.equal(await bot.localCall('desktop-unknown'),false);
+  assert.equal(await bot.localCall('desktop-wake'),true);
+  assert.deepEqual(service.log.status.at(-1).local,{desktop:true,video:false,wake:true});
+  assert.equal(await bot.localCall('desktop-wake'),false);
+  assert.equal(messages.length,0);
+  await bot.localCall('end');
   assert.equal(await bot.localCall('desktop-voice'),true);
   assert.equal(await bot.localCall('desktop-video'),false);
   assert.equal(service.log.status.at(-1).local.video,false);

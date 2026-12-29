@@ -3,10 +3,15 @@ import {createInterface} from 'node:readline';
 import {avatarLibrary} from './calls/avatar.mjs';
 import {chatCandidate,listModels} from './chat/provider.mjs';
 import {parseCompanion,flash,deepseekWindow} from './companion.mjs';
+import {networkFailure} from './subscription/network.mjs';
 
 delete process.env.OPENAI_API_KEY;
 delete process.env.DEEPSEEK_API_KEY;
 async function handle(req){
+  if(['proxyRead','proxySave','proxyTest'].includes(req?.action)){
+    const {proxyAction}=await import('./subscription/proxy-check.mjs');
+    return proxyAction(req);
+  }
   if(req?.action==='subscription'){
     const {checkSubscription}=await import('./subscription/codex.mjs');
     return checkSubscription();
@@ -42,8 +47,8 @@ for await(const line of input){
     }else result=await handle(req);
   }
   catch(e){
-    result={error:[401,403].includes(e.http)?'auth':e.http?'http':e.message==='profile'?'profile':
-      e.message==='endpoint'?'endpoint':'failed'};
+    result={error:networkFailure(e)??([401,403].includes(e.http)?'auth':e.http?'http':e.message==='profile'?'profile':
+      e.message==='endpoint'?'endpoint':'failed')};
   }
   process.stdout.write(JSON.stringify(result)+'\n');
   // A live stdin ties this read-only window to its parent. The desktop

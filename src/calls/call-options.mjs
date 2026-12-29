@@ -1,11 +1,11 @@
 import {modelFor} from './tts-models.mjs';
 import {asrManifest,senseAsr,defaultSenseLanguage,validSenseLanguage} from './local-asr.mjs';
-import {defaultModel} from '../companion.mjs';
+import {defaultModel,deepseekModels,flash,modelId} from '../companion.mjs';
 
-// Only explicit choices use a dedicated OpenAI transport. Existing profiles
-// keep their previous route, including compatible chat endpoints.
+// Keep the original three model IDs readable in existing account vaults.
+const luna='gpt-6-luna';
 const translators=Object.freeze({
-  'gpt-6-luna':{name:'GPT-6 Luna',hint:'出字幕快，费用较低。'},
+  [luna]:{name:'GPT-6 Luna',hint:'出字幕快，费用较低。'},
   'gpt-6.1-terra':{name:'GPT-6.1 Terra',hint:'人称容易翻反时可以试试，速度稍慢。'},
   'gpt-6.3-astra':{name:'GPT-6.3 Astra',hint:'适合复杂语境，耗时和费用较高。'}
 });
@@ -13,20 +13,82 @@ export const officialTranslator=id=>typeof id==='string'&&Object.hasOwn(translat
 export function automaticTranslator(profile){
   if(profile.auxSource&&profile.auxSource!=='api')return null;
   if(profile.auxModel)return profile.auxModel;
-  if(profile.auxSource==='api'&&profile.chatSource!=='api')return 'gpt-6-luna';
+  if(profile.auxSource==='api'&&profile.chatSource!=='api')return luna;
   if(profile.chatSource==='subscription')return null;
-  return profile.protocol==='openai'&&[defaultModel,'gpt-6-luna'].includes(profile.model)?'gpt-6-luna':null;
+  return profile.protocol==='openai'&&[defaultModel,luna].includes(profile.model)?luna:null;
 }
-export function captionMenu(profile){
-  const source=profile.auxSource??profile.callSource;
-  if(!profile.legacyCaption&&(source==='subscription'||profile.auxModel)){
-    const name=source==='subscription'?profile.subscriptionCallModel||'ChatGPT 订阅':profile.auxModel;
-    return [{id:'auto',name,hint:'跟随通话辅助模型，可在「伙伴管理 → 模型与密钥」更改。'}];
+// A selection is scoped to a service. Only expose routes whose credentials
+// already belong to this companion. The phone never supplies a model or URL.
+export function captionMenu(profile,{catalog,hasApi=true}={}){
+  if(profile.localAsr)return [{id:'auto',name:'通话模型',hint:'翻译任务由通话模型完成'}];
+  const live=profile.callSource??'api',sources=[live,profile.chatSource,profile.auxSource];
+  const choices=new Map();
+  function add(id,name,hint,source,model,effort=''){
+    if(!choices.has(id))choices.set(id,{id,name,hint,isDefault:source===live&&model===luna,translator:{source,model,effort}});
   }
-  const id=automaticTranslator(profile);
-  const hint=profile.chatSource==='subscription'?'跟随聊天模型，使用 ChatGPT 订阅。':
-    id?'当前使用 GPT-6 Luna，出字幕快，费用较低。':'跟随聊天模型，仅参考最近两轮和本轮对话。';
-  return [{id:'auto',name:'自动',hint},...Object.entries(translators).map(([id,info])=>({id,...info}))];
+  const subscriptionEffort=levels=>levels?.length&&!levels.includes('low')?levels[0]:'low';
+  if(live==='subscription'){
+    // Keep a concrete subscription target even if the catalog is missing or incomplete.
+    const row=catalog?.models?.find(m=>m.id===luna);
+    const hint=row?'出字幕快，消耗订阅额度。':
+      '消耗订阅额度。若账号不支持 Luna，请改选其他订阅模型。';
+    add('subscription:'+luna,'订阅 · '+translators[luna].name,hint,'subscription',luna,subscriptionEffort(row?.efforts));
+  }
+  if(live==='api'||hasApi&&sources.includes('api')){
+    for(const [id,info] of Object.entries(translators)){
+      add(id,'API · '+info.name,'OpenAI API，按量计费。'+info.hint,'api',id,id===defaultModel?'low':'none');
+    }
+    const other=[profile.auxSource==='api'&&profile.auxModel,profile.chatSource==='api'&&profile.model];
+    for(const model of other)if(model&&modelId(model)&&!officialTranslator(model)){
+      add('api:'+model,'API · '+model,'使用已配置的 OpenAI 文字模型，按 API 计费。','api',model);
+    }
+  }
+  if(sources.includes('subscription')){
+    if(live!=='subscription')add('subscription:','订阅 · 跟随 Codex','使用当前 Codex 默认模型，消耗订阅额度。','subscription','','low');
+    const rows=[...(catalog?.models??[])];
+    if(profile.chatSource==='subscription')rows.push({id:profile.subscriptionChatModel});
+    if(profile.auxSource==='subscription')rows.push({id:profile.subscriptionCallModel});
+    for(const {id,label,efforts} of rows){
+      if(!modelId(id)||/^gpt-live/i.test(id))continue;
+      add('subscription:'+id,'订阅 · '+(label||id),'使用 '+id+'，消耗订阅额度。','subscription',id,subscriptionEffort(efforts));
+    }
+  }
+  if(sources.includes('deepseek')){
+    for(const id of deepseekModels)add('deepseek:'+id,id===flash?'DeepSeek Flash':'DeepSeek V4 Pro',
+      '仅将翻译所需的通话转写发给 DeepSeek，按 API 计费。','deepseek',id,'none');
+  }
+  // The compatible endpoint must already be approved for call transcripts.
+  if(profile.auxSource==='custom'&&profile.auxModel){
+    add('custom:'+profile.auxModel,'其他 API · '+profile.auxModel,'翻译所需的转写会发往已配置的通话兼容接口。','custom',profile.auxModel);
+  }
+  return [...choices.values()];
+}
+
+// Before the split, a pinned OpenAI model could be dormant behind a fixed
+// auxiliary route. Never reactivate that pin just because the picker unlocked.
+export function migrateCaption(profile,data,choices){
+  if(profile.localAsr||data.independentCaptions)return;
+  data.independentCaptions=true;
+  if(!data.captionModel||data.captionModel==='auto')return;
+  if(officialTranslator(data.captionModel)&&(profile.legacyCaption||profile.auxSource==='api'&&!profile.auxModel))return;
+  const source=profile.auxSource;
+  const model=source==='subscription'?profile.subscriptionCallModel:
+    source==='api'?automaticTranslator(profile)||profile.model:profile.auxModel;
+  const prior=choices.find(c=>c.translator?.source===source&&c.translator.model===model);
+  // If access was lost, show the unavailable selection instead of charging Live.
+  const missing=source==='api'&&officialTranslator(model)?model:source+':'+(model??'');
+  data.captionModel=prior?.id??(validCaptionChoice(missing)?missing:'auto');
+}
+
+function validCaptionChoice(value){
+  if(value==='auto'||officialTranslator(value))return true;
+  if(typeof value!=='string')return false;
+  const index=value.indexOf(':');
+  if(index<1)return false;
+  const source=value.slice(0,index),model=value.slice(index+1);
+  if(source==='deepseek')return deepseekModels.includes(model);
+  if(source==='subscription'&&!model)return true;
+  return ['api','subscription','custom'].includes(source)&&modelId(model)&&!/^gpt-live/i.test(model);
 }
 
 // Personal voice files, paths and hashes stay on the PC.
@@ -65,7 +127,7 @@ export function acceptsCallOption(name,value,voices=[]){
     const {min,max,decimals=0}=callRanges[name];
     return Number.isFinite(value)&&value>=min&&value<=max&&Number.isSafeInteger(value*10**decimals);
   }
-  if(name==='captionModel')return value==='auto'||officialTranslator(value);
+  if(name==='captionModel')return validCaptionChoice(value);
   if(name==='asrModel')return !!asrManifest(value);
   if(name==='senseLanguage')return validSenseLanguage(value);
   if(name==='callSound')return ['ja','zh','native','vc'].includes(value);

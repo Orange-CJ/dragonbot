@@ -74,8 +74,10 @@ export function parseCompanion(settings={}){
   if(!plain(name,24)||!name.trim()||name.trim()==='你'||/[\r\n\t]/.test(name)||!plain(personality,6000)||!plain(voiceStyle,2400)||
      !modelId(model)||
      typeof avatar!=='string'||!['','silver','whale','off'].includes(avatar)&&!/^[a-f0-9]{64}$/.test(avatar))throw Error('profile');
-  const legacy=id===primary&&name==='Astra'&&!personality.trim();
-  return Object.freeze({id,name:name.trim(),legacy,personality:personality.trim(),voiceStyle:voiceStyle.trim(),
+  // A custom avatar or display name alone never grants access to a preset's files.
+  const promptPreset=id===primary?(name.trim()==='Astra'?'astra':''):settings.promptPreset==='whale'?'whale':'';
+  const legacy=promptPreset==='astra'&&!personality.trim();
+  return Object.freeze({id,name:name.trim(),legacy,promptPreset,personality:personality.trim(),voiceStyle:voiceStyle.trim(),
     protocol,model,window,avatar,chatSource,callSource,auxSource,localAsr,subscriptionChatModel,subscriptionCallModel,
     subscriptionWindow,subscriptionChatEffort,subscriptionCallEffort,apiChatEffort,apiCallEffort,voiceModel,voiceEffort,auxModel,
     legacyCaption:settings.auxSource===undefined&&callSource==='api'&&chatSource!=='api',

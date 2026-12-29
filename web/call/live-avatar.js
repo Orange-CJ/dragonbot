@@ -64,15 +64,17 @@
       const act=name=>gesture===name?beat:0;
       const away=v('away')+act('look_away')*.57+(think ? .55 : 0);
       const nod=act('nod')*Math.sin(progress*2*Math.PI-.9);
-      const x=v('turn')+away*10+act('shake')*Math.sin(progress*4*Math.PI)*14+
+      // Only a desktop companion supplies these two normalized offsets.
+      const lookX=state.lookX??0,lookY=state.lookY??0;
+      const x=v('turn')+lookX*14+away*10+act('shake')*Math.sin(progress*4*Math.PI)*14+
         2.85*Math.sin(t*.83)+1.55*Math.sin(t*.49+.8)+(screen?-6:0);
       const y=v('lift')+(talking?1.6*Math.sin(t*4.4):0)+1.55*Math.sin(t*1.34)+
-        (think?5:listen?-3:0)-11*nod-(screen?3:0);
+        (think?5:listen?-3:0)+lookY*10-11*nod-(screen?3:0);
       const z=v('tilt')+Math.sin(t*.91+.7)*2.2+act('tilt')*10+(listen?-2:0);
       const drive=(key,value,rate=8)=>{p[key]=ease(p[key],value,dt,rate);};
       drive('ParamAngleX',motion*x);drive('ParamAngleY',motion*y,10);drive('ParamAngleZ',motion*z,7);
-      drive('ParamEyeBallX',motion*clamp(away+gazeX*(listen ? .35 : 1)-(screen ? .38 : 0)-x*.008,-.9,.9),18);
-      drive('ParamEyeBallY',motion*clamp(gazeY+(think ? .4 : 0)-away*.3-(screen ? .21 : 0),-.8,.8),17);
+      drive('ParamEyeBallX',motion*clamp(away+lookX*.74+gazeX*(listen ? .35 : 1)-(screen ? .38 : 0)-x*.008,-.9,.9),18);
+      drive('ParamEyeBallY',motion*clamp(gazeY+lookY*.59+(think ? .4 : 0)-away*.3-(screen ? .21 : 0),-.8,.8),17);
       drive('ParamBodyAngleX',motion*x*.23,4);drive('ParamBodyAngleZ',motion*z*.28,5);
       drive('ParamBodyAngleY',motion*y*.15,5);
       drive('ParamBodyPosZ',motion*(act('lean')*.48+v('lean')+(listen ? .13 : 0)),5);

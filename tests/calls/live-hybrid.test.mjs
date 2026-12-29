@@ -183,6 +183,37 @@ test('a failed turn returns to idle, and its expiry cannot clear a newer reply',
   assert.deepEqual(c.resume(),[{user:'嗯。',assistant:text.out}]);
 });
 
+test('network failures stop before local synthesis on both ASR and Live listen-only calls',async t=>{
+  for(const sight of [undefined,{visible:false,speech(){}}]){
+    const failures=[
+      [{cause:{code:'ECONNRESET'}},'api-connection'],
+      [{name:'TimeoutError'},'api-timeout'],
+      [{http:504},'api-timeout'],
+      [{subscription:'connection'},'subscription-connection'],
+      [{subscription:'timeout'},'subscription-timeout']
+    ];
+    let problem;
+    const {c,next,spoken}=setup(t,{sight,delegate:async()=>{throw Object.assign(Error('private proxy address'),problem);}});
+    c.start();confirm(c,(await next('speak')).id);
+    for(const [i,[error,kind]] of failures.entries()){
+      problem=error;
+      c.listen(fragment(i+1,'听见我说话了吗？'));
+      assert.deepEqual(await next('error'),{type:'error',kind});
+    }
+    assert.equal(spoken.length,0);
+    assert.deepEqual(c.resume(),[]);
+  }
+});
+
+test('a local speaker deadline is distinct from both a model timeout and a generic voice failure',async t=>{
+  const {c,next}=setup(t,{voice:{ready:Promise.resolve(audio),close(){},
+    async speak(){throw Object.assign(Error('private voice path'),{code:'speech_timeout'});}}});
+  c.start();confirm(c,(await next('speak')).id);
+  c.listen(fragment(1,'讲个故事吧。'));
+  assert.deepEqual(await next('error'),{type:'error',kind:'voice-timeout'});
+  assert.deepEqual(c.resume(),[]);
+});
+
 test('a later fragment aborts generation and cancellation discards late synthesizer output',async t=>{
   let resolve,signal,calls=0;
   const pending=new Promise(r=>{resolve=r});
@@ -329,6 +360,24 @@ test('Live receives only the listener settings, its output and delegated tasks a
   assert.equal(got,1);assert.equal(delegated,0);
   assert.deepEqual(closed,{graceful:true,turns:listen.resume()});
 });
+test('opening failures return only a fixed connection, timeout or access category',async t=>{
+  for(const [subscription,error,code] of [
+    [false,{cause:{code:'ENOTFOUND'}},'connection'],[false,{name:'TimeoutError'},'timeout'],
+    [false,{http:401},'access'],[false,{http:503},'service'],
+    [true,{subscription:'connection'},'subscription-connection'],[true,{subscription:'timeout'},'subscription-timeout']
+  ]){
+    const calls=createCalls({key:'unused',subscription,available:()=>false,desktopPort:0,
+      readContext:()=>({}),provider:async()=>{throw Object.assign(Error('private API endpoint'),error);}});
+    t.after(()=>calls.stop());
+    const {origin,hash}=new URL(await calls.invite({desktop:true}));
+    const result=await fetch(origin+'/api/session',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},
+      body:JSON.stringify({token:hash.slice(1),control:token(),sdp:base,...(subscription?{pub:(await phone()).pub}:{})})});
+    assert.equal(result.status,502);
+    assert.deepEqual(await result.json(),{code});
+    calls.stop();
+  }
+});
+
 test('warmup overlaps tunnel setup, never bills Live, releases the local voice if cancelled',async t=>{
   let warm=false,closed=false,providerCalls=0,release;
   const block=new Promise(r=>{release=r});

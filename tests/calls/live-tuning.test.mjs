@@ -6,7 +6,8 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createDialogue} from '../../src/chat/dialogue.mjs';
 import {openVault} from '../../src/memory/vault.mjs';
-import {acceptsCallOption,automaticTranslator,captionMenu,callRanges,callOptions,defaults,sessionBudget,topicPolicy} from '../../src/calls/call-options.mjs';
+import {initial} from '../../src/memory/memory.mjs';
+import {acceptsCallOption,automaticTranslator,captionMenu,migrateCaption,callRanges,callOptions,defaults,sessionBudget,topicPolicy} from '../../src/calls/call-options.mjs';
 import {referenceCatalog,referenceFor,readVoicePaths} from '../../src/calls/voice-paths.mjs';
 import {tunnelLifetime} from '../../src/calls/live-tunnel.mjs';
 import {createCalls} from '../../src/calls/live.mjs';
@@ -94,8 +95,9 @@ test('Call settings persist by owner, survive cold starts, and stay out of promp
     bot.ready();
     return bot;
   };
+  const initialTuning={...defaults,captionModel:'gpt-6-luna'};
   let bot=start('a');
-  assert.deepEqual(hooks.callTuning(),defaults);
+  assert.deepEqual(hooks.callTuning(),initialTuning);
   for(const [name,value] of Object.entries(prefs))assert.equal(bot.configure(name,value),'ok');
   assert.deepEqual(hooks.callTuning(),prefs);
   for(const [name,value] of Object.entries(prefs))assert.equal(last[name],value);
@@ -103,8 +105,8 @@ test('Call settings persist by owner, survive cold starts, and stay out of promp
     assert.equal(bot.configure('ttsJa',id),'invalid');
   }
   for(const name of Object.keys(prefs))assert(!(name in await hooks.readContext()));
-  bot.disconnect();assert.deepEqual(hooks.callTuning(),defaults);
-  bot=start('b');assert.deepEqual(hooks.callTuning(),defaults);bot.disconnect();
+  bot.disconnect();assert.deepEqual(hooks.callTuning(),initialTuning);
+  bot=start('b');assert.deepEqual(hooks.callTuning(),initialTuning);bot.disconnect();
   bot=start('a');assert.deepEqual(hooks.callTuning(),prefs);
   fail=true;assert.equal(bot.configure('callMinutes',1),'storage');bot.disconnect();
   fail=false;bot=start('a');assert.deepEqual(hooks.callTuning(),prefs);
@@ -251,17 +253,17 @@ for(const desktop of [false,true])for(const mode of ['live','deep']){
   });
 }
 
-test('translator selection is validated exactly and automatic mode preserves the existing provider',()=>{
+test('translator selection is validated exactly and defaults to the live service independently of chat',()=>{
   const official={protocol:'openai',model:'gpt-6.3-astra'};
   assert.equal(defaults.captionModel,'auto');
   assert.equal(automaticTranslator(official),'gpt-6-luna');
   assert.equal(automaticTranslator({...official,model:'gpt-6-luna'}),'gpt-6-luna');
   for(const protocol of ['chat','responses']){
     assert.equal(automaticTranslator({...official,protocol}),null);
-    assert.match(captionMenu({...official,protocol})[0].hint,/聊天模型/);
+    assert.equal(captionMenu({...official,protocol})[0].translator.model,'gpt-6-luna');
   }
   const choices=captionMenu(official);
-  assert.deepEqual(choices.map(x=>x.id),['auto','gpt-6-luna','gpt-6.1-terra','gpt-6.3-astra']);
+  assert.deepEqual(choices.map(x=>x.id),['gpt-6-luna','gpt-6.1-terra','gpt-6.3-astra']);
   for(const {id,name,hint} of choices){
     assert(name&&hint);assert(acceptsCallOption('captionModel',id));
     assert.equal(callOptions({captionModel:id}).captionModel,id);
@@ -270,6 +272,109 @@ test('translator selection is validated exactly and automatic mode preserves the
     assert(!acceptsCallOption('captionModel',id));
     assert.equal(callOptions({captionModel:id}).captionModel,'auto');
   }
+});
+
+test('the call translator picker preserves active legacy choices, never revives a hidden pin and locks local ASR',()=>{
+  const base={callSource:'api',chatSource:'api',protocol:'openai',model:'gpt-6.3-astra',auxSource:'api'};
+  const saved={captionModel:'gpt-6.1-terra'};
+  migrateCaption(base,saved,captionMenu(base));
+  assert.equal(saved.captionModel,'gpt-6.1-terra');
+  const fixed={...base,auxModel:'gpt-6.3-astra'};
+  migrateCaption(fixed,saved,captionMenu(fixed));
+  assert.equal(saved.captionModel,'gpt-6.1-terra');
+  const dormant={captionModel:'gpt-6.1-terra'};
+  migrateCaption(fixed,dormant,captionMenu(fixed));
+  assert.equal(dormant.captionModel,'gpt-6.3-astra');
+  const local={...fixed,localAsr:true};
+  assert.equal(captionMenu(local)[0].translator,undefined);
+  const prior={captionModel:'gpt-6-luna'};
+  migrateCaption(local,prior,captionMenu(local));
+  assert.deepEqual(prior,{captionModel:'gpt-6-luna'});
+  const sub={...base,callSource:'subscription',auxModel:'gpt-6.1-terra'};
+  const noApi=captionMenu(sub,{hasApi:false});
+  assert.deepEqual(noApi.map(c=>c.translator.source),['subscription']);
+  for(const old of [{},{captionModel:'auto'}]){
+    migrateCaption(sub,old,noApi);
+    assert.equal(old.captionModel??'auto','auto');
+  }
+  const missing={captionModel:'gpt-6-luna'};
+  migrateCaption(sub,missing,noApi);
+  assert.equal(missing.captionModel,'gpt-6.1-terra');
+  assert(!noApi.some(c=>c.id===missing.captionModel));
+});
+
+test('GPT-Live sends both new and legacy auto captions to Luna on the call service, even with mixed providers',async t=>{
+  const root=sandbox(t),key=randomBytes(32),signal=new AbortController().signal;
+  const catalog={defaultModel:'another',models:[
+    {id:'another',label:'Another'},{id:'gpt-6-luna',label:'Luna',efforts:['medium','high']}
+  ]};
+  for(const source of ['api','subscription']){
+    const sub=source==='subscription',id=sub?'subscription:gpt-6-luna':'gpt-6-luna';
+    const profile={callSource:source,chatSource:'api',auxSource:'subscription',subscriptionCallModel:'another'};
+    for(const [version,old] of [['new',null],['legacy',{captionModel:'auto'}],['saved',{independentCaptions:true,captionModel:'auto'}]]){
+      const menu=captionMenu(profile,{catalog:version==='legacy'?null:catalog});
+      assert.deepEqual(menu.filter(c=>c.isDefault).map(c=>c.id),[id]);
+      assert.equal(menu.filter(c=>c.id===id).length,1);
+      assert.equal(menu[0].name,sub?'订阅 · GPT-6 Luna':'API · GPT-6 Luna');
+      assert(!menu.some(c=>c.id==='auto'));
+      const vault=openVault(root,key,'test',source+version);
+      if(old)vault.save({...initial(Date.now()),...old});
+      let hooks,report;
+      const sent=[];
+      const bot=createDialogue({owner:source+version,captionModels:menu,send:()=>assert.fail('QQ'),
+        openStorage:()=>vault,report:(_,state)=>{report=state;},
+        voiceFactory:input=>{hooks=input;return {stop(){}};},
+        ask:async(_h,_t,ctx)=>{sent.push(ctx.translator);return {out:'欢迎回来'};}});
+      bot.ready();
+      assert.equal(vault.load().independentCaptions,true);
+      assert.equal(vault.load().captionModel,old?.captionModel);
+      assert.equal(report.captionModel,id);
+      assert.equal(hooks.callTuning().captionModel,id);
+      assert.equal(bot.configure('captionModel','auto'),'invalid');
+      await hooks.translate('おかえり。',{signal,captionModel:hooks.callTuning().captionModel});
+      await hooks.translate('おかえり。',{signal});
+      const expected={source,model:'gpt-6-luna',effort:sub?(version==='legacy'?'low':'medium'):'none'};
+      assert.deepEqual(sent,[expected,expected]);
+      bot.disconnect();
+    }
+  }
+});
+
+test('only a listed translator can receive a caption, and invitation snapshots survive changes to that picker',async t=>{
+  const root=sandbox(t),key=randomBytes(32);
+  let hooks;const sent=[];
+  const api={callSource:'api',chatSource:'api',auxSource:'api',auxModel:'gpt-6.3-astra'};
+  const mixed=captionMenu({...api,auxSource:'subscription',subscriptionCallModel:'assist'},
+    {catalog:{models:[{id:'translate',label:'Translate'}]}});
+  const start=captionModels=>{
+    const bot=createDialogue({owner:'owner',captionModels,send:()=>assert.fail('QQ'),
+      openStorage:id=>openVault(root,key,'test',id),report(){},
+      voiceFactory:input=>{hooks=input;return {stop(){}};},
+      ask:async(_h,_t,ctx)=>{sent.push(ctx.translator);return {out:'你好'};}});
+    bot.ready();return bot;
+  };
+  let bot=start(mixed);
+  assert.equal(bot.configure('captionModel','subscription:unknown'),'invalid');
+  assert.equal(bot.configure('captionModel','deepseek:deepseek-flash'),'invalid');
+  assert.equal(bot.configure('captionModel','subscription:translate'),'ok');
+  const invitation=hooks.callTuning().captionModel;
+  assert.equal(bot.configure('captionModel','gpt-6.1-terra'),'ok');
+  const signal=new AbortController().signal;
+  await hooks.translate('こんにちは',{signal,captionModel:invitation});
+  await hooks.translate('こんにちは',{signal});
+  assert.deepEqual(sent.map(x=>[x.source,x.model]),[['subscription','translate'],['api','gpt-6.1-terra']]);
+  assert.equal(bot.configure('captionModel',invitation),'ok');
+  bot.disconnect();
+  bot=start(captionMenu(api));
+  assert.equal(hooks.callTuning().captionModel,invitation);
+  assert.equal(await hooks.translate('こんにちは',{signal}),null);
+  assert.equal(sent.length,2);
+  bot.disconnect();
+  bot=start(mixed);
+  assert.equal(hooks.callTuning().captionModel,invitation);
+  await hooks.translate('こんにちは',{signal});
+  assert.equal(sent.at(-1).model,'translate');
+  bot.disconnect();
 });
 
 for(const desktop of [false,true])test((desktop?'PC':'Phone')+' Irodori uses the translator from invitation creation, never the browser',async t=>{

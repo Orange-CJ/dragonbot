@@ -9,7 +9,7 @@ const worklet=file('live-pcm.js');
 
 test('manual and automatic recording share a 48 kHz call mix regardless of the device rate',async()=>{
   const client=file('live-client.js');
-  const dial=client.slice(client.indexOf('async function dial()'),client.indexOf('function desktopError('));
+  const dial=client.slice(client.indexOf('async function dial('),client.indexOf('function desktopError('));
   for(const rate of [44100,48000,96000,192000]){
     for(const automatic of [true,false]){
       let prepared;

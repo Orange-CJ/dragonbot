@@ -8,16 +8,17 @@ const fallback='你是熟人偏爱的银龙 Astra。用自然的普通话轻松�
 
 // A change to the local sheet takes effect on the next call, not mid-sentence.
 export function voicePersona(file){
+  const generic='沿用角色自己的性格和称呼，放松自然地接话，别朗读动作和旁白。';
   if(file===undefined){
     if(companion.voiceStyle)return companion.voiceStyle;
-    if(!companion.legacy)return '沿用角色自己的性格和称呼，放松自然地接话，别朗读动作和旁白。';
-    file=promptFile('语音人格.md');
+    if(!companion.promptPreset)return generic;
+    file=promptFile(companion.promptPreset==='whale'?'大肥鱼语音.md':'语音人格.md');
   }
   try{
     const text=readFileSync(file,'utf8').trim();
     if(text&&!text.includes('\0')&&!text.includes('\uFFFD'))return text.slice(0,3200);
   }catch{}
-  return fallback;
+  return companion.promptPreset==='astra'?fallback:generic;
 }
 
 // Only local project metadata can select a non-stock voice. No browser

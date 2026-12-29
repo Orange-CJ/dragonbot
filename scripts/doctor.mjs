@@ -34,7 +34,14 @@ for (const name of ['@tencent-connect/qqbot-nodejs', '@tencent-connect/qqbot-con
   try { ok = existsSync(new URL(import.meta.resolve(name))); } catch {}
   report(name, ok, '请运行 npm ci --ignore-scripts', true);
 }
+// Importing the agents also catches incomplete transitive dependencies.
+for (const [name, agent] of [['undici', 'ProxyAgent'], ['https-proxy-agent', 'HttpsProxyAgent']]) {
+  let ok = false;
+  try { ok = typeof (await import(name))[agent] === 'function'; } catch {}
+  report(name, ok, '请重新运行安装环境.cmd，选 0 补齐基础依赖', true);
+}
 for (const name of ['desktop/shortcuts.ps1', 'desktop/panel.ps1', 'desktop/panel.xaml', 'desktop/memory-editor.ps1',
+                    'desktop/subscription-proxy.ps1', 'src/subscription/proxy.mjs', 'src/subscription/proxy-settings.mjs', 'src/subscription/proxy-check.mjs', 'src/subscription/network.mjs',
                     'desktop/companions.ps1', 'desktop/companion-editor.ps1', 'desktop/imports.ps1', 'desktop/call-center.ps1', 'src/companion-tools.mjs', 'src/companion.mjs', 'src/chat/provider.mjs',
                     'desktop/native-voice.ps1', 'src/calls/native-preview.mjs', 'src/calls/native-studio.mjs', 'src/calls/native-voice.mjs',
                     'scripts/update.ps1', 'scripts/update.mjs', 'scripts/update/archive.mjs', 'scripts/update/git.mjs', 'scripts/update/github.mjs',

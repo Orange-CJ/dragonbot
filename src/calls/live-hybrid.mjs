@@ -3,6 +3,7 @@ import {sensitive,restorable} from '../memory/memory.mjs';
 import {speechGate} from './live-interruption.mjs';
 import {sessionBudget,topicPolicy} from './call-options.mjs';
 import {maxPcm} from './local-asr.mjs';
+import {networkFailure} from '../subscription/network.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
 const {subtle}=webcrypto;
 const enc=new TextEncoder();
@@ -13,6 +14,20 @@ const faceTone=tone=>['quiet','warm','tease','bright','soft'].includes(tone)?{to
 const validText=(s,max)=>typeof s==='string'&&s.trim().length>0&&s.length<=max&&
   !/[\x00-\x1f<>\[\]\\]|https?:|trycloudflare\.com|data:(?:audio|image)/i.test(s)&&!sensitive(s);
 const validTurn=t=>validText(t?.user,1300)&&validText(t?.assistant,1050)&&restorable(t,'call');
+
+// Only send the failing step and a fixed category to the browser. A local
+// speaker deadline must never be interpreted as a failed network request.
+export function speechIssue(error){
+  return error?.code==='speech_timeout'||error?.name==='TimeoutError'?'voice-timeout':'voice';
+}
+function replyIssue(error){
+  if(error?.code==='call_format'||error?.subscription==='format')return 'reply-format';
+  if(['login','quota','model','timeout','connection','missing','unsupported','context'].includes(error?.subscription))
+    return 'subscription-'+error.subscription;
+  const issue=networkFailure(error)||(error?.http>=500?'service':
+    ({400:'request',401:'access',402:'balance',403:'access',404:'model',422:'request',429:error?.quota?'balance':'rate'})[error?.http]);
+  return issue?'api-'+issue:'thinking';
+}
 
 // Fresh WebCrypto keys per call. The tunnel relays encrypted captions, local
 // voice and the occasional requested still. The optional offline recognizer
@@ -148,7 +163,7 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       const zh=chinese?'喂，听得见吗？我在呢。':'喂？……呵呵，等你呢。';
       staged={id:id(),greeting:true,line:chinese?zh:'もしもし。……ふふ、待ってたよ。'};
       publish({type:'speak',id:staged.id,end:-1,zh,...audio,...(faces?{aux:false}:{})});
-    }).catch(()=>{if(!ended&&revision===rev)failTurn('voice');});
+    }).catch(error=>{if(!ended&&revision===rev)failTurn(speechIssue(error));});
   }
   function listen(e){
     if(ended||typeof e.delta!=='string'||!e.delta||!Number.isFinite(e.start_ms)||
@@ -305,10 +320,10 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       const line=chinese?result?.out:result?.ja;
       if(!validText(line,110)||!(chinese?/[\p{L}\p{N}]/u:/[ぁ-んァ-ヿ]/u).test(line)||
          !validText(result?.out,240)){failTurn('reply-format');return;}
-      stage='voice';publish({type:'rendering'});
       const spoken=chinese?mandarinLine(line):line.trim();
       const clip=id();
       faces?.decide('output',spoken,clip,job.signal);
+      stage='voice';publish({type:'rendering'});
       const sound=await voice.speak(spoken,result.tone,job.signal);
       if(!alive())return;
       const zh=chinese?spoken:result.out.trim();
@@ -316,14 +331,7 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       publish({type:'speak',id:staged.id,end:latestEnd,zh,...sound,...faceTone(result.tone)});
     }catch(error){
       if(!alive())return;
-      if(stage==='voice'){failTurn('voice');return;}
-      if(error?.code==='call_format'){failTurn('reply-format');return;}
-      if(sight&&['login','quota','model','timeout','missing','unsupported','context'].includes(error?.subscription)){
-        failTurn('subscription-'+error.subscription);return;
-      }
-      const apiIssue=error?.name==='TimeoutError'?'timeout':error?.http>=500?'service':
-        ({400:'request',401:'access',402:'balance',403:'access',404:'model',408:'timeout',422:'request',429:error?.quota?'balance':'rate'})[error?.http];
-      failTurn(sight&&apiIssue?'api-'+apiIssue:stage);
+      failTurn(stage==='voice'?speechIssue(error):replyIssue(error));
     }
   }
   function control(d){

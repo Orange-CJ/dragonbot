@@ -83,6 +83,44 @@ function Set-AsrChoices {
     }
 }
 
+function Set-CaptionChoices($choices){
+    $uiCaptionSettings.IsEnabled=!$script:localAsrCall
+    $uiCaptionModel.Items.Clear()
+    $script:captionPlaceholder=$null
+    $uiCaptionMethod.Visibility=if($script:localAsrCall){'Collapsed'}else{'Visible'}
+    if($script:localAsrCall){
+        Add-CallChoice $uiCaptionModel 'auto' '通话模型' '翻译任务由通话模型完成'
+        $uiCaptionModel.SelectedIndex=0
+        return
+    }
+    $usage=if($script:subscriptionCall){'日语配音'}else{'日语配音和原生变声'}
+    $uiCaptionMethod.Text="用于$($usage)的中文字幕。中文配音直接显示原文，不调用翻译模型。"
+    foreach($entry in $choices){
+        Add-CallChoice $uiCaptionModel $entry.id $entry.name $entry.hint
+    }
+}
+function Clear-CaptionPlaceholder {
+    if(!$script:captionPlaceholder){return}
+    $uiCaptionModel.Items.Remove($script:captionPlaceholder)
+    $script:captionPlaceholder=$null
+}
+function Sync-CaptionModel {
+    if($script:localAsrCall -or !$uiCaptionModel.Items.Count){return}
+    $id=Get-EditorValue 'captionModel'
+    if(!$id -or $id -ceq 'auto'){$id=$uiCaptionModel.Items[0].Tag}
+    if($uiCaptionModel.SelectedItem.Tag -ceq $id){return}
+    Clear-CaptionPlaceholder
+    $uiCaptionModel.SelectedValue=$id
+    if($uiCaptionModel.SelectedIndex -ge 0){return}
+    # A previously selected service may be absent from this account's menu.
+    # Keep its ID until the user explicitly selects an available alternative.
+    Add-CallChoice $uiCaptionModel $id '原模型不可用' '请重新选择翻译模型，暂不调用其他服务。'
+    $script:captionPlaceholder=$uiCaptionModel.Items[$uiCaptionModel.Items.Count-1]
+    $script:captionPlaceholder.IsEnabled=$false
+    [Windows.Controls.ToolTipService]::SetShowOnDisabled($script:captionPlaceholder,$true)
+    $uiCaptionModel.SelectedItem=$script:captionPlaceholder
+}
+
 # Reuse the language-filtered call catalog. The reserved @call entry follows
 # future call changes; a concrete ID pins just this companion's QQ speaker.
 function Sync-QQVoicePicker {
@@ -127,6 +165,8 @@ function Sync-CallCenter([bool]$busy,[bool]$preview){
         $subscribed=$script:subscriptionCall
         if($subscribed -and $sound -eq 'vc'){$sound='native'}
         $localAsr=$script:localAsrCall
+        # Reflect a changed call mode even before its worker sends the menu.
+        if($uiCaptionSettings.IsEnabled -eq [bool]$localAsr){Set-CaptionChoices $null}
         $uiAsrSettings.Visibility=if($localAsr){'Visible'}else{'Collapsed'}
         $asrId=Get-EditorValue 'asrModel'
         $uiSenseLanguageRow.Visibility=if($localAsr -and $asrId -eq 'sensevoice'){'Visible'}else{'Collapsed'}
@@ -140,9 +180,7 @@ function Sync-CallCenter([bool]$busy,[bool]$preview){
         $uiSubscriptionSightOptions.Visibility=if($subscribed -or $localAsr){'Visible'}else{'Collapsed'}
         $uiSoundVc.Visibility=$apiVisibility
         $uiRvcSection.Visibility=$apiVisibility
-        $uiJumpToRvc.Visibility=$apiVisibility
         $uiNativeSettings.Visibility=$apiVisibility
-        $uiCaptionMethod.Visibility=if($localAsr -or $script:fixedCaption){'Collapsed'}else{'Visible'}
         $uiSoundNative.Content=if($subscribed){'订阅原声'}else{'原生'}
         if($sound -notin @('ja','zh','native','vc')){$sound='ja'}
         $tts=$sound -in @('ja','zh')
@@ -327,7 +365,7 @@ function Send-VoiceEnvelope([byte[]]$wav){
 function Start-LocalTrial {
     if($script:audition -or $script:trialStream){Stop-VoiceSample;return}
     if(!$script:connected){return}
-    if($script:tab -eq 'Settings' -and $uiQQVoiceTrial.IsEnabled){
+    if($script:tab -eq 'QQ' -and $uiQQVoiceTrial.IsEnabled){
         $choice=$script:stats.qqVoiceId
         $kind='qqVoiceId'
         $language=$script:stats.qqVoiceLanguage
@@ -449,26 +487,69 @@ function Show-StagePlaceholder($mark,[string]$message){
     $uiLiveArtHint.Text=$message
     Write-State $script:state
 }
+function Start-AvatarSurface($current,$entry,$stage){
+    $current.phase='starting'
+    $current.until=[datetime]::UtcNow.AddSeconds(40)
+    Initialize-PreviewRuntime
+    $current.helper=Start-CompanionHelper @{action='preview';avatar=[string]$entry.avatar}
+    $view=$current.view=[Microsoft.Web.WebView2.Wpf.WebView2CompositionControl]::new()
+    $properties=[Microsoft.Web.WebView2.Wpf.CoreWebView2CreationProperties]::new()
+    $properties.UserDataFolder=Join-Path $dir 'preview-cache'
+    $properties.IsInPrivateModeEnabled=$true
+    $properties.AreBrowserExtensionsEnabled=$false
+    $properties.AdditionalBrowserArguments='--disable-background-networking --no-first-run --no-default-browser-check'
+    $view.CreationProperties=$properties
+    $view.DefaultBackgroundColor=[Drawing.Color]::Transparent
+    $view.Focusable=$false
+    $view.AllowExternalDrop=$false
+    $view.IsHitTestVisible=$false
+    [void]$stage.Children.Add($view)
+    $current.ready=$view.EnsureCoreWebView2Async($null)
+}
+function Update-AvatarSurface($p,$now){
+    if($now -ge $p.until){throw 'timeout'}
+    if($p.phase -eq 'starting'){
+        if(!$p.helper.task.IsCompleted){return}
+        $result=$p.helper.task.Result|ConvertFrom-Json
+        if($result.error -eq 'missing'){throw 'missing'}
+        if($result.url -cnotmatch '^http://127\.0\.0\.1:[1-9][0-9]{0,4}/#[0-9a-f]{48}$'){throw 'origin'}
+        if(!$p.ready.IsCompleted){return}
+        if($p.ready.Status -ne 'RanToCompletion'){throw 'runtime'}
+        $core=$p.view.CoreWebView2
+        $core.Settings.AreDevToolsEnabled=$false
+        $core.Settings.AreDefaultContextMenusEnabled=$false
+        $core.Settings.AreHostObjectsAllowed=$false
+        $core.Settings.IsWebMessageEnabled=$true
+        $core.Settings.IsZoomControlEnabled=$false
+        $core.Settings.IsStatusBarEnabled=$false
+        $core.IsMuted=$true
+        $core.Add_PermissionRequested({param($sender,$evt) $evt.State='Deny'})
+        $core.Add_NewWindowRequested({param($sender,$evt) $evt.Handled=$true})
+        $core.Add_DownloadStarting({param($sender,$evt) $evt.Cancel=$true})
+        $core.Add_NavigationStarting({param($sender,$evt)
+            if(!$p.url -or $evt.Uri -cne $p.url){$evt.Cancel=$true}
+        }.GetNewClosure())
+        $p.url=$result.url
+        $p.phase='loading'
+        $core.Navigate($p.url)
+        return
+    }
+    $title=$p.view.CoreWebView2.DocumentTitle
+    if($title -eq 'failed'){throw 'WebGL'}
+    if($title -cin @('LangCore','Cubism')){
+        Stop-PreviewHelper $p
+        $p.url=''
+        $p.phase='ready'
+        $p.engine=$title
+    }
+}
 function Start-CenterPreview($mark,$entry){
     Stop-CenterPreview
     if($entry.avatar -eq 'off'){Show-StagePlaceholder $mark '这位伙伴已关闭 Live2D';return}
     $uiLiveArtHint.Text='正在加载形象…'
     $current=$script:centerPreview=@{mark=$mark;phase='starting';until=[datetime]::UtcNow.AddSeconds(40)}
     try{
-        Initialize-PreviewRuntime
-        $current.helper=Start-CompanionHelper @{action='preview';avatar=[string]$entry.avatar}
-        $view=$current.view=[Microsoft.Web.WebView2.Wpf.WebView2CompositionControl]::new()
-        $properties=[Microsoft.Web.WebView2.Wpf.CoreWebView2CreationProperties]::new()
-        $properties.UserDataFolder=Join-Path $dir 'preview-cache'
-        $properties.IsInPrivateModeEnabled=$true
-        $properties.AreBrowserExtensionsEnabled=$false
-        $properties.AdditionalBrowserArguments='--disable-background-networking --no-first-run --no-default-browser-check'
-        $view.CreationProperties=$properties
-        $view.DefaultBackgroundColor=[Drawing.Color]::Transparent
-        $view.Focusable=$false
-        $view.AllowExternalDrop=$false
-        [void]$uiCenterStage.Children.Add($view)
-        $current.ready=$view.EnsureCoreWebView2Async($null)
+        Start-AvatarSurface $current $entry $uiCenterStage
     }catch{
         $hint=switch($_.Exception.Message){
             'SDK' {'未安装本机预览组件'}
@@ -496,48 +577,17 @@ function Update-CenterPreview {
         return
     }
     try{
-        if($now -ge $p.until){throw 'timeout'}
-        if($p.phase -eq 'starting'){
-            if(!$p.helper.task.IsCompleted){return}
-            $result=$p.helper.task.Result|ConvertFrom-Json
-            if($result.error -eq 'missing'){
-                $hint=if($entry.avatar -eq 'whale'){'在「安装环境」选 11 安装蓝鲸女仆'}else{'在「形象设置」中添加模型'}
-                Show-StagePlaceholder $mark $hint
-                return
-            }
-            if($result.url -cnotmatch '^http://127\.0\.0\.1:[1-9][0-9]{0,4}/#[0-9a-f]{48}$'){throw 'origin'}
-            if(!$p.ready.IsCompleted){return}
-            if($p.ready.Status -ne 'RanToCompletion'){throw 'runtime'}
-            $core=$p.view.CoreWebView2
-            $core.Settings.AreDevToolsEnabled=$false
-            $core.Settings.AreDefaultContextMenusEnabled=$false
-            $core.Settings.AreHostObjectsAllowed=$false
-            $core.Settings.IsWebMessageEnabled=$true
-            $core.Settings.IsZoomControlEnabled=$false
-            $core.Settings.IsStatusBarEnabled=$false
-            $core.IsMuted=$true
-            $core.Add_PermissionRequested({param($sender,$evt) $evt.State='Deny'})
-            $core.Add_NewWindowRequested({param($sender,$evt) $evt.Handled=$true})
-            $core.Add_DownloadStarting({param($sender,$evt) $evt.Cancel=$true})
-            $core.Add_NavigationStarting({param($sender,$evt)
-                if($sender -ne $script:centerPreview.view.CoreWebView2 -or $evt.Uri -cne $script:centerPreview.url){$evt.Cancel=$true}
-            })
-            $p.url=$result.url
-            $p.phase='loading'
-            $core.Navigate($p.url)
-            return
-        }
-        $title=$p.view.CoreWebView2.DocumentTitle
-        if($title -eq 'failed'){throw 'WebGL'}
-        if($title -cin @('LangCore','Cubism')){
-            Stop-PreviewHelper $p
-            $p.url=''
-            $p.phase='ready'
+        Update-AvatarSurface $p $now
+        if($p.phase -eq 'ready'){
             $uiLivePicture.Visibility='Collapsed'
             $uiCenterStage.Opacity=1
-            $uiStageEngine.Text=$title
+            $uiStageEngine.Text=$p.engine
             $uiStageLight.Fill='#319F88'
             Write-State $script:state
         }
-    }catch{Show-StagePlaceholder $mark '预览未加载，可在形象设置中检查'}
+    }catch{
+        $hint=if($_.Exception.Message -ne 'missing'){'预览未加载，可在形象设置中检查'}
+            elseif($entry.avatar -eq 'whale'){'在「安装环境」选 11 安装蓝鲸女仆'}else{'在「形象设置」中添加模型'}
+        Show-StagePlaceholder $mark $hint
+    }
 }

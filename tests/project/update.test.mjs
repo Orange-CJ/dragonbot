@@ -117,6 +117,14 @@ test('ZIP refuses parent paths, reserved devices, case aliases and protected dat
   assert.throws(()=>unpack(pack({'src/file':'a','src/FILE':'b'}),false));
   assert.throws(()=>unpack(pack({'local/config.json':'new'}),false));
 });
+test('Legacy Windows update admits the pinned proxy packages only under app/node_modules',()=>{
+  for(const name of ['undici','https-proxy-agent','agent-base','debug','ms']){
+    const path='app/node_modules/'+name+'/package.json';
+    assert.ok(unpack(pack({[path]:'{}'},'DragonBot'),true).has(path));
+    assert.throws(()=>unpack(pack({[path.slice(4)]:'{}'}),false));
+    assert.throws(()=>unpack(pack({[path.replace(name+'/',name+'-extra/')]:'{}'},'DragonBot'),true));
+  }
+});
 test('conflicting local additions, hard links and directory junctions are not followed',t=>{
   const root=temp(t),files=fixture(true);
   write(root,files);

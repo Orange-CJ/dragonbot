@@ -7,6 +7,7 @@ import {once} from 'node:events';
 import {connectLive} from './live-model.mjs';
 import {connectSubscription,subscriptionSight} from '../subscription/voice.mjs';
 import {createPhoneSession} from '../subscription/text.mjs';
+import {networkFailure} from '../subscription/network.mjs';
 import {asrAvailable,startAsr,localSession,maxPcm} from './local-asr.mjs';
 import {loadAvatar} from './avatar.mjs';
 import {createAuxReactions} from './aux-reaction.mjs';
@@ -14,7 +15,7 @@ import {reactionFeed} from './reply-cues.mjs';
 import {activeRules,enabledSpecials,renderProfile} from '../../web/call/avatar-options.js';
 import {isStockVoice,voiceName} from './voice-settings.mjs';
 import {canSpeak,openSpeech} from './live-speech.mjs';
-import {conversation,exchange} from './live-hybrid.mjs';
+import {conversation,exchange,speechIssue} from './live-hybrid.mjs';
 import {liveConversation} from './live-japanese.mjs';
 import {canConvert,openConverter} from './live-vc-worker.mjs';
 import {conversionSession,liveSubtitles} from './live-vc.mjs';
@@ -189,7 +190,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
   function status(c,phase){
     if(c!==current)return;
     c.phase=phase;
-    onStatus(phase,phase==='ready'?c.link:undefined,c.desktop?{desktop:true,video:c.video,
+    onStatus(phase,phase==='ready'?c.link:undefined,c.desktop?{desktop:true,video:c.video,...(c.wake?{wake:true}:{}),
       ...(c.portUnavailable?{portUnavailable:true}:{})}:c.fixed?{fixed:true,
       ...(phase==='failed'&&c.phoneIssue?{phoneIssue:c.phoneIssue}:{})}:undefined,
       phase==='ready'?c.deadline:undefined);
@@ -243,8 +244,8 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       worker.ready.then(audio=>{
         if(!active(c)||c.voice!==worker)return;
         c.warm=true;c.graphReady=audio?.accelerated===true;
-      }).catch(()=>{if(active(c)&&c.voice===worker)c.warmFailed=true;});
-    }catch{c.warmFailed=true;}
+      }).catch(error=>{if(active(c)&&c.voice===worker)c.warmFailed=speechIssue(error);});
+    }catch(error){c.warmFailed=speechIssue(error);}
   }
   function warmListener(c){
     // Once a real page has selected a TTS voice, overlap CPU startup with
@@ -397,16 +398,23 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       end(res,200);
       return setTimeout(()=>{if(active(c))stop();},120).unref();
     }
-    if(path==='/api/check')return end(res,200,{...(companionName?{companionName}:{}),remaining:c.deadline-now(),duration:c.duration,topics:c.topics,video:c.video,...(c.desktop?{desktop:true}:{}),
-      ...(subscription?{subscription:true}:{}),...(relay?{sightTiming:c.sightTiming}:{}),
-      ...(localAsr?{localAsr:true,localService:subscription?'subscription':localService,
-        asrReady:canRecognize(c.asrModel),asrPauseMs:c.asrPauseMs}:{}),
-      ...(c.avatar?{avatar:{decisions:!relay&&c.avatar.decisions===true,...(canReact(c.avatar)?{replyCues:true}:{}),...(c.avatar.settings?{
-        kind:c.avatar.kind??'langcore',custom:c.avatar.custom===true,...(c.avatar.id==='whale'?{id:'whale'}:{}),
-        settings:renderProfile(c.avatar.settings),specials:enabledSpecials(c.avatar.settings)}: {})}}:{}),
-      autoRecord:suggestedRecording(),autoCamera:settings(c).autoCamera,
-      hybrid:supports(c,'ja'),chinese:supports(c,'zh'),...(supports(c,'vc')?conversionInfo(previewVoice()):{}),
-      preferred:c.preferred,revision:c.warmRevision});
+    // Only the panel can request this. A link option, reload, late browser
+    // launch or repeated check must never turn an ordinary page into a dial.
+    if(path==='/api/check'){
+      const wake=c.wake&&now()<c.wakeUntil;
+      c.wakeUntil=0;
+      return end(res,200,{...(companionName?{companionName}:{}),remaining:c.deadline-now(),duration:c.duration,topics:c.topics,video:c.video,...(c.desktop?{desktop:true}:{}),
+        ...(wake?{wake:true}:{}),
+        ...(subscription?{subscription:true}:{}),...(relay?{sightTiming:c.sightTiming}:{}),
+        ...(localAsr?{localAsr:true,localService:subscription?'subscription':localService,
+          asrReady:canRecognize(c.asrModel),asrPauseMs:c.asrPauseMs}:{}),
+        ...(c.avatar?{avatar:{decisions:!relay&&c.avatar.decisions===true,...(canReact(c.avatar)?{replyCues:true}:{}),...(c.avatar.settings?{
+          kind:c.avatar.kind??'langcore',custom:c.avatar.custom===true,...(c.avatar.id==='whale'?{id:'whale'}:{}),
+          settings:renderProfile(c.avatar.settings),specials:enabledSpecials(c.avatar.settings)}: {})}}:{}),
+        autoRecord:c.wake?'off':suggestedRecording(),autoCamera:settings(c).autoCamera,
+        hybrid:supports(c,'ja'),chinese:supports(c,'zh'),...(supports(c,'vc')?conversionInfo(previewVoice()):{}),
+        preferred:c.preferred,revision:c.warmRevision});
+    }
     if(path==='/api/warm'){
       const {language='ja',revision=0}=data;
       if(localAsr&&!['ja','zh'].includes(language))return end(res,400);
@@ -424,7 +432,9 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       // A resident speaker's ready promise is already fulfilled. Report it
       // on the first request instead of making the browser wait another poll.
       await Promise.resolve();
-      return end(res,200,{ready:!!c.warm,failed:!!(c.voice?.closed||c.warmFailed),requestedAcceleration:c.accelerated,accelerated:!!c.graphReady});
+      return end(res,200,{ready:!!c.warm,failed:!!(c.voice?.closed||c.warmFailed),
+        ...(c.warmFailed==='voice-timeout'?{code:c.warmFailed}:{}),
+        requestedAcceleration:c.accelerated,accelerated:!!c.graphReady});
     }
     if(path==='/api/art')return end(res,c.art?200:204,c.art||'','image/jpeg');
     if(path==='/api/avatar')return c.avatar?end(res,200,c.avatar.model,'application/octet-stream'):end(res,404);
@@ -441,7 +451,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
     if(!language&&data.mode!==undefined&&data.mode!=='native')return end(res,400);
     const {realtime:direct,autoCamera}=settings(c);
     if(language&&(!c.warm||c.voiceLanguage!==language||!c.voice||c.voice.closed||typeof data.pub!=='string'||data.pub.length!==88))
-      return end(res,409,{code:'voice'});
+      return end(res,409,{code:c.voiceLanguage===language&&c.warmFailed||'voice'});
     if(!language)prepare(c,'native');
     // Redeem before any await. Two tabs / retries must never create two calls.
     c.token=c.link='';
@@ -512,7 +522,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       // A stale invitation can only lose automatic recording. Never silently
       // enable it or change audio to video after the caller saw the choice.
       const requested=recordingMode(data.autoRecord);
-      const confirmed=requested!=='off'&&suggestedRecording()===requested;
+      const confirmed=!c.wake&&requested!=='off'&&suggestedRecording()===requested;
       // A changed setting may cancel an automatic start, never upgrade a voice answer.
       const camera=data.autoCamera===true&&autoCamera&&(relay||/^m=video /m.test(data.sdp))&&settings(c).autoCamera;
       // If RVC failed during Live setup, the answer still carries the
@@ -527,12 +537,14 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
         ...(confirmed?{autoRecord:requested}:{})});
     }catch(e){
       if(!active(c))return;
-      const detail=subscription&&['login','missing','unsupported','quota','timeout','context'].includes(e?.subscription)?'subscription-'+e.subscription:'';
-      end(res,502,{code:e?.localAsr?'asr':detail||([401,403].includes(e.http)?'access':e.http===429?'quota':'connection')});
+      const network=networkFailure(e);
+      const detail=subscription&&['login','missing','unsupported','quota','timeout','connection','context'].includes(e?.subscription)?'subscription-'+e.subscription:'';
+      const issue=network&&subscription?'subscription-'+network:network;
+      end(res,502,{code:e?.localAsr?'asr':detail||issue||([401,403].includes(e?.http)?'access':e?.http===429?'quota':'service')});
       setTimeout(()=>{if(active(c))stop('failed');},350).unref();
     }
   }
-  async function invite({accelerated=true,video=false,preferred,desktop=false}={}){
+  async function invite({accelerated=true,video=false,preferred,desktop=false,wake=false}={}){
     if(preferred!==undefined&&!localLanguages.has(preferred))throw new Error('unknown mode');
     const language=localLanguages.get(preferred);
     if(current&&!expired(current)){
@@ -556,7 +568,8 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       if(start>=lastAttempt&&start-lastAttempt<5000)throw new Error('cooldown');
       lastAttempt=start;
     }
-    const c=current={start,...snapshot(),warmRevision:0,desktop:desktop===true,accelerated:accelerated===true,video:video===true,deadline:start+148000,abort:new AbortController(),files:new Map(),
+    const c=current={start,...snapshot(),warmRevision:0,desktop:desktop===true,accelerated:accelerated===true,video:video===true,
+      wake:wake===true&&desktop===true&&video===false,deadline:start+148000,abort:new AbortController(),files:new Map(),
       proof:secret(),probe:'/check/'+secret()};
     // A fixed hostname is bound to one specific loopback port. Snapshot it
     // once and never downgrade an invalid configuration to a public quick URL.
@@ -618,6 +631,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       if(!c.desktop)await verify(c.origin,c.probe,c.proof,signal);
       if(expired(c))throw new Error('cancelled');
       c.deadline=now()+c.waitMs;
+      if(c.wake)c.wakeUntil=now()+20000;
       c.token=secret();
       c.link=c.origin+(c.landing??'/')+'#'+c.token;
       status(c,'ready');

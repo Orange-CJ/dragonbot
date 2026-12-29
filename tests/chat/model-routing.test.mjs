@@ -30,7 +30,7 @@ const reply=text=>Response.json({status:'completed',output:[{type:'reasoning',su
   {type:'message',content:[{type:'output_text',text:JSON.stringify(text)}]}]});
 const read=r=>JSON.parse(r.output.find(m=>m.type==='message').content[0].text);
 
-test('all 64 text combinations isolate credentials, speech, auxiliary tasks and simultaneous chat',async t=>{
+function offlineProvider(t){
   t.mock.method(CodexSession.prototype,'start',async function(){this.threadId='offline';});
   t.mock.method(CodexSession.prototype,'thread',async function({model,effort}){this.got={source:'subscription',model,effort};});
   t.mock.method(CodexSession.prototype,'rpc',async function(method,params){
@@ -48,8 +48,13 @@ test('all 64 text combinations isolate credentials, speech, auxiliary tasks and 
     assert.doesNotMatch(options.body,/fixture/);
     return reply({source,model:packet.model,effort:packet.reasoning?.effort});
   };
+  return profile=>createProvider(profile,credentials.custom,fetcher,undefined,credentials.deepseek);
+}
+
+test('all 64 text combinations isolate credentials, speech, auxiliary tasks and simultaneous chat',async t=>{
+  const provider=offlineProvider(t);
   for(const chat of sourceNames)for(const voice of sourceNames)for(const aux of sourceNames){
-    const send=createProvider(fixture(chat,voice,aux),credentials.custom,fetcher,undefined,credentials.deepseek);
+    const send=provider(fixture(chat,voice,aux));
     const run=async(job,source,role,effort)=>{
       await Promise.resolve();
       const result=read(await send(credentials.api,body(job)));
@@ -64,6 +69,43 @@ test('all 64 text combinations isolate credentials, speech, auxiliary tasks and 
       run('describe_frame',aux,'aux','low'),run('live_caption',aux,'aux','low'),run('chat_reply',chat,'chat','high')
     ]);
   }
+});
+
+test('concurrent translators override the call scope only for captions on an all-subscription profile',async t=>{
+  const profile=parseCompanion({chatSource:'subscription',callSource:'subscription',auxSource:'subscription'});
+  const send=offlineProvider(t)({...profile,customProtocol:'responses',customEndpoint:custom});
+  const routes=[['api','gpt-6.3-astra','medium'],['deepseek',pro,'high'],
+    ['custom','custom-caption',''],['subscription','caption-choice','high']];
+  await Promise.all(routes.map(async([source,model,effort])=>{
+    const options={translator:{source,model,effort}};
+    const caption=()=>send(credentials.api,{...body('live_caption'),model:'gpt-6-luna',reasoning:{effort:'none'}},options);
+    const [direct,scoped,review]=await Promise.all([caption(),forCall(caption)(),
+      forCall(()=>send(credentials.api,body('astra_call_review'),options))()]);
+    assert.deepEqual(read(direct),{source,model,...(effort?{effort}:{})});
+    assert.deepEqual(read(scoped),read(direct));
+    assert.deepEqual(read(review),{source:'subscription',model:'',effort:'low'});
+    if(source==='api')await assert.rejects(send('',body('live_caption'),options),/credential/);
+  }));
+});
+
+test('only subtitles use the Codex default alongside compatible chat and DeepSeek call assistance',async t=>{
+  const send=offlineProvider(t)(parseCompanion({protocol:'responses',endpoint:custom,model:'custom-chat',
+    auxSource:'deepseek',auxModel:pro,apiCallEffort:'high'}));
+  const options={translator:{source:'subscription',model:'',effort:'low'}};
+  const [caption,frame,chat]=await Promise.all([
+    forCall(()=>send('',{...body('live_caption'),model:'gpt-6-luna'},options))(),
+    forCall(()=>send('',body('describe_frame'),options))(),send('',body('chat_reply'),options)
+  ]);
+  assert.deepEqual(read(caption),{source:'subscription',model:'',effort:'low'});
+  assert.deepEqual(read(frame),{source:'deepseek',model:pro,effort:'high'});
+  assert.deepEqual(read(chat),{source:'custom',model:'custom-chat'});
+});
+
+test('local recognition ignores a dormant caption service without requiring its credentials or endpoint',async t=>{
+  const profile=parseCompanion({localAsr:true,voiceModel:'api-voice',auxSource:'api',auxModel:'api-aux'});
+  const options={translator:{source:'custom',model:'old-translator',effort:''}};
+  const send=offlineProvider(t)(profile);
+  assert.equal(read(await forCall(()=>send(credentials.api,body('live_caption'),options))()).model,'api-aux');
 });
 
 test('DeepSeek uses its own Responses endpoint, system instructions, compatible options and local token counts',async()=>{

@@ -1,4 +1,4 @@
-import WebSocket from 'ws';
+import {apiRoute,networkFailure} from '../subscription/network.mjs';
 import {voiceModel} from './live-model.mjs';
 import {adjustGain,nativeOutput,tuningOf,voiceDirection} from './native-voice.mjs';
 import {canConvert,openConverter} from './live-vc-worker.mjs';
@@ -25,10 +25,12 @@ export function previewSession(context,text){
     input:[{role:'developer',type:'message',content:[{type:'input_text',text:line}]}]};
 }
 
-export function liveClip(key,session,signal,{Socket=WebSocket,progress=()=>{}}={}){
+export async function liveClip(key,session,signal,{Socket,progress=()=>{}}={}){
+  const url='wss://api.openai.com/v1/live/sessions';
+  const open=Socket?(target,opts)=>new Socket(target,opts):(await apiRoute('api',url)).socket;
   return new Promise((resolve,reject)=>{
     if(signal.aborted)return reject(failure('cancelled'));
-    const ws=new Socket('wss://api.openai.com/v1/live/sessions',{
+    const ws=open(url,{
       headers:{Authorization:'Bearer '+key},followRedirects:false,perMessageDeflate:false,
       handshakeTimeout:8500,maxPayload:512*1024
     });
@@ -62,7 +64,7 @@ export function liveClip(key,session,signal,{Socket=WebSocket,progress=()=>{}}={
     }
     const abort=()=>finish('cancelled');
     signal.addEventListener('abort',abort,{once:true});
-    timer=setTimeout(()=>finish('network'),10000);
+    timer=setTimeout(()=>finish('timeout'),10000);
     ws.on('open',()=>{
       if(closing)return;
       if(!send({type:'session.start',session}))return finish('network');
@@ -71,9 +73,9 @@ export function liveClip(key,session,signal,{Socket=WebSocket,progress=()=>{}}={
     });
     ws.on('unexpected-response',(_,res)=>{
       res.resume();
-      finish(({401:'auth',403:'denied',429:'limit'})[res.statusCode]||'network');
+      finish(({401:'auth',403:'denied',408:'timeout',429:'limit',504:'timeout'})[res.statusCode]||'network');
     });
-    ws.on('error',()=>finish('network'));
+    ws.on('error',error=>finish(networkFailure(error)==='timeout'?'timeout':'network'));
     ws.on('close',()=>{
       clearTimeout(closeTimer);
       if(!settled)finish('network');

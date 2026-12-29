@@ -67,7 +67,7 @@ test('Windows PowerShell parses the panel and WPF binds every referenced control
       "$source=(Resolve-Path -LiteralPath 'desktop/panel.ps1').Path",
       '[void][System.Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)',
       'if($errors.Count){throw $errors[0].Message}',
-      "foreach($part in 'memory-editor','companions','companion-editor','imports','call-center','native-voice','shortcuts'){",
+      "foreach($part in 'memory-editor','companions','companion-editor','subscription-proxy','imports','call-center','native-voice','shortcuts','desktop-pet','pet-wake','pet-microphone'){",
       "$editor=(Resolve-Path -LiteralPath ('desktop/'+$part+'.ps1')).Path",
       '$editorTokens=$null',
       '[void][System.Management.Automation.Language.Parser]::ParseFile($editor,[ref]$editorTokens,[ref]$errors)',
@@ -121,6 +121,113 @@ test('Windows PowerShell parses the panel and WPF binds every referenced control
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /controls, \d+ static references/);
     t.diagnostic(result.stdout.trim());
+  });
+
+test('QQ navigation keeps binding on the QQ tab and keeps search and public Bilibili controls usable when QQ is paused',
+  {skip:process.platform!=='win32'},()=>{
+    const check=String.raw`
+$ErrorActionPreference='Stop'
+Add-Type -AssemblyName PresentationFramework
+$markup=[IO.File]::ReadAllText((Resolve-Path 'desktop/panel.xaml').Path)
+$window=[Windows.Markup.XamlReader]::Parse($markup)
+foreach($node in ([xml]$markup).SelectNodes('//*[@Name]')){
+    $name=$node.GetAttribute('Name')
+    $control=$window.FindName($name)
+    if($control){Set-Variable -Name ('ui'+$name) -Value $control}
+}
+$tokens=$null;$errors=$null
+$tree=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'desktop/panel.ps1').Path,[ref]$tokens,[ref]$errors)
+if($errors.Count){throw $errors[0].Message}
+# Load only the view logic and navigation handlers. No tray, account or worker is started.
+foreach($stmt in $tree.EndBlock.Statements){
+    if($stmt.Extent.Text -match '^function (Show-View|Set-Display|Update-QQControls|Update-BiliButtons|Set-Available|Clear-Feedback|Fit-Panel|Request-Rebind|Switch-QQConnection)\b' -or
+        $stmt.Extent.Text -match '^\$script:(needsConnection|working|errorStates|preferences)=' -or
+        $stmt.Extent.Text -match '^\$ui(HomeTab|QQTab|BiliTab|SettingsTab|LocalQQ|LocalSearch|BiliOpenQQ|QQConnection|CancelBinding|Repair|Help|Reconnect)\.Add_'){
+        . ([ScriptBlock]::Create($stmt.Extent.Text))
+    }
+}
+function Stop-CenterPreview {}
+function Confirm-Interrupt {return $true}
+function Reset-PendingPreferences {}
+function Set-SourceLinks {}
+function Update-LiveButtons {}
+function Read-AutoStart {}
+function Read-SubscriptionProxy {}
+function Get-Companion {return @{chatSource='api'}}
+function Get-CompanionGreeting {return '靠窗的位置，给你留着呢。'}
+function Test-CompanionBusy {return $false}
+function Invoke-Start($fresh){$script:slots.astra.scanning=$fresh}
+function Fit-WorkArea {Fit-Panel 1100 860}
+function Click-PanelButton($button){$button.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))}
+function Set-TestPhase($phase){
+    $script:state=$phase
+    Set-Display $phase '测试'
+}
+function Assert-PanelView($tab,$view){
+    $visible=@($uiViewPadding.Children | Where-Object Visibility -eq 'Visible')
+    if($script:tab -ne $tab -or $visible.Count -ne 1 -or $visible[0].Name -ne ($view+'View')){throw "Expected $tab/$view, got $script:tab/$($visible.Name)"}
+    if($tab -eq 'QQ' -and !$uiQQTab.IsChecked){throw 'QQ tab not selected'}
+}
+$chrome=@{};$tray=@{};$trayStatus=@{};$script:feedbackUntil=[datetime]::MinValue
+$script:activeId='astra';$script:slots=@{astra=@{scanning=$false}}
+$script:vault=Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+$script:worker=@{};$script:hasReport=$true;$script:tab='Home'
+$script:stats=@{qqState='unbound';webMode='auto';proactive=$true;callAvailable=$true;biliEnabled=$true;browseEnabled=$true}
+Set-TestPhase 'local'
+Assert-PanelView Home Home
+Click-PanelButton $uiLocalQQ
+Assert-PanelView QQ QQ
+if(!$uiQQConnection.IsEnabled -or $uiMulti.IsEnabled -or $uiQQVoiceImport.IsEnabled -or $uiRebind.Visibility -eq 'Visible'){throw 'unbound'}
+Click-PanelButton $uiQQConnection
+if(!$script:slots.astra.scanning){throw 'bind'}
+foreach($phase in 'loading','qr','refresh','chooseBot','pair','badScan','duplicateBot','badLogin','blocked'){
+    Set-TestPhase $phase
+    Assert-PanelView QQ Connect
+    if($uiCancelBinding.Visibility -ne 'Visible'){throw 'cancel inaccessible'}
+}
+Click-PanelButton $uiCancelBinding
+if($script:slots.astra.scanning){throw 'cancel'}
+Set-TestPhase 'local'
+Assert-PanelView QQ QQ
+$uiHomeTab.IsChecked=$true
+Set-TestPhase 'qr'
+Assert-PanelView QQ Connect
+$script:stats.qqState='online'
+Set-TestPhase 'online'
+Assert-PanelView QQ QQ
+if(!$uiMulti.IsEnabled -or !$uiBrowse.IsEnabled -or !$uiBiliShare.IsEnabled -or !$uiQQVoiceImport.IsEnabled -or $uiRebind.Visibility -ne 'Visible'){throw 'online'}
+Click-PanelButton $uiReconnect
+Assert-PanelView QQ QQ
+Click-PanelButton $uiHelp
+Assert-PanelView Help Help
+Click-PanelButton $uiHelp
+Assert-PanelView QQ QQ
+$uiBiliTab.IsChecked=$true
+Assert-PanelView Bili Bili
+Click-PanelButton $uiBiliOpenQQ
+Assert-PanelView QQ QQ
+$script:stats.qqState='paused'
+Set-TestPhase 'local'
+Assert-PanelView QQ QQ
+if(!$uiQQConnection.IsEnabled -or $uiProactive.IsEnabled -or $uiBiliShare.IsEnabled -or !$uiBiliEnable.IsEnabled){throw 'paused'}
+foreach($qq in 'connecting','retry','badLogin','disconnected','blocked'){
+    $script:stats.qqState=$qq
+    Set-TestPhase 'local'
+    Assert-PanelView QQ QQ
+    if(!$uiQQConnection.IsEnabled -or $uiBiliShare.IsEnabled -or $uiQQVoiceImport.IsEnabled){throw "offline $qq"}
+}
+$uiHomeTab.IsChecked=$true
+Click-PanelButton $uiLocalSearch
+Assert-PanelView Settings Settings
+if(!$uiWebAuto.IsEnabled -or !$uiEngineExa.IsEnabled){throw 'shared search'}
+$uiQQTab.IsChecked=$true
+Assert-PanelView QQ QQ
+$window.Close()
+Write-Output 'qq-navigation-ok'`;
+    const result=spawnSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-STA','-Command',check],
+      {cwd:projectRoot,windowsHide:true,timeout:25000,encoding:'utf8'});
+    assert.equal(result.status,0,result.stderr);
+    assert.match(result.stdout,/qq-navigation-ok/);
   });
 
 test('desktop editor keeps drafts through stale replies, escapes a full Unicode turn clears it on exit and checks private export confirmation',
@@ -297,8 +404,10 @@ foreach($node in ([xml]$markup).SelectNodes('//*[@Name]')){
     if($control){Set-Variable -Name "ui$n" -Value $control}
 }
 function Write-State {}
-function Set-MemoryField($field,$value){$field.Text=$value}
-$dir=Join-Path (Get-Location) 'tests\fixture-only'
+$repo=(Get-Location).Path
+$dir=Join-Path $repo 'tests\fixture-only'
+$localRoot=$dir
+. ([ScriptBlock]::Create([IO.File]::ReadAllText((Resolve-Path 'desktop/memory-editor.ps1').Path)))
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Resolve-Path 'desktop/companions.ps1').Path)))
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Resolve-Path 'desktop/companion-editor.ps1').Path)))
 function Invoke-LocalCompanionCheck($request){return @{models=@()}}
@@ -391,9 +500,10 @@ $script:queuedPreferences=@{}
 $menu=@{captionModels=('${JSON.stringify(captionMenu({protocol:'openai',model:'gpt-6-luna'}))}'|ConvertFrom-Json);voices=@(@{id='iro';name='Iro';language='ja';sha256=('a'*64)})}
 Set-CallChoices $menu
 Flush-Ui
-if($uiCaptionModel.Items.Count -ne 4 -or $uiCaptionModel.SelectedItem.Tag -cne 'auto' -or $uiCaptionModelHint.Text -notmatch 'Luna'){throw 'missing default or hint'}
+if($uiCaptionModel.Items.Count -ne 3 -or $uiCaptionModel.SelectedItem.Tag -cne 'gpt-6-luna' -or
+   $uiCaptionModel.SelectedItem.Content -cne 'API · GPT-6 Luna' -or $uiCaptionModelHint.Text -notmatch 'API'){throw 'missing default or hint'}
 if($script:ttsChoices.ttsJa.Count -ne 1 -or $script:ttsChoices.ttsZh.Count -or $script:worker.StandardInput.ToString()){throw 'mixed voice choices or spontaneous change'}
-$uiCaptionModel.SelectedIndex=2
+$uiCaptionModel.SelectedIndex=1
 Flush-Ui
 $command=ConvertFrom-Json $script:worker.StandardInput.ToString()
 if($command.type -cne 'preference' -or $command.name -cne 'captionModel' -or $command.value -cne 'gpt-6.1-terra'){throw 'wrong preference'}
@@ -404,17 +514,39 @@ if($uiCaptionModel.SelectedItem.Tag -ne $command.value){throw 'pending selection
 Reset-PendingPreferences
 $script:stats.captionModel=$command.value
 Sync-CallOptions
-if($uiCaptionModel.SelectedIndex -ne 2 -or (Get-CallVoiceName 'ttsJa') -ne 'Iro'){throw 'wrong restored translator or voice'}
+if($uiCaptionModel.SelectedIndex -ne 1 -or (Get-CallVoiceName 'ttsJa') -ne 'Iro'){throw 'wrong restored translator or voice'}
 $script:stats.captionModel='auto'
-$menu.captionModels='${JSON.stringify(captionMenu({protocol:'compatible',model:'local'}))}'|ConvertFrom-Json
+$menu.captionModels='${JSON.stringify(captionMenu({callSource:'subscription',chatSource:'subscription'},{catalog:{models:[{id:'sub-lite',label:'Sub Lite'}]}}))}'|ConvertFrom-Json
 Set-CallChoices $menu
 Flush-Ui
-if($uiCaptionModel.SelectedIndex -ne 0 -or $uiCaptionModelHint.Text -ne $menu.captionModels[0].hint -or $uiCaptionModelHint.Text -match 'Luna'){throw 'stale companion'}
+if($uiCaptionModel.SelectedIndex -ne 0 -or $uiCaptionModelHint.Text -ne $menu.captionModels[0].hint -or $uiCaptionModel.SelectedItem.Content -cne '订阅 · GPT-6 Luna' -or
+   $uiCaptionModel.SelectedItem.Tag -cne 'subscription:gpt-6-luna' -or $uiCaptionModelHint.Text -notmatch '订阅额度'){throw 'stale companion'}
 if($script:worker.StandardInput.ToString()){throw 'menu refresh must not send a preference'}
+$script:stats.captionModel='gpt-6.1-terra'
+Sync-CallOptions
+Flush-Ui
+if($uiCaptionModel.SelectedItem.IsEnabled -or $uiCaptionModelHint.Text -notmatch '重新选择'){throw 'silent provider switch'}
+$uiCaptionModel.SelectedIndex=1
+Flush-Ui
+$command=ConvertFrom-Json $script:worker.StandardInput.ToString()
+if($command.name -ne 'captionModel' -or $command.value -cne 'subscription:sub-lite' -or $uiCaptionModel.Items.Count -ne 2){throw 'replacement selection'}
+[void]$script:worker.StandardInput.GetStringBuilder().Clear()
+Reset-PendingPreferences
+$script:stats.captionModel=$command.value
 $script:localAsrCall=$true
 $script:rvcRanges=@{}
 $menu.ranges=@{asrPauseMs=@{min=100;max=5000;unit='毫秒'}}
 $menu.engines=@{asr=$true;qwenAsr=$false}
+Set-CallChoices $menu
+Flush-Ui
+if($uiCaptionSettings.Visibility -ne 'Visible' -or $uiCaptionModel.IsEnabled -or $uiCaptionModel.SelectedItem.Content -cne '通话模型' -or
+   $uiCaptionModelHint.Text -cne '翻译任务由通话模型完成' -or $script:worker.StandardInput.ToString()){throw 'translation not locked'}
+$script:localAsrCall=$false
+Set-CallChoices $menu
+Flush-Ui
+if(!$uiCaptionModel.IsEnabled -or $uiCaptionModel.SelectedItem.Tag -ne 'subscription:sub-lite' -or
+   $script:worker.StandardInput.ToString()){throw 'return to Live lost the previous translator'}
+$script:localAsrCall=$true
 Set-CallChoices $menu
 if($uiAsrModel.Items.Count -ne 2 -or $uiAsrModel.SelectedItem.Tag -ne 'sensevoice' -or
     $uiAsrModel.Items[1].IsEnabled -or $uiAsrModel.Items[1].ToolTip -notmatch '选 4 安装 Qwen3-ASR'){throw 'missing ASR installation state'}

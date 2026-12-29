@@ -179,7 +179,7 @@ async function fixture(t,{preferred,available=()=>true,callDefaults}={}){
     readContext:async()=>({}),provider:async o=>{connections.push(o);return {sdp:'mock',close(){}};},
     speech({language,accelerated}){
       const p=Promise.withResolvers();
-      const worker={language,accelerated,closed:false,ready:p.promise,ok:()=>p.resolve(audio),fail:()=>p.reject(Error('closed')),
+      const worker={language,accelerated,closed:false,ready:p.promise,ok:()=>p.resolve(audio),fail:(error=Error('closed'))=>p.reject(error),
         close(){this.closed=true;}};
       workers.push(worker);return worker;
     }});
@@ -217,6 +217,18 @@ test('a fast language switch cannot revive a retired voice, accept delayed warm 
   assert.equal(connections[0].hybrid.kind,'live-zh');
   assert.equal((await session('live-zh')).status,410);assert.equal((await warm('ja',5)).status,410);
   assert.equal(connections.length,1);
+});
+
+test('a speaker warm-up timeout is reported only for that voice, before starting Live',async t=>{
+  const {workers,warm,session,connections}=await fixture(t,{preferred:'live-zh'});
+  workers[0].fail(Object.assign(Error('private path'),{code:'speech_timeout'}));
+  await tick();
+  const result=await (await warm('zh',1)).json();
+  assert.equal(result.failed,true);
+  assert.equal(result.code,'voice-timeout');
+  assert.deepEqual(await (await session('zh')).json(),{code:'voice-timeout'});
+  assert.equal((await (await warm('ja',2)).json()).code,undefined);
+  assert.equal(connections.length,0);
 });
 
 test('an explicit Chinese invitation preloads only Chinese and still permits native Mandarin playback',async t=>{

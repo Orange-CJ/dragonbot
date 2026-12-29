@@ -184,7 +184,7 @@ test('a pause straddling a 14-second packet boundary is counted once and closes 
 
 async function fixture(t,overrides={}){
   const inputs=[],asked=[],commits=[],workers=[],words=[],control=token();
-  let live=0;
+  let live=0,translations=0;
   const audio={duration:420,fmt:'wav',sound:'YQ=='};
   const instance=createCalls({subscription:true,localAsr:true,desktopPort:0,provider:()=>{live++;throw Error('no Live');},
     available:l=>l==='ja',canRecognize:()=>true,readContext:()=>({notes:[],turns:[]}),
@@ -196,8 +196,9 @@ async function fixture(t,overrides={}){
     },
     speech:()=>({ready:Promise.resolve(audio),speak:async()=>audio,close(){}}),
     delegate:async opts=>{asked.push(opts);return {out:'好啊，去海边吧。',ja:'いいよ、海に行こう。',tone:'warm'};},
+    translate:async()=>{translations++;},
     describe:async()=> '有一枚贝壳。',onCommit:turns=>commits.push(turns),...overrides});
-  t.after(()=>{instance.stop();assert.equal(live,0);});
+  t.after(()=>{instance.stop();assert.equal(live,0);assert.equal(translations,0,'local ASR replies already include subtitles');});
   const {origin,hash}=new URL(await instance.invite({desktop:true,video:false}));
   const post=(path,values={})=>fetch(origin+'/api/'+path,{method:'POST',headers:{origin,'Content-Type':'application/json'},
     body:JSON.stringify({control,...values}),signal:AbortSignal.timeout(4800)});
@@ -429,6 +430,37 @@ test('local ASR keeps one caption through a cancelled draft, fresh deltas and on
   assert.equal(c.heard,second);
   await f.play();f.instance.stop();
   assert.deepEqual(f.commits[0].map(r=>r.user),[first+second,second]);
+});
+test('subscription timeout after a subtitle never reaches TTS and a synthesis failure stays distinct',async t=>{
+  const failures=['timeout','connection'];
+  const audio={duration:320,fmt:'wav',sound:'YQ=='};
+  let renders=0;
+  const f=await fixture(t,{
+    delegate:async()=>{
+      if(failures.length)throw Object.assign(Error('private proxy address'),{subscription:failures.shift()});
+      return {out:'听得见。',ja:'聞こえるよ。',tone:'warm'};
+    },
+    speech:()=>({ready:Promise.resolve(audio),close(){},async speak(){
+      if(++renders===1)throw Error('private voice path');
+      return audio;
+    }})
+  });
+  await f.start(false);await f.play();
+  for(const [i,kind] of ['subscription-timeout','subscription-connection','voice'].entries()){
+    const question=['你在听吗？','现在能听到吗？','再试一次。'][i];
+    f.words.push(question);
+    assert(await f.hear(i+1));
+    assert.equal((await f.next('listening')).heard,question);
+    const result=await f.next('error');
+    assert.equal(result.kind,kind);
+    assert.equal(renders,kind==='voice'?1:0);
+    assert.doesNotMatch(JSON.stringify(result),/private/);
+  }
+  f.words.push('那这次呢？');
+  assert(await f.hear(4));
+  assert.equal((await f.play()).zh,'听得见。');
+  f.instance.stop();
+  assert.deepEqual(f.commits,[]);
 });
 test('local model failures stay distinct from speech recognition failures',async t=>{
   const issues=[401,402,403,404,429];

@@ -55,9 +55,13 @@ function Use-Fixture($folder){
 }
 `;
 
-function runDesktop(t,checks){
+function fixtureRoot(t){
   const root=mkdtempSync(join(tmpdir(),'whale-preset-'));
   t.after(()=>rmSync(root,{recursive:true,force:true,maxRetries:3}));
+  return root;
+}
+function runDesktop(t,checks){
+  const root=fixtureRoot(t);
   const {SystemRoot}=process.env;
   const run=spawnSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',harness+checks],{
     cwd:root,env:{SystemRoot,windir:SystemRoot,TEMP:root,TMP:root,LOCALAPPDATA:root,APPDATA:root,TEST_REPO:projectRoot},
@@ -73,6 +77,8 @@ Read-CompanionBook
 if($script:bookFault -or $script:book.Count -ne 2 -or $script:book[0].id -cne 'astra'){throw 'first launch'}
 if(![IO.File]::Exists($script:bookFile)){throw 'defaults were not persisted'}
 $whale=$script:book[1]
+if($whale.preset -cne 'whale' -or $whale.personality -cne '' -or $whale.voiceStyle -cne '' -or
+   !$whale.PSObject.Properties['promptVersion']){throw 'new whale should follow the prompt files'}
 if($whale.openaiKey -or $whale.deepseekKey -or $whale.customKey){throw 'preset credentials'}
 if((New-WhaleCompanionRecord).id -ceq $whale.id){throw 'reused profile id'}
 if((Get-CompanionLoginPath $whale.id) -cne (Join-Path $dir ('companions\'+$whale.id+'\qq.dpapi'))){throw 'shared QQ login'}
@@ -121,13 +127,15 @@ test('Windows seeds the whale once and preserves edited, legacy and unreadable p
   {skip:process.platform!=='win32'},t=>{
     const {root,stdout}=runDesktop(t,desktop);
     const raw=JSON.parse(stdout);
-    for(const key of ['openaiKey','customKey','deepseekKey','login','greeting','preset'])assert(!Object.hasOwn(raw,key));
+    for(const key of ['openaiKey','customKey','deepseekKey','login','greeting','preset','promptVersion'])assert(!Object.hasOwn(raw,key));
+    assert.equal(raw.promptPreset,'whale');
     const p=parseCompanion(raw);
     assert.match(p.id,/^[a-f0-9]{32}$/);
     assert.equal(profileDir(root,p.id),join(root,'companions',p.id));
     assert.equal(p.name,'大肥鱼');
-    assert.equal(p.personality,personality);
-    assert.equal(p.voiceStyle,voiceStyle);
+    assert.equal(p.promptPreset,'whale');
+    assert.equal(p.personality,'');
+    assert.equal(p.voiceStyle,'');
     assert.equal(p.avatar,'whale');
     assert.equal(p.localAsr,true);
     assert.deepEqual([p.chatSource,p.callSource,p.auxSource],Array(3).fill('deepseek'));
@@ -194,36 +202,133 @@ test('Windows updates only unedited whale prompts on load without rewriting stor
     runDesktop(t,String.raw`
 Use-Fixture 'previous-whale'
 $astra=New-CompanionRecord 'astra' 'Astra'
-$whale=New-WhaleCompanionRecord
-$beforeChat=$whale.personality.Replace('台词要自然到能直接发出去或念出来。别把括号动作、内心旁白或表情指令写进台词里。','只说能直接发出去或念出来的话，省去括号动作、内心旁白和表情指令。')
-$beforeVoice=$whale.voiceStyle.Replace('笑意、犹豫和心虚都藏在语气和停顿里，台词里不用描述自己的表情和动作。','只念对白，动作和表情交给形象去做。')
-if($beforeChat -ceq $whale.personality -or $beforeVoice -ceq $whale.voiceStyle){throw 'missing legacy text'}
+$chat=[IO.File]::ReadAllText((Join-Path $repo 'prompts\大肥鱼.md')).Trim()
+$voice=[IO.File]::ReadAllText((Join-Path $repo 'prompts\大肥鱼语音.md')).Trim()
+$beforeChat=$chat.Replace('台词要自然到能直接发出去或念出来。别把括号动作、内心旁白或表情指令写进台词里。','只说能直接发出去或念出来的话，省去括号动作、内心旁白和表情指令。')
+$beforeVoice=$voice.Replace('笑意、犹豫和心虚都藏在语气和停顿里，台词里不用描述自己的表情和动作。','只念对白，动作和表情交给形象去做。')
+if($beforeChat -ceq $chat -or $beforeVoice -ceq $voice){throw 'missing legacy text'}
 $legacy=New-WhaleCompanionRecord
 $legacy.PSObject.Properties.Remove('preset')
 $legacy.personality=$beforeChat -replace '\r?\n',[Environment]::NewLine
 $legacy.voiceStyle=$beforeVoice
+$shipped=New-WhaleCompanionRecord
+$shipped.name='小蓝'
+$shipped.avatar='off'
+$shipped.personality=$chat
+$shipped.voiceStyle=$voice
 $edited=New-WhaleCompanionRecord
 $edited.personality=$beforeChat+' 叫我船长。'
 $edited.voiceStyle=$beforeVoice
+$spoken=New-WhaleCompanionRecord
+$spoken.personality=$chat
+$spoken.voiceStyle=$voice+' 放慢一点。'
 $other=New-CompanionRecord ('f'*32) '另一位伙伴'
+$other.avatar='whale'
 $other.personality=$beforeChat
 $other.voiceStyle=$beforeVoice
-Save-CompanionBook @($astra,$legacy,$edited,$other)
+foreach($entry in $legacy,$shipped,$edited,$spoken,$other){$entry.PSObject.Properties.Remove('promptVersion')}
+$pinned=New-WhaleCompanionRecord
+$pinned.personality=$chat
+$pinned.voiceStyle=$voice
+Save-CompanionBook @($astra,$legacy,$shipped,$edited,$spoken,$other,$pinned)
 $disk=[Convert]::ToBase64String([IO.File]::ReadAllBytes($script:bookFile))
 Read-CompanionBook
-if($script:bookFault -or $script:book.Count -ne 4){throw 'cannot read previous profiles'}
-$current=Get-CompanionPublicSettings (Get-Companion $legacy.id)
-if($current.personality -cne $whale.personality -or $current.voiceStyle -cne $whale.voiceStyle){throw 'old prompt sent to worker'}
+if($script:bookFault -or $script:book.Count -ne 7){throw 'cannot read previous profiles'}
+foreach($entry in $legacy,$shipped){
+    $loaded=Get-Companion $entry.id
+    $current=Get-CompanionPublicSettings $loaded
+    if(!$loaded.promptVersion -or $current.promptPreset -cne 'whale' -or $current.personality -cne '' -or
+       $current.voiceStyle -cne ''){throw 'shipped prompts did not migrate to file defaults'}
+}
 $saved=Get-Companion $edited.id
-if($saved.personality -cne $edited.personality -or $saved.voiceStyle -cne $whale.voiceStyle){throw 'custom chat was lost'}
+if($saved.personality -cne $edited.personality -or $saved.voiceStyle -cne ''){throw 'custom chat was lost'}
+$saved=Get-Companion $spoken.id
+if($saved.personality -cne '' -or $saved.voiceStyle -cne $spoken.voiceStyle){throw 'custom voice was lost'}
+$saved=Get-Companion $pinned.id
+if($saved.personality -cne $chat -or $saved.voiceStyle -cne $voice){throw 'explicit copies were migrated again'}
 $untouched=Get-Companion $other.id
-if($untouched.personality -cne $beforeChat -or $untouched.voiceStyle -cne $beforeVoice){throw 'another preset changed'}
+if($untouched.personality -cne $beforeChat -or $untouched.voiceStyle -cne $beforeVoice -or
+   (Get-CompanionPublicSettings $untouched).promptPreset){throw 'avatar changed another profile'}
 if($disk -cne [Convert]::ToBase64String([IO.File]::ReadAllBytes($script:bookFile))){throw 'read rewrote vault'}
+# A partial installation must retain the embedded copy for any missing file.
+$repo=Join-Path $dir 'incomplete'
+[void][IO.Directory]::CreateDirectory((Join-Path $repo 'prompts'))
+[IO.File]::WriteAllText((Join-Path $repo 'prompts\大肥鱼.md'),$chat)
+Read-CompanionBook
+$partial=Get-Companion $shipped.id
+if($script:bookFault -or $partial.personality -cne '' -or $partial.voiceStyle -cne $voice){throw 'lost missing template'}
 `);
   });
 
+// Workers load one profile for their lifetime. Change the personal files
+// between calls in that same worker, keeping both presets in the same folder.
+function promptSnapshots(t,profile){
+  const root=fixtureRoot(t);
+  const probe=String.raw`
+    import {mkdirSync,writeFileSync,unlinkSync} from 'node:fs';
+    import {join} from 'node:path';
+    import {installCompanion} from './src/companion.mjs';
+    import {persona,introduction} from './src/chat/persona.mjs';
+    import {voicePersona} from './src/calls/voice-settings.mjs';
+    const dir=join(process.env.ASTRA_QQ_LOCAL,'prompts');
+    mkdirSync(dir);
+    installCompanion(JSON.parse(process.argv[1]));
+    const read=()=>({chat:persona(),voice:voicePersona(),intro:introduction()});
+    const file=name=>join(dir,name+'.md');
+    const presets=[['人格设定','语音人格','银龙'],['大肥鱼','大肥鱼语音','鲸鱼']];
+    const original=read();
+    for(const [chat,,label] of presets)writeFileSync(file(chat),'## 自我介绍\n'+label+'个人版');
+    const chatOnly=read();
+    for(const [,voice,label] of presets)writeFileSync(file(voice),label+'语气');
+    const both=read();
+    for(const [chat,voice,label] of presets){
+      writeFileSync(file(chat),'## 自我介绍\n'+label+'新版');
+      unlinkSync(file(voice));
+    }
+    console.log(JSON.stringify([original,chatOnly,both,read()]));
+  `;
+  const run=spawnSync(process.execPath,['--input-type=module','-e',probe,JSON.stringify(profile)],{
+    cwd:projectRoot,env:{SystemRoot:process.env.SystemRoot,LOCALAPPDATA:root,ASTRA_QQ_LOCAL:root},
+    encoding:'utf8',windowsHide:true,timeout:10000
+  });
+  assert.equal(run.status,0,run.error?.message||run.stderr);
+  return JSON.parse(run.stdout);
+}
+
+test('both presets follow their own chat and voice files independently of one-field overrides',t=>{
+  const whale={id:'a'.repeat(32),name:'小蓝',avatar:'off',promptPreset:'whale'};
+  for(const [profile,label,chat,voice] of [[whale,'鲸鱼',personality,voiceStyle],
+    [{avatar:'whale'},'银龙',sheet('人格设定'),sheet('语音人格')]]){
+    const [original,chatOnly,both,revised]=promptSnapshots(t,profile);
+    assert.ok(original.chat.includes(chat));
+    assert.equal(original.voice,voice);
+    assert.ok(chatOnly.chat.includes(label+'个人版'));
+    assert.deepEqual([chatOnly.intro,chatOnly.voice],[label+'个人版',voice]);
+    assert.deepEqual(both,{...chatOnly,voice:label+'语气'});
+    assert.deepEqual([revised.intro,revised.voice],[label+'新版',voice]);
+    const [initial,,custom]=promptSnapshots(t,{...profile,personality:'## 自我介绍\n自己写的介绍'});
+    assert.equal(initial.voice,voice);
+    assert.deepEqual([custom.intro,custom.voice],['自己写的介绍',label+'语气']);
+    const [,,spoken]=promptSnapshots(t,{...profile,voiceStyle:'小声说'});
+    assert.deepEqual([spoken.intro,spoken.voice],[label+'个人版','小声说']);
+  }
+});
+
+test('a matching name or avatar cannot select preset files for other companions',t=>{
+  for(const profile of [{id:'c'.repeat(32),name:'大肥鱼',avatar:'whale'},{id:'astra',name:'小满'}]){
+    const [original,...changed]=promptSnapshots(t,profile);
+    for(const snapshot of changed)assert.deepEqual(snapshot,original);
+    assert.doesNotMatch(original.chat+original.voice,/鲸鲸|银龙/);
+  }
+});
+
 test('the whale has its own chat, voice and local QQ introduction',async t=>{
-  const preset={id:'b'.repeat(32),name:'大肥鱼',personality,voiceStyle,avatar:'whale',chatSource:'deepseek',callSource:'deepseek',auxSource:'deepseek'};
+  // The provider checks its proxy settings before calling the mocked fetch.
+  const before=process.env.LOCALAPPDATA;
+  process.env.LOCALAPPDATA=fixtureRoot(t);
+  t.after(()=>{if(before===undefined)delete process.env.LOCALAPPDATA;else process.env.LOCALAPPDATA=before;});
+  const preset={id:'b'.repeat(32),name:'大肥鱼',promptPreset:'whale',personality,voiceStyle,avatar:'whale',
+    chatSource:'deepseek',callSource:'deepseek',auxSource:'deepseek'};
   assert.throws(()=>parseCompanion({...preset,avatar:'../whale'}));
   assert.equal(installCompanion(preset).legacy,false);
   assert.ok(persona().includes(personality));

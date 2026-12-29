@@ -52,11 +52,12 @@ export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaul
   const ready=new Promise((r,j)=>{resolve=r;reject=j;});
   ready.catch(()=>{});
   const lines=createInterface({input:child.stdout,terminal:false});
-  function close(){
+  const expired=()=>close('timeout');
+  function close(reason){
     if(closed)return;
     closed=true;clearTimeout(limit);
     signal?.removeEventListener('abort',close);
-    const err=new Error('speech closed');
+    const err=reason==='timeout'?Object.assign(new Error('speech timeout'),{code:'speech_timeout'}):new Error('speech closed');
     reject(err);pending?.reject(err);queued?.reject(err);pending=queued=null;
     lines.close();child.stdin.end();
     if(child.exitCode==null)try{child.kill();}catch{}
@@ -65,7 +66,7 @@ export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaul
     if(closed||pending||!warmed||!queued)return;
     const item=pending=queued;queued=null;
     if(item.signal?.aborted){pending=null;item.reject(new Error('cancelled'));return;}
-    limit=setTimeout(close,model==='breeze'&&!fast?55000:20000);limit.unref();
+    limit=setTimeout(expired,model==='breeze'&&!fast?55000:20000);limit.unref();
     child.stdin.write(JSON.stringify({id:item.id,text:item.text,tone:item.tone})+'\n');
   }
   child.once('error',close);child.once('exit',close);
@@ -85,7 +86,7 @@ export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaul
   // Only the private child pipe carries the reference transcript. It is
   // neither a process argument nor a turn to be spoken.
   if(model==='breeze')child.stdin.write(JSON.stringify({refText:reference.refText})+'\n');
-  limit=setTimeout(close,75000);limit.unref();
+  limit=setTimeout(expired,75000);limit.unref();
   signal?.addEventListener('abort',close,{once:true});
   return {model,ready,close,get closed(){return closed;},speak(text,tone,signal){
     if(closed||signal?.aborted)return Promise.reject(new Error('cancelled'));

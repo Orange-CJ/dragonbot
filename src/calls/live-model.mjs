@@ -1,5 +1,5 @@
 import {companion} from '../companion.mjs';
-import WebSocket from 'ws';
+import {apiRoute,networkError,networkFailure} from '../subscription/network.mjs';
 import {randomUUID} from 'node:crypto';
 import {setTimeout as wait} from 'node:timers/promises';
 import {persona} from '../chat/persona.mjs';
@@ -203,7 +203,7 @@ async function rejectedField(response){
     /too (?:many|long|large)|max(?:imum)?[_ ](?:length|tokens|items)|exceed|token[_ ]limit|context_length|too_many_input/i.test(reason)?'history':false;
 }
 
-export async function connectLive({key,sdp,context,signal,delegate,onClosed,remember=false,hybrid=null,getConversion,nativeSubtitles,fetcher=fetch,Socket=WebSocket,topicQuietMs=6000,topicIdeas=false,avatarMode,customAvatar=false,reactions=false,specials=[],cueRules}){
+export async function connectLive({key,sdp,context,signal,delegate,onClosed,remember=false,hybrid=null,getConversion,nativeSubtitles,fetcher,Socket,topicQuietMs=6000,topicIdeas=false,avatarMode,customAvatar=false,reactions=false,specials=[],cueRules}){
   if(!key||signal.aborted)throw new Error('unavailable');
   const direct=hybrid?.kind==='live-ja'||hybrid?.kind==='live-zh';
   const headers={Authorization:'Bearer '+key};
@@ -213,7 +213,12 @@ export async function connectLive({key,sdp,context,signal,delegate,onClosed,reme
   const deadline=AbortSignal.any([signal,AbortSignal.timeout(18000)]);
   const rules=reactions&&avatarMode?cueRules:undefined;
   const triggers=reactions?expressionTriggers(listenOnly,avatarMode==='full'?specials:[],rules):undefined;
-  const create=enabled=>fetcher('https://api.openai.com/v1/live/sessions',{
+  // Freeze the session route for its POST, sideband and reconnects. A save
+  // during the call must not send the same session through another proxy.
+  const url='https://api.openai.com/v1/live/sessions';
+  const route=fetcher&&Socket?null:await apiRoute('api',url);
+  const open=Socket?(target,opts)=>new Socket(target,opts):route.socket;
+  const create=enabled=>(fetcher??route.fetch)(url,{
     method:'POST',redirect:'error',headers:{...headers,'Content-Type':'application/json'},
     body:JSON.stringify({session:enabled?{...config,triggers}:config,transport:{type:'webrtc',sdp}}),
     signal:deadline
@@ -243,23 +248,26 @@ export async function connectLive({key,sdp,context,signal,delegate,onClosed,reme
   // The attached socket receives the same decisions as the face over
   // WebRTC. Reuse just the configured output choices, never add a trigger.
   const outputChoices=enabled&&hybrid?.decision?cueIds(triggers)['session.output_transcript.delta']:undefined;
-  const endpoint='wss://api.openai.com/v1/live/sessions/'+encodeURIComponent(session.id)+'/attach';
+  const endpoint=url.replace(/^https:/,'wss:')+'/'+encodeURIComponent(session.id)+'/attach';
   const ledger=transcriptLedger({remember:remember&&!hybrid}),jobs=new Set();
   let ws,done=false,closing=false,closeTimeout,closingSent=false,attempts=0,jobRunning=false;
   let lastSpoken=-Infinity,delegatedThrough=-Infinity;
-  let resolveReady,rejectReady;
+  let resolveReady,rejectReady,connected=false;
   const ready=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});
   const alive=()=>!done&&!closing&&!signal.aborted;
-  function finish(graceful){
+  function finish(graceful,error){
     if(done)return;
     done=true;
     signal.removeEventListener('abort',close);
     clearTimeout(closeTimeout);
-    rejectReady(new Error('live closed'));
+    clearTimeout(setupTimer);
+    rejectReady(error??networkError());
     const turns=graceful&&remember?(hybrid?hybrid.resume():ledger.resume()):[];
     ledger.clear();
     if(ws?.readyState===1)ws.close();else ws?.terminate();
-    onClosed({graceful,turns});
+    // Before pickup, the HTTP session handler needs to report the failure
+    // before it shuts down the local server.
+    if(connected)onClosed({graceful,turns});
   }
   function send(event){
     if(ws?.readyState!==1||done)return false;
@@ -302,12 +310,17 @@ export async function connectLive({key,sdp,context,signal,delegate,onClosed,reme
   function attach(){
     attempts++;
     closingSent=false;
-    const socket=ws=new Socket(endpoint,{headers,handshakeTimeout:8000,followRedirects:false,
+    const socket=ws=open(endpoint,{headers,handshakeTimeout:8000,followRedirects:false,
       maxPayload:2*1024*1024,perMessageDeflate:false});
-    socket.on('error',()=>{});
+    let failure;
+    socket.on('error',error=>{
+      const status=/^Unexpected server response: (401|403|429)$/.exec(error.message);
+      failure=status?Object.assign(Error('live access'),{http:Number(status[1])}):networkError(networkFailure(error));
+    });
     socket.once('open',()=>{
       if(done)return socket.terminate();
-      if(closing||signal.aborted)close();else resolveReady();
+      if(closing||signal.aborted)close();
+      else{clearTimeout(setupTimer);connected=true;resolveReady();}
     });
     socket.on('message',bytes=>{
       if(done||ws!==socket)return;
@@ -355,13 +368,16 @@ export async function connectLive({key,sdp,context,signal,delegate,onClosed,reme
     });
     socket.once('close',()=>{
       if(done||ws!==socket)return;
-      if(attempts<3){
+      if(!closing&&attempts<3&&!failure?.http){
         try{attach();}catch{finish(false);}
-      }else finish(false);
+      }else finish(false,failure);
     });
   }
+  // The page stops waiting after 30.5 s. The POST already has its own
+  // 18 s deadline, so retries must share one handshake budget.
+  const setupTimer=setTimeout(()=>finish(false,networkError('timeout')),8500);
   signal.addEventListener('abort',close,{once:true});
-  attach();
+  try{attach();}catch(error){finish(false,networkError(networkFailure(error)));}
   if(signal.aborted)close();
   await ready;
   if(!alive())throw new Error('cancelled');

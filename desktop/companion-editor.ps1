@@ -388,9 +388,12 @@ function Complete-CompanionLookup {
         if(!$job -or (!$job.task.IsCompleted -and [datetime]::UtcNow -lt $job.until)){continue}
         try{
             if($job.owner -ne $script:profilePanel -or $route -notin $script:routes.Values){continue}
-            if(!$job.task.IsCompleted -or !$job.task.Result){throw 'timeout'}
+            if(!$job.task.IsCompleted){$catalog.problem='请求超时，请检查网络代理';continue}
+            if(!$job.task.Result){throw 'helper'}
             $result=$job.task.Result|ConvertFrom-Json
             if($result.error -eq 'auth'){$catalog.problem='密钥或权限有误';continue}
+            if($result.error -eq 'timeout' -or $result.reason -eq 'timeout'){$catalog.problem='请求超时，请检查网络代理';continue}
+            if($result.error -eq 'connection' -or $result.reason -eq 'connection'){$catalog.problem='连接失败，请检查网络代理';continue}
             if($route -in @('subscription','deepseek')){
                 if($route -eq 'subscription' -and (!$result.ok -or !$result.models)){
                     $catalog.problem=switch($result.reason){
@@ -492,13 +495,41 @@ function Set-CompanionSection([bool]$api){
     if($api){Request-CompanionModels $true}
     else{Stop-CompanionLookup;Close-ModelChoices}
 }
+# An untouched file preview must stay an empty override. Compare with the text
+# shown on open, not with a file the user may have edited in the meantime.
+function Get-CompanionOverride($box){
+    $text=(Get-MemoryDraft $box.Text).Trim()
+    if([string]::Equals($text,$box.Tag)){return ''}
+    return $text
+}
+function Sync-CompanionPromptFile($box,[string]$file){
+    if(!$file){
+        if($null -ne $box.Tag -and !(Get-CompanionOverride $box)){Set-MemoryField $box ''}
+        $box.Tag=$null
+        return
+    }
+    if($null -ne $box.Tag -or $box.Text){return}
+    try{$text=Read-CompanionPrompt $file}catch{return}
+    $box.Tag=(Get-MemoryDraft $text).Trim()
+    Set-MemoryField $box $text
+}
+function Update-CompanionPromptFiles {
+    $before=$script:profileSync
+    try{
+        $script:profileSync=$true
+        $files=Get-CompanionPromptFiles $script:profileDraft $uiCompanionName.Text.Trim()
+        $uiCompanionFile.Tag=$files.personality
+        $uiCompanionVoiceFile.Tag=$files.voiceStyle
+        Sync-CompanionPromptFile $uiCompanionPersona $files.personality
+        Sync-CompanionPromptFile $uiCompanionVoiceStyle $files.voiceStyle
+    }finally{$script:profileSync=$before}
+}
 function Update-ProfileHints {
     $entry=$script:profileDraft
     if(!$entry){return}
     $who=$uiCompanionName.Text.Trim()
     $uiCompanionEditTarget.Text=if(!$who){'新伙伴'}elseif($script:profileNew){'新建 · '+$who}else{$who}
     $uiCompanionEditTarget.ToolTip=$uiCompanionEditTarget.Text
-    $default=$entry.id -eq 'astra' -and $uiCompanionName.Text -ceq 'Astra'
     $uiCompanionGreetingTip.Text=Get-DefaultCompanionGreeting $entry $who
     $uiCompanionGreetingTip.Visibility=if($uiCompanionGreeting.Text){'Collapsed'}else{'Visible'}
     $uiCompanionChatTip.Text='填写模型 ID'
@@ -511,11 +542,13 @@ function Update-ProfileHints {
         $field.box.ToolTip=$field.box.Text
         $field.choice.ToolTip=$field.choice.SelectedItem.Hint
     }
-    $hint=if(!(Test-LiveModel)){
+    $live=Test-LiveModel
+    $hint=if(!$live){
         '通话用本地识别和配音，通话模型负责回复，辅助模型负责看图、表情动作和通话整理。'
     }elseif($script:routes.voice -eq 'subscription'){
-        'GPT-Live 订阅实时回答，辅助模型负责看图、表情动作、翻译、委托和通话整理。'
-    }else{'GPT-Live 直接听和看，辅助模型负责翻译、委托和通话整理。'}
+        'GPT-Live 订阅实时回答，辅助模型负责看图、表情动作、委托和通话整理。'
+    }else{'GPT-Live 直接听和看，辅助模型负责委托和通话整理。'}
+    if($live){$hint+=' 翻译模型可在「通话设置」中选择。'}
     if(($script:routes.chat -eq 'deepseek' -and (Get-RoleModel chat) -eq 'deepseek-v4-pro') -or
        ($script:routes.aux -eq 'deepseek' -and (Get-RoleModel aux) -eq 'deepseek-v4-pro')){
         $hint+=' 图片交给 DeepSeek 时使用 Flash。'
@@ -525,10 +558,10 @@ function Update-ProfileHints {
     }
     $uiCompanionRoleHint.Text=$hint
     Update-ModelBudget
-    $uiCompanionFile.Visibility=if($entry.id -eq 'astra'){'Visible'}else{'Collapsed'}
+    $uiCompanionFile.Visibility=if($uiCompanionFile.Tag){'Visible'}else{'Collapsed'}
     $uiCompanionVoiceFile.Visibility=$uiCompanionFile.Visibility
-    $uiCompanionPersonaTip.Text=if($default){'留空时使用原来的「人格设定.md」。在这里输入可以单独覆盖，不会改动原文件。'}else{'写下她的身份、性格和说话习惯。留空时使用通用的伙伴设定。'}
-    $uiCompanionVoiceTip.Text=if($default -and !$uiCompanionPersona.Text.Trim()){'留空时沿用「语音人格.md」。'}else{'留空时沿用聊天人格。可补充语速和说话习惯。'}
+    $uiCompanionPersonaTip.Text=if($uiCompanionFile.Tag){"留空时使用「$($uiCompanionFile.Tag)」。"}else{'写下她的身份、性格和说话习惯。留空时使用通用的伙伴设定。'}
+    $uiCompanionVoiceTip.Text=if($uiCompanionVoiceFile.Tag){"留空时使用「$($uiCompanionVoiceFile.Tag)」。"}else{'留空时沿用聊天人格。可补充语速和说话习惯。'}
     $uiCompanionPersonaTip.Visibility=if($uiCompanionPersona.Text){'Collapsed'}else{'Visible'}
     $uiCompanionVoiceTip.Visibility=if($uiCompanionVoiceStyle.Text){'Collapsed'}else{'Visible'}
     $uiCompanionEndpointTip.Visibility=if($uiCompanionEndpoint.Text){'Collapsed'}else{'Visible'}
@@ -559,8 +592,8 @@ function Test-GreetingOnlyEdit {
         $uiCompanionGreeting.Text -cne $draft.greeting -and
         $uiCompanionName.Text -ceq $draft.name -and $uiCompanionEnabled.IsChecked -eq $draft.enabled -and
         [string]$uiCompanionAvatar.SelectedValue -ceq $draft.avatar -and
-        (Get-MemoryDraft $uiCompanionPersona.Text) -ceq (Get-MemoryDraft $draft.personality) -and
-        (Get-MemoryDraft $uiCompanionVoiceStyle.Text) -ceq (Get-MemoryDraft $draft.voiceStyle))
+        (Get-CompanionOverride $uiCompanionPersona) -ceq (Get-MemoryDraft $draft.personality).Trim() -and
+        (Get-CompanionOverride $uiCompanionVoiceStyle) -ceq (Get-MemoryDraft $draft.voiceStyle).Trim())
 }
 function Set-CompanionDirty([bool]$routeChanged=$false){
     if($script:profileSync -or !$script:profileDraft){return}
@@ -570,7 +603,7 @@ function Set-CompanionDirty([bool]$routeChanged=$false){
         Write-State $script:state
     }
     Update-ProfileHints
-    if($script:profileNew){Set-CompanionMessage '保存后即可使用。想在 QQ 私聊，稍后在「概览」绑定。'}
+    if($script:profileNew){Set-CompanionMessage '保存后即可使用。想在 QQ 私聊，稍后到「QQ」页绑定。'}
     elseif(Test-GreetingOnlyEdit){Set-CompanionMessage '问候语只在面板上显示。清空后保存可恢复默认。'}
     else{Set-CompanionMessage '保存后只重启这位伙伴，其他伙伴继续运行。'}
 }
@@ -580,6 +613,7 @@ function Clear-CompanionEditor {
         Stop-CompanionLookup
         $script:profilePanel=''
         $script:profileDraft=$null
+        $uiCompanionPersona.Tag=$uiCompanionVoiceStyle.Tag=$null
         $script:profileDirty=$false
         $script:profileNew=$false
         $script:routeDrafts=@{};$script:routes=@{};$script:catalogs=@{}
@@ -621,8 +655,10 @@ function Open-CompanionEditor([string]$id,[bool]$api=$false,[bool]$whale=$false)
         $uiCompanionCustomProtocol.SelectedValue=$entry.customProtocol
         Set-MemoryField $uiCompanionName $entry.name
         Set-MemoryField $uiCompanionGreeting $entry.greeting
+        $uiCompanionPersona.Tag=$uiCompanionVoiceStyle.Tag=$null
         Set-MemoryField $uiCompanionPersona $entry.personality
         Set-MemoryField $uiCompanionVoiceStyle $entry.voiceStyle
+        Update-CompanionPromptFiles
         Set-MemoryField $uiCompanionEndpoint $entry.endpoint
         foreach($role in 'chat','voice','aux'){
             $route=if($services[$role] -eq 'api'){'openai'}else{$services[$role]}
@@ -764,8 +800,8 @@ function Save-CompanionEditor {
     $next.name=$name
     $next.enabled=[bool]$uiCompanionEnabled.IsChecked
     $next.avatar=[string]$uiCompanionAvatar.SelectedValue
-    $next.personality=(Get-MemoryDraft $uiCompanionPersona.Text).Trim()
-    $next.voiceStyle=(Get-MemoryDraft $uiCompanionVoiceStyle.Text).Trim()
+    $next.personality=Get-CompanionOverride $uiCompanionPersona
+    $next.voiceStyle=Get-CompanionOverride $uiCompanionVoiceStyle
     if(($script:routeDirty -or $script:profileNew -or ($next.enabled -and !$was.enabled)) -and !(Save-RouteSettings $next)){return}
     try{
         $test=Invoke-LocalCompanionCheck @{action='validate';profile=(Get-CompanionPublicSettings $next)}
@@ -787,17 +823,6 @@ function Save-CompanionEditor {
     Show-Feedback '伙伴配置已在本机加密保存。'
 }
 
-function Open-ActivePersona([bool]$voice){
-    $entry=Get-Companion
-    if($entry.id -eq 'astra' -and $entry.name -ceq 'Astra' -and !$entry.personality -and (!$voice -or !$entry.voiceStyle)){
-        if($voice){Open-AstraDocument '语音人格.md'}else{Open-AstraDocument '人格设定.md'}
-    }else{
-        Show-View 'Companions'
-        if($script:tab -eq 'Companions'){
-            if($voice){[void]$uiCompanionVoiceStyle.Focus()}else{[void]$uiCompanionPersona.Focus()}
-        }
-    }
-}
 $uiSetupCompanion.Add_Click({
     Show-View 'Companions'
     if($script:tab -eq 'Companions'){
@@ -833,8 +858,8 @@ $uiCompanionCancel.Add_Click({
 })
 $uiCompanionUse.Add_Click({if(!$script:profileNew){Show-CompanionPanel $script:profilePanel}})
 $uiCompanionSave.Add_Click({Save-CompanionEditor})
-$uiCompanionFile.Add_Click({Open-AstraDocument '人格设定.md'})
-$uiCompanionVoiceFile.Add_Click({Open-AstraDocument '语音人格.md'})
+$uiCompanionFile.Add_Click({Open-AstraDocument $uiCompanionFile.Tag})
+$uiCompanionVoiceFile.Add_Click({Open-AstraDocument $uiCompanionVoiceFile.Tag})
 $uiCompanionReloadAvatar.Add_Click({Update-CompanionAvatars ([string]$uiCompanionAvatar.SelectedValue)})
 $uiCompanionAvatar.Add_SelectionChanged({Set-CompanionDirty})
 function Change-RoleProvider($sender){
@@ -884,7 +909,11 @@ $uiCompanionEndpoint.Add_TextChanged({
     Set-CompanionDirty $true
 })
 foreach($field in @($uiCompanionName,$uiCompanionGreeting,$uiCompanionPersona,$uiCompanionVoiceStyle)){
-    $field.Add_TextChanged({Set-CompanionDirty})
+    $field.Add_TextChanged({
+        if($script:profileSync){return}
+        if($this -eq $uiCompanionName -and $script:profileDraft.id -ceq 'astra'){Update-CompanionPromptFiles}
+        Set-CompanionDirty
+    })
 }
 $uiCompanionWindow.Add_TextChanged({Set-CompanionDirty $true})
 function Update-CatalogCredential($sender){

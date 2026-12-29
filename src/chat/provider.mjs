@@ -3,6 +3,7 @@ import {roughText} from '../memory/context.mjs';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {subscriptionText} from '../subscription/text.mjs';
 import {subscriptionBudget} from '../subscription/options.mjs';
+import {apiFetch} from '../subscription/network.mjs';
 
 function headers(secret){
   if(secret&&(typeof secret!=='string'||!/^[\x21-\x7e]{1,4096}$/.test(secret)))throw Error('credential');
@@ -88,8 +89,10 @@ function localCount(payload){
 }
 // A provider is chosen for each job before building any HTTP headers. A
 // concurrent chat request must never inherit the call's model or credentials.
-function roleFor(profile,payload){
+function roleFor(profile,payload,translator){
   const name=payload.text?.format?.name;
+  if(name==='live_caption'&&translator&&!profile.localAsr)
+    return {role:'caption',source:translator.source,model:translator.model,effort:translator.effort};
   if(profile.localAsr&&name==='astra_phone_reply')
     return {role:'voice',source:profile.callSource,model:profile.voiceModel,effort:profile.voiceEffort};
   if(callScope.getStore()!==undefined||name==='live_caption'||name==='describe_frame'||name==='avatar_reaction'){
@@ -118,21 +121,19 @@ function deepseekBody(payload,model,effort){
   if(payload.max_output_tokens)body.max_output_tokens=payload.max_output_tokens;
   return body;
 }
-export function createProvider(profile,customKey='',fetcher=(...args)=>fetch(...args),catalog,deepseekKey=''){
+export function createProvider(profile,customKey='',fetcher,catalog,deepseekKey=''){
   const subscribed=profile.chatSource==='subscription';
   const override=subscribed?subscriptionBudget(profile,catalog).override:0;
-  if(subscribed&&!profile.localAsr&&profile.auxSource==='subscription'&&!profile.subscriptionCallModel&&
-    !profile.subscriptionChatModel&&!override&&profile.subscriptionChatEffort==='low'&&profile.subscriptionCallEffort==='low')
-    return subscriptionProvider;
   // The optional custom adapter can learn that it needs a schema fallback.
   // That choice must never downgrade the official APIs sharing this worker.
   let simple=false;
   return async function request(openAIKey,payload,options={}){
     const {count=false,timeout=85000,signal}=options;
-    const {role,source,model,effort}=roleFor(profile,payload);
+    const {role,source,model,effort}=roleFor(profile,payload,options.translator);
     if(source==='subscription')return subscriptionProvider('',payload,options,model,effort,role==='chat'?override:0);
     const official=source==='api',deep=source==='deepseek',custom=source==='custom';
     if(!official&&!deep&&!custom)throw Error('provider');
+    if(official&&role==='caption'&&!openAIKey)throw Error('credential');
     if(official&&role==='chat'&&profile.callSource!=='api'&&!openAIKey)
       throw Object.assign(Error('missing chat key'),{missingChatKey:true});
     const chat=custom&&profile.customProtocol==='chat';
@@ -150,7 +151,8 @@ export function createProvider(profile,customKey='',fetcher=(...args)=>fetch(...
       if(deep)body=deepseekBody(payload,model,effort);
       else if(role==='voice'&&explicitPhoneCache(profile)&&!standard)
         body={...payload,model,store:false};
-      else if(standard||official&&model==='gpt-6-luna'&&payload.model===model&&format?.name==='live_caption')
+      else if(standard||official&&payload.model===model&&format?.name==='live_caption'&&
+          (model==='gpt-6-luna'||role==='caption'&&model==='gpt-6.1-terra'))
         body={model,...(count?{}:{store:false}),reasoning:{effort:'low'},...payload};
       else{
         const {prompt_cache_options,reasoning,model:ignored,...rest}=payload;
@@ -167,13 +169,13 @@ export function createProvider(profile,customKey='',fetcher=(...args)=>fetch(...
           }
         }
       }
-      // Explicit captions use a dedicated OpenAI transport. Other assistant
-      // tasks keep their existing route, even alongside a simultaneous QQ turn.
+      // A task-specific selection always wins over model hints in the payload.
       if(official){
-        if(role==='voice'||role==='aux'&&profile.auxModel)body.model=model;
+        if(role==='voice'||role==='caption'||role==='aux'&&profile.auxModel)body.model=model;
         if(effort)body.reasoning={...body.reasoning,effort};
       }
-      const resp=await fetcher(url,{...opts,body:JSON.stringify(body)});
+      const init={...opts,body:JSON.stringify(body)};
+      const resp=await (fetcher?fetcher(url,init):apiFetch(source,url,init));
       if(!resp.ok){
         const error=(await readJson(resp).catch(()=>null))?.error;
         if(!official&&!deep&&!minimal&&format?.schema&&[400,422].includes(resp.status)&&
@@ -224,7 +226,7 @@ export function chatCandidate(id){
   return /^(?:gpt-\d|chatgpt-|o\d)/i.test(id)&&
     !/-(?:audio|codex|image|healthcare|realtime|search|transcribe|tts|deep-research|20\d\d-\d\d-\d\d)(?:-|$)/i.test(id);
 }
-export async function listModels(settings,credential,fetcher=fetch){
+export async function listModels(settings,credential,fetcher){
   const deep=settings.protocol==='deepseek';
   const profile=parseCompanion({...settings,model:deep?flash:defaultModel});
   const official=profile.protocol==='openai';
@@ -232,7 +234,8 @@ export async function listModels(settings,credential,fetcher=fetch){
   const ids=new Set(),cursors=new Set(),signal=AbortSignal.timeout(12000);
   let query='';
   for(;;){
-    const resp=await fetcher(profile.endpoint+'/models'+query,{headers:headers(credential),redirect:'error',signal});
+    const url=profile.endpoint+'/models'+query,init={headers:headers(credential),redirect:'error',signal};
+    const resp=await (fetcher?fetcher(url,init):apiFetch(profile.chatSource,url,init));
     if(!resp.ok)fail(resp);
     const {data,has_more,last_id}=await readJson(resp);
     if(!Array.isArray(data))throw Error('models');

@@ -68,6 +68,23 @@ def public_files(repo, build, full):
     return result
 
 
+def runtime_packages(repo, build, index):
+    # The offline installer can predate the source tree layered on its runtime.
+    pins = json.loads(checked(repo, 'package-lock.json').read_text('utf-8'))['packages']
+    installed = json.loads(checked(build, 'DragonBot/node_modules/.package-lock.json').read_text('utf-8'))['packages']
+    required = set()
+    for name, pin in pins.items():
+        if not name or 'win32' not in pin.get('os', ['win32']) or 'x64' not in pin.get('cpu', ['x64']):
+            continue
+        manifest = 'app/' + name + '/package.json'
+        package = installed.get(name, {})
+        if (manifest not in index or package.get('version') != pin['version'] or
+                not pin.get('integrity') or package.get('integrity') != pin['integrity']):
+            raise ValueError(f'运行包依赖与源码锁文件不匹配，请更新离线安装包并重新构建 {name}')
+        required.add(manifest)
+    return required
+
+
 def finish(repo, build, out, runtime, runtime_index, full):
     name = FULL if full else LITE
     folder = out.resolve()
@@ -79,6 +96,7 @@ def finish(repo, build, out, runtime, runtime_index, full):
     index = runtime_index.copy()
     if full != ('app/local/tts/VoxCPM/.venv/Scripts/python.exe' in index):
         raise ValueError('运行包版本不匹配')
+    packages = runtime_packages(repo, build, index)
     with runtime.open('rb') as src, draft.open('xb') as dst:
         shutil.copyfileobj(src, dst, 4*1024**2)
     with zipfile.ZipFile(draft, 'a', allowZip64=True) as z:
@@ -87,8 +105,8 @@ def finish(repo, build, out, runtime, runtime_index, full):
         add(z, files, index)
         required = {key: val[0] for key, val in index.items() if key.startswith('app/') and
                     (val[0] >= 5_000_000 or key.endswith(('/python.exe', '/python312._pth', '.node', '/runtime.js')) or
-                     key in ('app/desktop/panel.ps1', 'app/desktop/panel.xaml', 'app/src/bridge.mjs',
-                             'app/node_modules/ws/package.json', 'app/node_modules/qrcode-terminal/package.json'))}
+                     key in packages or key in ('app/desktop/panel.ps1', 'app/desktop/panel.xaml',
+                                                'app/src/bridge.mjs', 'app/src/subscription/network.mjs'))}
         marker = {'format':1, 'edition':'full' if full else 'lite', 'required':required}
         add(z, {'app/runtime/portable.json':json_bytes(marker)}, index)
         add(z, {'app/runtime/checksums.json':json_bytes(index)}, index)

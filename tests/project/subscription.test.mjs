@@ -55,9 +55,10 @@ test('existing profiles stay on API and choosing one subscription does not redir
   assert.equal(contextPolicy({...chat,window:2000000}).window,32768);
   const keyless=createProvider({...old,callSource:'subscription'},'',()=>assert.fail('no chat key'));
   await assert.rejects(keyless('',payload),{missingChatKey:true});
-  assert.equal(createProvider(chat,'unused',()=>assert.fail('paid request')),subscriptionProvider);
+  const subscription=createProvider(chat,'unused',()=>assert.fail('paid request'));
+  assert.ok((await subscription('',payload,{count:true})).input_tokens>=1600);
   assert.ok((await subscriptionProvider('',payload,{count:true})).input_tokens>=1600);
-  assert.deepEqual(captionMenu({callSource:'subscription'}).map(v=>v.id),['auto']);
+  assert.deepEqual(captionMenu({callSource:'subscription'}).map(v=>v.id),['subscription:gpt-6-luna']);
   const pause=Promise.withResolvers();
   const call=forCall(async()=>{await pause.promise;return inSubscriptionCall();})();
   assert.equal(inSubscriptionCall(),false);
@@ -226,6 +227,10 @@ test('concurrent QQ, captions, delegations and vision use their respective choic
   assert.deepEqual(Object.fromEntries(modelByTask),{qq:'qq-choice',delegate:'call-choice',subtitle:'call-choice',frame:'call-choice'});
   assert.deepEqual(Object.fromEntries(effortByTask),{qq:['high',450000],delegate:['medium',undefined],
     subtitle:['medium',undefined],frame:['medium',undefined]});
+  const choice=captionMenu({callSource:'subscription'}).find(c=>c.isDefault);
+  await liveCaption('','ありがとう',{captionModel:choice.id,translator:choice.translator});
+  assert.equal(modelByTask.get('subtitle'),'gpt-6-luna');
+  assert.deepEqual(effortByTask.get('subtitle'),['low',undefined]);
   await createProvider(parseCompanion({chatSource:'subscription'}))('',{input:'你好',model:'old-api-model'});
   assert.equal(modelByTask.get('qq'),undefined);
   assert.deepEqual(effortByTask.get('qq'),['low',undefined]);

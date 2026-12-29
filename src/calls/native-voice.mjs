@@ -1,4 +1,5 @@
 import {randomBytes} from 'node:crypto';
+import {apiFetch} from '../subscription/network.mjs';
 import {looksSecret} from '../memory/guards.mjs';
 
 // Stable Live names, not the smaller /audio/speech catalog. The language is
@@ -89,7 +90,7 @@ export function designSpec(req){
 }
 // Only explicit desktop actions reach this endpoint. No sample uploads or
 // automatic retries. A timeout may already have created a project voice.
-export async function makeVoice(spec,key,signal,fetcher=fetch){
+export async function makeVoice(spec,key,signal,fetcher=(url,opts)=>apiFetch('api',url,opts)){
   let id=spec.id;
   if(!id){
     if(!key)return {result:'noKey'};
@@ -101,7 +102,7 @@ export async function makeVoice(spec,key,signal,fetcher=fetch){
     });
     if(!resp.ok){
       await resp.body?.cancel?.().catch(()=>{});
-      return {result:({400:'design',401:'auth',403:'denied',429:'limit',422:'design'})[resp.status]??'network'};
+      return {result:({400:'design',401:'auth',403:'denied',408:'timeout',429:'limit',422:'design',504:'timeout'})[resp.status]??'network'};
     }
     const value=await resp.json();
     if(value.type!=='prompt'||!validVoiceId(value.id))return {result:'network'};

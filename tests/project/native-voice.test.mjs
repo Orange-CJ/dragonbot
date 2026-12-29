@@ -37,7 +37,9 @@ if($script:sampled -ne 'ttsJa' -or $script:edited -ne 'iro'){throw 'preview/edit
 $uiCenterVoice.SelectedValue='both'
 Sync-QQVoicePicker
 if($script:stats.ttsJa -ne 'both' -or $uiQQVoicePicker.SelectedItem.Content -notmatch 'Both'){throw 'voice change'}
+$script:tab='QQ'
 $uiQQVoicePicker.SelectedValue='iro'
+$script:tab='Live'
 Invoke-Button $uiSoundZh
 Sync-QQVoicePicker
 if(($uiCenterVoice.Items.Tag -join ',') -ne 'yun,both' -or $uiCenterVoice.SelectedValue -ne 'yun' -or
@@ -58,6 +60,78 @@ Write-Output 'catalog-ok'
       {cwd:projectRoot,windowsHide:true,timeout:25000,encoding:'utf8'});
     assert.equal(r.status,0,r.stderr);
     assert.match(r.stdout,/catalog-ok/);
+  });
+
+test('QQ page owns private-chat settings and previews its selected voice independently of the call center',
+  {skip:process.platform!=='win32'},()=>{
+    const script=String.raw`
+$ErrorActionPreference='Stop'
+$menu='${JSON.stringify(nativeMenu({},[]))}'|ConvertFrom-Json
+. ([ScriptBlock]::Create([IO.File]::ReadAllText((Resolve-Path 'tests/support/native-panel.ps1').Path)))
+function Assert-Owner($owner,$names){
+    if(!$owner){throw 'missing page'}
+    foreach($name in $names){
+        $part=$window.FindName($name)
+        while($part -and $part -ne $owner){$part=[Windows.LogicalTreeHelper]::GetParent($part)}
+        if(!$part){throw "$name should belong to $($owner.Name)"}
+    }
+}
+if(!$uiQQTab -or $uiQQTab.GroupName -ne $uiHomeTab.GroupName){throw 'QQ navigation'}
+Assert-Owner $uiQQView @('QQConnection','QQConnectionHint','Rebind','Proactive','ProactiveHint','Multi','MultiHint',
+    'Browse','BrowseHint','QQVoiceCard','BiliShare','BiliShareHint')
+Assert-Owner $uiQQVoiceCard @('QQVoice','QQVoiceHint','QQVoiceImport','QQVoiceLanguages','QQVoiceJa','QQVoiceZh',
+    'QQVoicePicker','QQVoiceEmpty','QQVoiceTrial','QQVoiceCaption','QQVoiceCaptionHint')
+Assert-Owner $uiSettingsView @('WebAuto','WebManual','WebOff','EngineExa','EngineOpen')
+Assert-Owner $uiBiliView @('BiliEnable','BiliReply','BiliPost')
+
+$script:tab='QQ'
+$script:stats.qqState='online'
+$script:stats.qqVoice=$true
+$script:stats.qqVoiceLanguage='ja'
+$script:stats.qqVoiceId='chat'
+$script:stats.qqTtsJa='chat'
+$script:stats.ttsJa='call'
+$script:stats.callSound='ja'
+$script:speechEngines=@{ja=$true;zh=$true}
+Set-CallVoiceCatalog @(
+    @{id='call';name='Call';language='ja';sha256=('a'*64)}
+    @{id='chat';name='Chat';language='ja';sha256=('b'*64)}
+)
+Sync-QQVoicePicker
+$script:stats.qqVoiceReady=$false
+Update-LiveButtons
+if($uiQQVoiceTrial.IsEnabled){throw 'preview without synthesis'}
+$script:stats.qqVoiceReady=$true
+Update-LiveButtons
+if($uiQQVoicePicker.SelectedValue -ne 'chat' -or $uiCenterVoice.SelectedValue -ne 'call' -or (Read-Commands)){throw 'initial QQ selection'}
+function Open-VoiceEditor([string]$id){$script:edited=$id}
+Invoke-Button $uiQQVoiceImport
+if($script:edited -ne 'chat'){throw 'QQ editor target'}
+Invoke-Button $uiQQVoiceTrial
+$trial=Read-Commands
+if(@($trial).Count -ne 1 -or $trial.type -ne 'audition' -or $trial.voiceId -ne 'chat' -or $trial.language -ne 'ja' -or
+    $script:audition.tab -ne 'QQ' -or $uiQQTrialLabel.Text -ne '取消试听'){throw 'QQ preview request'}
+Invoke-Button $uiQQVoiceTrial
+$cancel=Read-Commands
+if($cancel.type -ne 'audition' -or !$cancel.cancel -or $script:audition -or $uiQQTrialLabel.Text -ne '试听'){throw 'cancel preview'}
+$script:tab='Settings'
+Start-LocalTrial
+if((Read-Commands)){throw 'general settings must not start a QQ preview'}
+$script:tab='QQ'
+$script:callPhase='active'
+Update-LiveButtons
+if($uiQQVoiceTrial.IsEnabled){throw 'QQ preview during call'}
+$script:callPhase='idle'
+$script:connected=$false
+Update-LiveButtons
+if($uiQQVoiceTrial.IsEnabled){throw 'QQ preview without a local worker'}
+$window.Close()
+Write-Output 'qq-panel-ok'
+`;
+    const r=spawnSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-STA','-Command',script],
+      {cwd:projectRoot,windowsHide:true,timeout:25000,encoding:'utf8'});
+    assert.equal(r.status,0,r.stderr);
+    assert.match(r.stdout,/qq-panel-ok/);
   });
 
 test('Windows native controls issue only deliberate requests, gate new clips and discard stale audio',

@@ -121,5 +121,21 @@ $script:stats.callSound='ja'
 Sync-CallCenter $false $true
 if($uiCenterDescription.Text -notmatch '日语配音.*VoxCPM 2' -or !$uiCenterTrial.IsEnabled){throw 'API dubbing'}
 if($uiAsrSettings.Visibility -ne 'Collapsed'){throw 'local ASR controls in realtime API'}
+
+# Opening import on QQ must follow the private-chat language, independently
+# of the call center. Use the fake worker and never open a file picker.
+function Get-ImportFile {return 'qq-voice.wav'}
+[void](Close-FileImport $true)
+$script:tab='QQ'
+foreach($language in 'zh','ja'){
+    $uiQQVoiceZh.IsChecked=$language -eq 'zh'
+    $uiQQVoiceJa.IsChecked=$language -eq 'ja'
+    [void]$script:worker.StandardInput.GetStringBuilder().Clear()
+    Open-FileImport 'voice'
+    $request=$script:worker.StandardInput.ToString()|ConvertFrom-Json
+    if($request.action -ne 'preview' -or $request.kind -ne 'voice' -or
+        $uiImportLanguages.SelectedItem.Tag -ne $language){throw 'QQ import language'}
+    [void](Close-FileImport $true)
+}
 $window.Close()
 Write-Output 'tts-ui-ok'

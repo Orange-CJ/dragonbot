@@ -219,7 +219,7 @@ $('topics').onclick=()=>{
   topics.toggle();syncTopics();
 };
 const choices=[['chooseZh','zh'],['chooseJa','ja'],['chooseNative','native']];
-let selection='native',warmTarget='',warmRevision=0;
+let selection='native',warmTarget='',warmRevision=0,warmTimedOut=false;
 const recorder=window.AstraRecorder?.(()=>({ctx,localStream,hybrid,localAudio,remote:speaker.srcObject,muted,captions,
   actor,liveCaption:subtitles.liveText,track:camTrack,
   sharing:(videoSource==='camera'||desktop&&videoSource==='screen')&&livePicture()}));
@@ -257,25 +257,26 @@ function warmSelection(){
   const next=converted?'vc':selection;
   if(next===warmTarget)return;
   const switching=!!warmTarget;
-  warmTarget=next;warmReady=false;
+  warmTarget=next;warmReady=false;warmTimedOut=false;
   const revision=++warmRevision;
   if(hybrid)warming=prepare(next,revision,switching);
   else if(switching)void post('warm',{token,language:'native',revision},6000).catch(()=>{});
 }
 for(const [id,value] of choices)$(id).onclick=()=>language(value);
 function unavailable(lang,all=false){
+  const reason=warmTimedOut?'预热超时':'暂时不可用';
   if(all||lang==='vc'){vcAvailable=false;converted=false;}
   for(const [id,code] of choices)if(code!=='native'&&(all||lang===code))$(id).disabled=true;
   if(hybrid&&(all||lang===warmTarget)){
     if(localAsr){
       const alternate=choices.find(([id,key])=>key!=='native'&&!$(id).disabled&&!$(id).hidden);
-      if(!alternate)return finish('本地配音暂时不可用','请在电脑上检查配音组件和参考声线后再拨打。');
+      if(!alternate)return finish('本地配音'+reason,'请在电脑上检查配音组件和参考声线后再拨打。');
       language(alternate[1]);
-      statusLine('原声线暂时不可用，请确认配音语言');
+      statusLine('原声线'+reason+'，请确认配音语言');
       return;
     }
     language('native');
-    statusLine((all?'这次的声线':lang==='zh'?'中文声线':lang==='vc'?'变声':'日语声线')+'暂时用不了，先用原生声线聊吧');
+    statusLine((all?'这次的声线':lang==='zh'?'中文声线':lang==='vc'?'变声':'日语声线')+reason+'，先用原生声线聊吧');
   }
 }
 async function prepare(lang,revision,switching){
@@ -287,19 +288,25 @@ async function prepare(lang,revision,switching){
     try{
       const d=await post('warm',{token,language:lang,revision},6000);
       if(!current())return false;
-      if(d.failed)break;
-      if(d.ready){warmReady=true;return true;}
       failures=0;
+      if(d.failed){warmTimedOut=d.code==='voice-timeout';break;}
+      if(d.ready){warmReady=true;return true;}
     }catch(e){
-      if(localAsr&&current()&&e.reason==='asr'){
+      if(!current())return false;
+      if(localAsr&&e.reason==='asr'){
         finish('本地识别启动失败','请在电脑上检查识别组件，再重新拨打。');
         return false;
       }
-      if(e.status===410||e.status===409||e.reason==='voice'||++failures>9)break;
+      if(e.reason==='voice'){failures=0;break;}
+      if(e.status===410||e.status===409){
+        finish('邀请已过期或已更新，请重新拨打');return false;
+      }
+      if(++failures>9)break;
     }
     await new Promise(r=>setTimeout(r,920));
   }
-  if(current()&&mode()==='ready')unavailable(lang);
+  if(current()&&failures)finish('与电脑的连接中断了','请检查通话页面与电脑之间的网络，再重新拨打。');
+  else if(current()&&mode()==='ready')unavailable(lang);
   return false;
 }
 function note(){
@@ -725,19 +732,26 @@ function handleLocal(m,own){
       }
       voiceStatus('在听呢');break;
     }
-    case 'thinking':case 'rendering':voiceStatus('让我想想…');break;
+    case 'thinking':voiceStatus('让我想想…');break;
+    case 'rendering':voiceStatus('正在合成配音…');break;
     case 'idle':voiceStatus('');break;
     case 'error':
-      if(localAsr&&m.kind?.startsWith('api-')){
+      if(m.kind?.startsWith('api-')){
         voiceStatus(({'api-access':'请检查通话模型的密钥和访问权限','api-balance':'通话服务的 API 余额不足',
           'api-request':'通话模型未接受这次请求，请检查模型设置','api-service':'通话服务暂时不可用，稍后再试',
-          'api-timeout':'这次回复超时了，可以接着说',
+          'api-timeout':'API 模型回复超时，请检查网络代理或模型响应速度',
+          'api-connection':'API 连接失败，请检查电脑的「偏好设置 → 网络代理」',
           'api-model':'当前通话模型不可用，请检查模型 ID','api-rate':'通话请求过于频繁，稍后再试'})[m.kind]||'通话模型暂时不可用');
-      }else if(localAsr&&m.kind?.startsWith('subscription-')){
+      }else if(m.kind?.startsWith('subscription-')){
         voiceStatus(({'subscription-login':'请在电脑上的 Codex 登录 ChatGPT','subscription-quota':'订阅额度暂时用完了',
           'subscription-model':'当前订阅模型不可用，请检查通话模型','subscription-context':'这次的通话背景太长了',
-          'subscription-timeout':'订阅回复超时了，请再说一次'})[m.kind]||'请检查电脑上的 Codex');
-      }else voiceStatus(({'pace':'稍微等一下再说吧','voice':'刚才配音失败了，可以接着说',
+          'subscription-connection':'订阅连接失败，请在电脑的「偏好设置 → 网络代理」检测连接',
+          'subscription-timeout':'订阅回复超时，可在电脑的「偏好设置 → 网络代理」检测连接'})[m.kind]||'请检查电脑上的 Codex');
+      }else voiceStatus(({'pace':'稍微等一下再说吧','voice':'本地配音合成失败，请检查电脑上的声线设置',
+        'voice-timeout':'本地配音合成超时，请重新拨打',
+        'translation':'日语翻译失败，请检查「通话设置 → 翻译模型」',
+        'translation-timeout':'日语翻译超时，请检查网络和「通话设置 → 翻译模型」',
+        'translation-connection':'日语翻译连接失败，请检查电脑的「偏好设置 → 网络代理」',
         'reply-format':'这次回复格式有误，可以接着说'})[m.kind]||'刚才没能生成回复，可以接着说');
       break;
   }
@@ -865,6 +879,9 @@ async function post(path,body,limit=9000,cancel){
     const data=await r.json().catch(()=>null);
     if(!r.ok||!data)throw Object.assign(new Error('request'),{status:r.status,reason:data?.code});
     return data;
+  }catch(e){
+    if(path==='session'&&!e.reason&&!e.status&&e.name==='TypeError')throw Object.assign(Error('request'),{reason:'page-connection'});
+    throw e;
   }finally{cancel?.removeEventListener('abort',abort);clearTimeout(id);if(pendingRead===ac)pendingRead=null;}
 }
 function removeHash(){
@@ -1204,7 +1221,7 @@ async function attachMicrophone(own,stream){
   },asrPauseMs);
   if(own!==serial)bridge.close();else micBridge=bridge;
 }
-async function dial(){
+async function dial(fromWake=false){
   if(mode()!=='ready'||document.visibilityState!=='visible')return;
   if(Date.now()>=expiry)return finish('邀请已过期');
   if(!navigator.mediaDevices?.getUserMedia||(!localAsr&&!window.RTCPeerConnection)){
@@ -1235,6 +1252,16 @@ async function dial(){
     localStream=stream;
     clearTimeout(timeout);
     if(!stream.getAudioTracks().length)throw new Error('microphone');
+    if(ctx?.state==='suspended'){
+      const resumed=ctx.resume().catch(()=>{});
+      // Some browsers require a gesture before the local microphone graph
+      // can process audio. Never pay for an inaudible voice-wake session.
+      if(fromWake&&(localAsr||hybrid)){
+        await Promise.race([resumed,new Promise(resolve=>setTimeout(resolve,600))]);
+        if(own!==serial)return;
+        if(ctx.state!=='running')throw Error('gesture');
+      }
+    }
     statusLine('正在接通…');
     timeout=setTimeout(()=>{if(own===serial)finish('没能接通，请检查网络');},42000);
     let peer,sdp;
@@ -1316,7 +1343,7 @@ async function dial(){
     if(own!==serial)return;
     if(!redeemed&&Date.now()<expiry){
       release();
-      setMode('ready',desktop?desktopError(e):e.name==='NotAllowedError'?'请在浏览器设置里允许麦克风，再试一次':
+      setMode('ready',e.message==='ice'?'实时音频连接超时，请检查浏览器网络后重试':desktop?desktopError(e):e.name==='NotAllowedError'?'请在浏览器设置里允许麦克风，再试一次':
         e.name==='NotFoundError'?'没找到麦克风，请换手机打开':'未能启动语音，请换系统浏览器试试');
       if(hybrid&&(!warmReady&&e.message==='voice unavailable'||e.message==='audio')){
         unavailable(warmTarget,e.message==='audio');
@@ -1325,19 +1352,27 @@ async function dial(){
       tick();
       return;
     }
-    if(localAsr&&e.reason==='asr')return finish('本地识别启动失败','请在电脑上检查本地识别组件，再重新拨打。');
-    if(subscription&&e.reason?.startsWith('subscription-')){
-      const reason=e.reason.slice(13);
-      return finish(({login:'请在电脑的 Codex 中登录 ChatGPT',missing:'电脑未找到 Codex，请先安装',
-        unsupported:'请更新 Codex 并检查账号的语音权限',quota:'订阅额度暂时用完了',
-        timeout:'订阅通话连接超时',context:'这次的通话背景太长了'})[reason]||'订阅通话暂时不可用');
-    }
-    finish(e.status===410?'邀请已失效或已使用':e.reason==='access'?'通话服务暂时不可用':
-      converted&&(e.reason==='voice'||e.message==='conversion unavailable')?'变声暂时不可用，请重新拨打':
-      e.reason==='quota'?'暂时无法接通，请稍后再试':e.reason==='voice'?'这次的声线没准备好，请重新拨打':'这次没能接通');
+    sessionFailure(e);
   }
 }
+function sessionFailure(e){
+  if(e.status===410)return finish('邀请已失效或已使用');
+  if(e.reason==='asr')return finish('本地识别启动失败','请在电脑上检查本地识别组件，再重新拨打。');
+  if(e.reason==='voice-timeout')return finish('本地配音预热超时','请检查电脑上的配音组件后重新拨打。');
+  if(e.reason==='voice')return finish(converted?'变声暂时不可用，请重新拨打':'这次的声线没准备好，请重新拨打');
+  if(e.reason==='timeout'||e.reason==='connection'||e.reason==='subscription-timeout'||e.reason==='subscription-connection'){
+    const route=e.reason.startsWith('subscription-')?'订阅通话':'API 通话';
+    return finish(route+'连接'+(e.reason.endsWith('timeout')?'超时':'失败'),'请检查电脑网络和「偏好设置 → 网络代理」，再重新拨打。');
+  }
+  if(e.name==='AbortError')return finish('等待电脑接通超时','请检查通话页面与电脑之间的网络。');
+  if(e.reason==='page-connection')return finish('无法连接电脑','请检查通话页面与电脑之间的网络。');
+  finish(({'subscription-login':'请在电脑的 Codex 中登录 ChatGPT','subscription-missing':'电脑未找到 Codex，请先安装',
+    'subscription-unsupported':'请更新 Codex 并检查账号的语音权限','subscription-quota':'订阅额度暂时用完了',
+    'subscription-context':'这次的通话背景太长了',access:'请检查通话 API 的密钥和访问权限',
+    quota:'通话 API 暂时受限，请检查额度或稍后再试',service:'通话服务暂时不可用'})[e.reason]||'这次没能接通');
+}
 function desktopError(e){
+  if(e.message==='gesture')return '浏览器需要你点一下「开始语音通话」才能打开声音。';
   if(e.name==='NotFoundError'||e.message==='microphone')return '没找到麦克风。接上带麦克风的摄像头或耳机后，再点开始。';
   if(e.name==='NotAllowedError')return '请在浏览器和 Windows 中允许使用麦克风，再点开始。';
   if(e.name==='NotReadableError'||e.name==='AbortError')return '麦克风可能被占用。关掉其他正在使用它的程序，再点开始。';
@@ -1474,6 +1509,11 @@ async function init(){
     }else language(preferred?.[1]??(ja?'ja':zh?'zh':'native'));
     if(!ja&&!zh&&!vcAvailable&&result.preferred!=='vc')statusLine('这次用原生声线聊吧');
     tick();countdown=setInterval(tick,500);
+    if(result.wake===true&&desktop&&location.hostname==='127.0.0.1'&&result.video===false&&!cameraDefault){
+      // There is no pre-call recording confirmation on a voice wake-up.
+      $('autoRecord').checked=false;
+      if(document.visibilityState==='visible')void dial(true);
+    }
     await art;
   }catch(e){
     finish(e.status===410?'邀请已使用或已过期':'暂时连不上天文台');

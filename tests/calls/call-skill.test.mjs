@@ -171,12 +171,20 @@ test('shortcuts use the profile only, meter usage, and leave link and voice rout
       {text:JSON.stringify({callCopy,target:'other',url:'https://bad.invalid',notes:[{text:'bad note'}]})}]}],
       usage:{total_tokens:50,input_tokens:40}});
   });
-  const f=fixture(undefined,{composeInvite:opts=>composeInvite('fake',opts),report:(event,data)=>events.push(data)});
+  let delivered;
+  const f=fixture(undefined,{composeInvite:opts=>composeInvite('fake',opts),report:(event,data)=>{
+    events.push(data);
+    if(event==='liveDelivery')delivered?.();
+  }});
   await f.send('私人测试话题');await f.send('/记住 私人测试记忆');
   assert.equal(f.bot.configure('cameraMode','invite'),'ok');
   const before=structuredClone(f.saved.turns);
   for(const [command,greeting,button] of [['/中文视频通话','让我看看你那边的天空。','开视频接听'],['/原版通话','来，我把星图收起来了。','语音接听']]){
+    // The invitation is delivered off the QQ queue. The first request can
+    // also wait for the Windows proxy lookup before reaching the mock.
+    const delivery=new Promise(resolve=>{delivered=resolve;});
     await f.send(command);
+    await delivery;
     const text=f.messages.at(-1).content;
     assert.equal(text.split('\n')[0],greeting);assert.ok(text.includes(button));
     assert.equal(text.split('\n').at(-1),link);assert.doesNotMatch(text,/bad\.invalid|靠窗|日语用原版/);

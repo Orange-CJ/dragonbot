@@ -12,7 +12,7 @@ $script:profilePanel=''
 function New-CompanionRecord([string]$id,[string]$name){
     return [pscustomobject]@{
         id=$id;name=$name;personality='';voiceStyle='';enabled=$true;avatar=''
-        preset='';greeting=''
+        preset='';greeting='';promptVersion=1
         model='gpt-6.3-astra';protocol='openai';endpoint='';window=0
         chatSource='api';callSource='api';auxSource='';localAsr=$false
         apiVoiceModel='gpt-live-1.2';apiAuxModel='';apiChatEffort='';apiVoiceEffort='';apiCallEffort=''
@@ -27,8 +27,7 @@ function New-CompanionRecord([string]$id,[string]$name){
 function New-WhaleCompanionRecord {
     $entry=New-CompanionRecord ([Guid]::NewGuid().ToString('N')) '大肥鱼'
     $entry.preset='whale'
-    $entry.personality=[IO.File]::ReadAllText((Join-Path $repo 'prompts\大肥鱼.md')).Trim()
-    $entry.voiceStyle=[IO.File]::ReadAllText((Join-Path $repo 'prompts\大肥鱼语音.md')).Trim()
+    foreach($file in (Get-CompanionPromptFiles $entry).Values){[void](Read-CompanionPrompt $file)}
     $entry.avatar='whale'
     $entry.chatSource='deepseek'
     $entry.callSource='deepseek'
@@ -37,24 +36,44 @@ function New-WhaleCompanionRecord {
     return $entry
 }
 function Update-WhaleDefaultText($entry){
-    # Only replace an unchanged copy of a shipped text. Check the two fields
-    # independently, normalizing Windows line endings before comparing.
+    # Old books embedded the shipped text. Migrate exact copies only if the
+    # corresponding file is usable, without writing the book on startup.
+    $files=Get-CompanionPromptFiles $entry
     $old=@{
-        personality='28ace0abf2cfc6b3a3f9912f5c63429e50e67515005694f8af9578ec42863519'
-        voiceStyle='237ddfb2eea2d7bb9c8510b1c4f9ae550deca74270fcee61efb8fb8957ac1d56'
+        personality=@('28ace0abf2cfc6b3a3f9912f5c63429e50e67515005694f8af9578ec42863519',
+                      'bed081df104e66638a799309a3c7e4d084ac337a8fe13a6c1b91261ae261293b')
+        voiceStyle=@('237ddfb2eea2d7bb9c8510b1c4f9ae550deca74270fcee61efb8fb8957ac1d56',
+                     '9470b9bbce3410b081c52f00234241e8bb61022a5e2f451dfa576caee928cb43')
     }
-    $file=@{personality='大肥鱼.md';voiceStyle='大肥鱼语音.md'}
     $sha=[Security.Cryptography.SHA256]::Create()
     try{
         foreach($field in $old.Keys){
             $text=([string]$entry.$field).Trim().Replace("`r`n","`n")
             $hash=[BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text))).Replace('-','')
-            if($hash -ne $old[$field]){continue}
-            try{$next=[IO.File]::ReadAllText((Join-Path $repo ('prompts\'+$file[$field]))).Trim()}
-            catch{continue}
-            if($next){$entry.$field=$next}
+            if($hash -notin $old[$field]){continue}
+            try{[void](Read-CompanionPrompt $files[$field])}catch{continue}
+            $entry.$field=''
         }
     }finally{$sha.Dispose()}
+}
+function Get-CompanionPromptFiles($entry,[string]$name=$entry.name){
+    if($entry.id -ceq 'astra'){
+        if($name -ceq 'Astra'){return @{personality='人格设定.md';voiceStyle='语音人格.md'}}
+    }elseif($entry.preset -ceq 'whale'){
+        return @{personality='大肥鱼.md';voiceStyle='大肥鱼语音.md'}
+    }
+}
+function Read-CompanionPrompt([string]$file){
+    # Match the worker's promptFile() without making a copy just to preview it.
+    $path=Join-Path $localRoot ('prompts\'+$file)
+    if(![IO.File]::Exists($path)){$path=Join-Path $repo ('prompts\'+$file)}
+    $text=[IO.File]::ReadAllText($path).Trim()
+    if(!$text){throw 'empty prompt'}
+    if($file -in '语音人格.md','大肥鱼语音.md'){
+        if($text.Contains([char]0) -or $text.Contains([char]0xFFFD)){throw 'invalid voice prompt'}
+        if($text.Length -gt 3200){$text=$text.Substring(0,3200)}
+    }
+    return $text
 }
 function Get-DefaultCompanionGreeting($entry,[string]$name=$entry.name){
     if($entry.preset -eq 'whale'){return '我饿了~要吃白饭~'}
@@ -101,12 +120,13 @@ function Read-CompanionBook {
             [void](Get-CompanionHome $entry.id)
             if($ids.ContainsKey($entry.id) -or !$entry.name -or $entry.protocol -notin @('openai','responses','chat')){throw 'record'}
             $oldVoice=!$entry.PSObject.Properties['subscriptionVoiceModel']
+            $oldPrompts=!$entry.PSObject.Properties['promptVersion']
             $oldWhale=!$entry.PSObject.Properties['preset'] -and $entry.name -ceq '大肥鱼' -and $entry.avatar -ceq 'whale'
             foreach($prop in $script:book[0].PSObject.Properties){
                 if(!$entry.PSObject.Properties[$prop.Name]){$entry|Add-Member -NotePropertyName $prop.Name -NotePropertyValue $prop.Value}
             }
             if($oldWhale){$entry.preset='whale'}
-            if($entry.preset -ceq 'whale'){Update-WhaleDefaultText $entry}
+            if($oldPrompts -and $entry.id -cne 'astra' -and $entry.preset -ceq 'whale'){Update-WhaleDefaultText $entry}
             foreach($source in 'chatSource','callSource'){
                 if($entry.$source -cnotin @('api','subscription','deepseek','custom')){throw 'source'}
             }
@@ -164,6 +184,7 @@ function Get-CompanionPublicSettings($entry){
     # Send only the selected route and public options. No provider's saved
     # password, inactive endpoint or other companion crosses this boundary.
     $profile=@{}
+    if($entry.id -cne 'astra' -and $entry.preset -ceq 'whale'){$profile.promptPreset='whale'}
     foreach($key in 'id','name','personality','voiceStyle','avatar','chatSource','callSource','localAsr',
         'subscriptionChatModel','subscriptionCallModel','subscriptionWindow',
         'subscriptionChatEffort','subscriptionCallEffort','apiChatEffort','apiCallEffort'){
@@ -287,7 +308,7 @@ function Start-CompanionWorker($entry,[bool]$fresh=$false,[bool]$allowScan=$fals
         try{$memoryKey=Get-MemoryKey $folder}catch{Set-CompanionPhase $slot 'memoryError';return}
         $exe=Find-Runtime
         if(!$exe){Set-CompanionPhase $slot 'noNode';return}
-        foreach($package in 'qrcode-terminal','ws'){
+        foreach($package in 'qrcode-terminal','ws','undici','https-proxy-agent'){
             if(![IO.File]::Exists((Join-Path $repo "node_modules\$package\package.json"))){Set-CompanionPhase $slot 'noDeps';return}
         }
         $legacy=$entry.id -ceq 'astra'
@@ -510,11 +531,15 @@ function Receive-CompanionEvent($slot,$item){
         'memoryResult' {if($selected){Receive-State $item};return}
         'avatarStudio' {if($selected){Receive-State $item};return}
         'preferenceError' {if($selected){Receive-State $item};return}
-        'desktopDeclined' {if($selected){Receive-State $item};return}
+        'desktopDeclined' {
+            if($item.wake){Receive-PetCall $slot $item;return}
+            if($selected){Receive-State $item};return
+        }
         'callMenu' {$slot.menu=$item}
         'rvcMenu' {if($slot.menu){$slot.menu.rvc=$item.rvc}}
         'liveStatus' {
             $slot.live=$item
+            if($item.wake){Receive-PetCall $slot $item}
             if($item.desktop -and $item.localUrl){
                 if($selected){Receive-State $item}
                 $item.localUrl=$null
@@ -572,7 +597,6 @@ function Set-ActiveCompanion([string]$id){
     $script:activeId=$id
     $script:subscriptionCall=$entry.callSource -eq 'subscription'
     $script:localAsrCall=$entry.localAsr
-    $script:fixedCaption=$entry.localAsr -or ($(Get-AuxSource $entry) -ne 'api') -or [bool]$entry.apiAuxModel
     $script:localAsrLabel=switch($entry.callSource){'deepseek'{'DeepSeek'}'api'{'OpenAI API'}'custom'{'兼容接口'}default{'订阅'}}
     $script:vault=Get-CompanionLoginPath $id
     $uiArt.Source=if($id -eq 'astra' -and $entry.name -ceq 'Astra'){$script:primaryArt}else{$null}
@@ -585,12 +609,9 @@ function Set-ActiveCompanion([string]$id){
         elseif($entry.model -eq 'gpt-6.3-astra'){'GPT-6.3 Astra'}else{$entry.model}
     $uiChatModelName.ToolTip=if($sub -and $entry.subscriptionChatModel){'ChatGPT 订阅 · '+$entry.subscriptionChatModel}else{$uiChatModelName.Text}
     $uiCompanionHubLabel.Text=if($script:book.Count -gt 1){"伙伴管理 · $($script:book.Count)"}else{'伙伴管理'}
-    $uiPersonaHint.Text=if($id -eq 'astra' -and !$entry.personality -and $entry.name -ceq 'Astra'){
-        '聊天和原生通话共用这份设定，下次聊天或通话时生效。'
-    }else{"在「伙伴管理」中修改 $($entry.name) 的独立设定。"}
-    $uiPersona.IsEnabled=$true
     $uiMemoryReplyLabelText.Text=$entry.name
     $window.Title='DragonBot · '+$entry.name
+    if($script:petReady){Sync-PetControls}
 }
 function Select-InitialCompanion([string]$preferred=''){
     # A one-time return to the open companion must not change the next launch.

@@ -220,13 +220,18 @@ test('Irodori gives Luna the right speaker for identical replies to opposite que
     requests.push(JSON.parse(init.body));
     return Response.json({status:'completed',output:[{type:'message',content:[{text:JSON.stringify({out})}]}]});
   });
-  const {c,lines,read}=make(t,{remember:false,captionGrace:80,
-    translate:(s,opts)=>answer('fixture',[],s,{...opts,liveCaption:true})});
+  let translation;
+  const {c,lines,read}=make(t,{remember:false,
+    translate:(s,opts)=>translation=answer('fixture',[],s,{...opts,liveCaption:true})});
   c.start();
   for(const [i,user] of questions.entries()){
     hear(c,i*2,user);spoken(c,i*2+1,target);
-    const msg=await read();ack(c,msg);
-    assert.equal(msg.zh,subtitles[i]);
+    // Initial proxy discovery can finish after the first audio packet.
+    const msg=await read();
+    assert.ok(c.control({action:'began',id:msg.id}));
+    await translation;
+    assert.equal((await c.poll(-1)).value.zh,subtitles[i]);
+    assert.ok(c.control({action:'played',id:msg.id}));
     const req=requests[i];
     assert.equal(req.model,'gpt-6-luna');
     assert.deepEqual(req.text.format.schema.required,['out']);
@@ -323,8 +328,22 @@ test('language drift is translated into Japanese, caption failure preserves vali
   const other=make(t,{translate:async()=>{throw Error('offline');}});
   other.c.start();spoken(other.c,1,'青いよ。');
   const first=await other.read();assert.equal(first.zh,'青いよ。');ack(other.c,first);
-  spoken(other.c,2,'黄色。');await other.read('error');assert.equal(other.lines.length,1);
+  spoken(other.c,2,'黄色。');assert.equal((await other.read('error')).kind,'translation');assert.equal(other.lines.length,1);
   spoken(other.c,3,'うん。');await other.read();
+});
+
+test('only required translations can fail a clip, and only synthesis emits a voice error',async t=>{
+  for(const [failure,kind] of [[{subscription:'timeout'},'translation-timeout'],[{code:'ECONNRESET'},'translation-connection']]){
+    const {c,read,lines}=make(t,{translate:async()=>{throw Object.assign(Error('private data'),failure);}});
+    c.start();spoken(c,1,'蓝色。');
+    assert.deepEqual(await read('error'),{type:'error',kind});
+    assert.equal(lines.length,0);
+    spoken(c,2,'青いよ。');
+    ack(c,await read());assert.equal(lines.length,1);
+  }
+  const {c,read}=make(t,{voice:{close(){},async speak(){throw Object.assign(Error('private data'),{code:'speech_timeout'});}}});
+  c.start();spoken(c,1,'そうだよ。');
+  assert.deepEqual(await read('error'),{type:'error',kind:'voice-timeout'});
 });
 
 test('the call memory choice survives split speech, skipped clips and later answers',async t=>{

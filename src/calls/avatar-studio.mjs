@@ -17,7 +17,8 @@ const routes=new Map([...renderer,
   ['/','studio/index.html'],['/studio.css','studio/studio.css'],['/studio.js','studio/studio.js']
 ]);
 const previewRoutes=new Map([...renderer,
-  ['/','studio/preview.html'],['/preview.css','studio/preview.css'],['/preview.js','studio/preview.js']
+  ['/','studio/preview.html'],['/preview.css','studio/preview.css'],['/preview.js','studio/preview.js'],
+  ['/pet.js','studio/pet.js']
 ]);
 const mime={'html':'text/html; charset=utf-8','js':'text/javascript; charset=utf-8','css':'text/css; charset=utf-8','ico':'image/x-icon'};
 const safety={'Content-Security-Policy':"default-src 'none'; img-src 'self' blob:; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",

@@ -228,7 +228,8 @@ function Get-NativeProblem([string]$code){
         'denied'     {'OpenAI 拒绝了请求，请检查模型和声线权限。'}
         'voice'      {'当前项目无法使用这条声线，请检查声线 ID 或更换音色。'}
         'limit'      {'请检查 OpenAI 余额、项目额度和请求频率。'}
-        'network'    {'与 OpenAI 的连接中断或超时。'}
+        'network'    {'连接 OpenAI 失败，请检查「偏好设置 → 网络代理」。'}
+        'timeout'    {'OpenAI 请求超时，请检查网络代理或稍后再试。'}
         'design'     {'创建失败，请检查描述、示例台词和项目声线数量。'}
         'duplicate'  {'名称或声线 ID 已存在，或当前伙伴已保存 100 条声线。'}
         default      {'操作失败，请检查连接和配置。'}
@@ -364,7 +365,7 @@ function Receive-NativeResult($item){
         if($item.recovery){
             Show-NativeDesign @{name=$uiNativeName.Text;id=$item.recovery}
             $uiNativeDesignNote.Text='项目声线已创建，本机保存失败。请复制 ID，稍后重新添加。'
-        }elseif($op.action -eq 'create' -and $item.result -eq 'network'){
+        }elseif($op.action -eq 'create' -and $item.result -in 'network','timeout'){
             $why+=' 请先检查项目中的记录，避免重复创建。'
         }
         Show-Feedback $why $true

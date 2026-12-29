@@ -3,6 +3,7 @@
 $ErrorActionPreference='Stop'
 $repo=(Get-Location).Path
 $dir=Join-Path $repo 'tests\fixture-only'
+$localRoot=$dir
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $repo 'tests\support\native-panel.ps1'))))
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'memory-editor.ps1'))))
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'companions.ps1'))))
@@ -48,7 +49,7 @@ foreach($part in @($uiRvcModel,$uiRvcIndex,$uiRvcIndexRate,$uiRvcPitch,$uiRvcFoo
     if(!$part -or !$uiRvcSection.IsAncestorOf($part)){throw "RVC control outside its section: $($part.Name)"}
 }
 function Assert-RvcControls([string]$expected){
-    foreach($part in @($uiRvcSection,$uiJumpToRvc,$uiSoundVc)){
+    foreach($part in @($uiRvcSection,$uiSoundVc)){
         if($part.Visibility -ne $expected){throw "Expected $($part.Name) to be $expected"}
     }
     if($expected -eq 'Collapsed' -and $uiCenterRvcGroup.Visibility -ne 'Collapsed'){throw 'RVC picker leaked into a non-native call'}
@@ -364,6 +365,142 @@ $uiCompanionIdentity.IsChecked=$true
 if($uiCompanionApiForm.Visibility -ne 'Collapsed'){throw 'identity selection'}
 Stop-CompanionLookup
 
+# Exercise both prompt locations without using the installed local directory.
+function Assert-PersonaFields([string]$chat,[string]$voice){
+    if((Get-MemoryDraft $uiCompanionPersona.Text) -cne $chat -or
+       (Get-MemoryDraft $uiCompanionVoiceStyle.Text) -cne $voice){throw 'wrong chat or voice persona in editor'}
+    if($script:profileDirty -or $uiCompanionPersona.CanUndo -or $uiCompanionVoiceStyle.CanUndo){throw 'persona draft leaked across opens'}
+}
+function Assert-PromptButtons([string]$chat,[string]$voice){
+    $visibility=if($chat){'Visible'}else{'Collapsed'}
+    if($uiCompanionFile.Visibility -ne $visibility -or $uiCompanionVoiceFile.Visibility -ne $visibility -or
+       [string]$uiCompanionFile.Tag -cne $chat -or [string]$uiCompanionVoiceFile.Tag -cne $voice){throw 'wrong source file buttons'}
+}
+function Save-PersonaFields([string]$chat,[string]$voice){
+    $id=$script:profilePanel
+    Invoke-Button $uiCompanionSave
+    $saved=Get-Companion $id
+    if(!$saved -or $script:profileDirty -or $saved.personality -cne $chat -or $saved.voiceStyle -cne $voice){throw 'incorrect persona overrides saved'}
+    Open-CompanionEditor $id
+}
+$project=$repo
+$fixture=Join-Path ([IO.Path]::GetTempPath()) ('astra-persona-'+[Guid]::NewGuid().ToString('N'))
+$repo=$fixture
+$localRoot=Join-Path $repo 'local'
+try{
+    [void][IO.Directory]::CreateDirectory((Join-Path $repo 'prompts'))
+    [IO.File]::WriteAllText((Join-Path $repo 'prompts\人格设定.md'),'内置聊天')
+    # File-based voice styles can exceed the editor's 2,400-character limit.
+    $templateVoice='内置语音'+('啊'*2500)
+    [IO.File]::WriteAllText((Join-Path $repo 'prompts\语音人格.md'),$templateVoice)
+    Open-CompanionEditor 'astra'
+    Assert-PersonaFields '内置聊天' $templateVoice
+    Assert-PromptButtons '人格设定.md' '语音人格.md'
+    if([IO.Directory]::Exists($localRoot)){throw 'preview created a personal copy'}
+    [void][IO.Directory]::CreateDirectory((Join-Path $localRoot 'prompts'))
+    $chatFile=Join-Path $localRoot 'prompts\人格设定.md'
+    $voiceFile=Join-Path $localRoot 'prompts\语音人格.md'
+    [IO.File]::WriteAllText($chatFile,"个人聊天`r`n第二行")
+    Open-CompanionEditor 'astra'
+    Assert-PersonaFields "个人聊天`n第二行" $templateVoice
+    [IO.File]::WriteAllText($voiceFile,'个人语音')
+    Open-CompanionEditor 'astra'
+    Assert-PersonaFields "个人聊天`n第二行" '个人语音'
+    $uiCompanionGreeting.Text='你好，银龙。'
+    if(!(Test-GreetingOnlyEdit)){throw 'file previews blocked a greeting-only edit'}
+    Save-PersonaFields '' ''
+    if($script:activeId -ne $chatOnly.id -or (Get-Companion 'astra').greeting -cne '你好，银龙。'){throw 'greeting restarted Astra'}
+    # Changes on disk after opening must not turn the old preview into a saved override.
+    [IO.File]::WriteAllText($chatFile,'更新后的聊天')
+    $uiCompanionAvatar.SelectedValue='off'
+    Save-PersonaFields '' ''
+    if((Get-Companion 'astra').avatar -ne 'off'){throw 'unrelated setting was not saved'}
+    Assert-PersonaFields '更新后的聊天' '个人语音'
+    $uiCompanionPersona.Text='未保存的聊天草稿'
+    $uiCompanionVoiceStyle.Text='未保存的语音草稿'
+    Invoke-Button $uiCompanionCancel
+    Assert-PersonaFields '更新后的聊天' '个人语音'
+    $uiCompanionVoiceStyle.Text='单独指定语音'
+    Save-PersonaFields '' '单独指定语音'
+    Assert-PersonaFields '更新后的聊天' '单独指定语音'
+    # An explicit override stays explicit even if the file later matches it.
+    [IO.File]::WriteAllText($voiceFile,'单独指定语音')
+    Open-CompanionEditor 'astra'
+    $uiCompanionAvatar.SelectedIndex=0
+    Save-PersonaFields '' '单独指定语音'
+    [IO.File]::WriteAllText($voiceFile,'个人语音')
+    $uiCompanionVoiceStyle.Clear()
+    Save-PersonaFields '' ''
+    Assert-PersonaFields '更新后的聊天' '个人语音'
+    $uiCompanionPersona.Text='单独指定聊天'
+    Save-PersonaFields '单独指定聊天' ''
+    Assert-PersonaFields '单独指定聊天' '个人语音'
+    $uiCompanionVoiceStyle.Text='自定义配音'
+    Save-PersonaFields '单独指定聊天' '自定义配音'
+    Assert-PersonaFields '单独指定聊天' '自定义配音'
+    $uiCompanionList.SelectedIndex=$uiCompanionList.Items.Count-1
+    if($script:profilePanel -ne $chatOnly.id){throw 'failed to switch companion'}
+    Assert-PersonaFields '' ''
+    Assert-PromptButtons '' ''
+    $uiCompanionList.SelectedIndex=0
+    Assert-PersonaFields '单独指定聊天' '自定义配音'
+    $uiCompanionPersona.Clear()
+    $uiCompanionVoiceStyle.Clear()
+    Save-PersonaFields '' ''
+    Assert-PersonaFields '更新后的聊天' '个人语音'
+    $uiCompanionName.Text='改名后的伙伴'
+    Save-PersonaFields '' ''
+    Assert-PersonaFields '' ''
+    Assert-PromptButtons '' ''
+    $uiCompanionName.Text='Astra'
+    Save-PersonaFields '' ''
+    Assert-PersonaFields '更新后的聊天' '个人语音'
+
+    # The whale preset follows its own pair of files, including after a rename.
+    [IO.File]::WriteAllText((Join-Path $repo 'prompts\大肥鱼.md'),'内置大肥鱼聊天')
+    [IO.File]::WriteAllText((Join-Path $repo 'prompts\大肥鱼语音.md'),'内置大肥鱼语音')
+    Invoke-Button $uiCompanionWhale
+    if(!$script:profileNew -or $script:profileDraft.preset -ne 'whale'){throw 'whale preset was not created'}
+    Assert-PersonaFields '内置大肥鱼聊天' '内置大肥鱼语音'
+    Save-PersonaFields '' ''
+    Assert-PersonaFields '内置大肥鱼聊天' '内置大肥鱼语音'
+    $whale=Get-Companion $script:profilePanel
+    $whaleChat=Join-Path $localRoot 'prompts\大肥鱼.md'
+    $whaleVoice=Join-Path $localRoot 'prompts\大肥鱼语音.md'
+    [IO.File]::WriteAllText($whaleChat,'本机大肥鱼聊天')
+    [IO.File]::WriteAllText($whaleVoice,'本机大肥鱼语音')
+    Open-CompanionEditor $whale.id
+    Assert-PersonaFields '本机大肥鱼聊天' '本机大肥鱼语音'
+    Assert-PromptButtons '大肥鱼.md' '大肥鱼语音.md'
+    $uiCompanionName.Text='小蓝'
+    $uiCompanionPersona.Text='自定大肥鱼聊天'
+    Save-PersonaFields '自定大肥鱼聊天' ''
+    Assert-PersonaFields '自定大肥鱼聊天' '本机大肥鱼语音'
+    $uiCompanionVoiceStyle.Text='自定大肥鱼语音'
+    Save-PersonaFields '自定大肥鱼聊天' '自定大肥鱼语音'
+    $uiCompanionList.SelectedIndex=0
+    Assert-PersonaFields '更新后的聊天' '个人语音'
+    Assert-PromptButtons '人格设定.md' '语音人格.md'
+    $uiCompanionList.SelectedIndex=$uiCompanionList.Items.Count-1
+    Assert-PersonaFields '自定大肥鱼聊天' '自定大肥鱼语音'
+    Assert-PromptButtons '大肥鱼.md' '大肥鱼语音.md'
+    $uiCompanionPersona.Clear()
+    Save-PersonaFields '' '自定大肥鱼语音'
+    Assert-PersonaFields '本机大肥鱼聊天' '自定大肥鱼语音'
+    $uiCompanionVoiceStyle.Clear()
+    $uiCompanionName.Text='大肥鱼'
+    Save-PersonaFields '' ''
+    Assert-PersonaFields '本机大肥鱼聊天' '本机大肥鱼语音'
+    if([IO.File]::ReadAllText($whaleChat) -cne '本机大肥鱼聊天' -or [IO.File]::ReadAllText($whaleVoice) -cne '本机大肥鱼语音'){throw 'editor overwrote a whale file'}
+    if([IO.File]::ReadAllText($chatFile) -cne '更新后的聊天' -or [IO.File]::ReadAllText($voiceFile) -cne '个人语音'){throw 'editor overwrote a personal file'}
+}finally{
+    $repo=$project
+    $localRoot=$dir
+    if([IO.Directory]::Exists($fixture) -and (Resolve-Path -LiteralPath $fixture).Path -ceq $fixture){
+        Remove-Item -LiteralPath $fixture -Recurse -Force
+    }
+}
+
 # A local greeting should not reconnect QQ, switch the active companion or
 # overwrite a transient status such as "thinking".
 function Show-CompanionPanel {throw 'greeting edit restarted a worker'}
@@ -371,8 +508,6 @@ function Invoke-LocalCompanionCheck($request){
     if($request.action -eq 'avatars'){return @{models=@()}}
     throw 'greeting edit triggered provider validation'
 }
-$whale=New-WhaleCompanionRecord
-$script:book+=$whale
 Set-ActiveCompanion $whale.id
 $script:state='local'
 Update-LiveButtons

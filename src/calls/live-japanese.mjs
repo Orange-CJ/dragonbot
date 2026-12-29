@@ -1,7 +1,8 @@
 import {randomUUID} from 'node:crypto';
 import {sessionBudget} from './call-options.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
-import {voiceFeed,mandarinLine} from './live-hybrid.mjs';
+import {voiceFeed,mandarinLine,speechIssue} from './live-hybrid.mjs';
+import {networkFailure} from '../subscription/network.mjs';
 import {speechGate} from './live-interruption.mjs';
 import {createCaptionContext} from './caption-context.mjs';
 import {sensitive,restorable} from '../memory/memory.mjs';
@@ -255,11 +256,17 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
       if(signal.aborted)return;
       if(textOK(r?.out,240)){job.zh=r.out.trim();caption(job);}
       if(needJapanese&&textOK(r?.ja,110))job.line=r.ja.trim();
-    })().catch(()=>{});
+    })().catch(error=>{
+      // A missing optional caption cannot interrupt Japanese speech. When
+      // the model replied in another language we need a translation first.
+      if(!needJapanese)return;
+      const issue=networkFailure(error);
+      job.failed=issue?'translation-'+issue:'translation';
+    });
     if(needJapanese)await translated;
     if(signal.aborted)return;
     const line=needJapanese?job.line:raw;
-    if(!line)throw new Error('Japanese unavailable');
+    if(!line){job.failed??='translation';return;}
     job.line=line;
     // Never hold up speech for Decisions. A sentence queued behind another
     // clip can use decisions that arrived while the worker was occupied.
@@ -274,8 +281,8 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
   function pump(){
     if(ended||!started)return;
     while(queue[0]?.failed){
-      queue.shift();
-      if(!queue.length)feed.publish({type:'error',kind:'voice'});
+      const {failed}=queue.shift();
+      if(!queue.length)feed.publish({type:'error',kind:failed});
     }
     const first=queue[0];
     if(!first)return;
@@ -292,7 +299,7 @@ export function liveConversation({voice,signal,translate,language='ja',remember=
     const next=queue.slice(0,2).find(j=>!j.clip&&!j.failed);
     if(!next)return;
     rendering=next;
-    render(next).catch(()=>{next.failed=true;}).finally(()=>{rendering=null;pump();});
+    render(next).catch(error=>{next.failed=speechIssue(error);}).finally(()=>{rendering=null;pump();});
   }
   function control(d){
     const first=queue[0];

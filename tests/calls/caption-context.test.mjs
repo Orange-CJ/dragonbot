@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCaptionContext,captionSideLimit} from '../../src/calls/caption-context.mjs';
 import {liveCaption} from '../../src/chat/model.mjs';
-import {createProvider} from '../../src/chat/provider.mjs';
-import {parseCompanion} from '../../src/companion.mjs';
+import {createProvider,forCall} from '../../src/chat/provider.mjs';
+import {installCompanion,parseCompanion} from '../../src/companion.mjs';
 
 function complete(context,user,assistant){
   const turn=context.begin(user);
@@ -146,4 +146,21 @@ test('directly selecting official Luna keeps subtitle breakpoints without enabli
   assert.equal(bodies[0].model,'gpt-6-luna');assert.equal(bodies[0].store,false);
   assert.equal(bodies[0].reasoning.effort,'none');assert.equal(bodies[0].prompt_cache_options.mode,'explicit');
   assert.equal(bodies[0].input[0].content[0].prompt_cache_breakpoint.mode,'explicit');
+});
+
+test('a call translator overrides old preferences and never falls back to the chat model on denial',async t=>{
+  installCompanion({apiCallEffort:'high'});
+  const translator={source:'api',model:'gpt-6.1-terra',effort:'medium'};
+  const requests=[],caption=forCall(liveCaption);
+  let status=200;
+  t.mock.method(globalThis,'fetch',async(url,init)=>{
+    assert.equal(url,'https://api.openai.com/v1/responses');
+    assert.equal(init.headers.Authorization,'Bearer caption-key');
+    const body=JSON.parse(init.body);
+    requests.push([body.model,body.reasoning?.effort]);
+    return status===200?result():Response.json({error:{}},{status});
+  });
+  assert.equal((await caption('caption-key','帰ったよ。',{translator,captionModel:'gpt-6-luna'})).out,'她回去了。');
+  for(status of [403,404])await assert.rejects(caption('caption-key','帰ったよ。',{translator,captionModel:'auto'}),{http:status});
+  assert.deepEqual(requests,Array(3).fill(['gpt-6.1-terra','medium']));
 });

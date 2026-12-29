@@ -267,7 +267,15 @@ try{
     if($isolated.report.contextWindow -ne 272000 -or $isolated.report.contextTrigger -ne 223040){throw 'automatic subscription window'}
     if(!$isolated.report.callAvailable -or $isolated.report.webMode -ne 'off' -or
        $isolated.report.qqState -ne 'unbound' -or $isolated.report.chatModel -ne 'ChatGPT 订阅 · fixture-chat' -or
-       $isolated.menu.captionModels.Count -ne 1){throw 'keyless phone-only mode'}
+       $isolated.report.captionModel -cne 'subscription:gpt-6-luna' -or
+       $isolated.menu.captionModels.id -notcontains 'subscription:gpt-6-luna' -or
+       $isolated.menu.captionModels.id -notcontains 'subscription:fixture-chat' -or
+       $isolated.menu.captionModels.id -notcontains 'subscription:fixture-vision' -or
+       @($isolated.menu.captionModels|Where-Object {$_.id -notlike 'subscription:*'}).Count){throw 'keyless phone-only mode'}
+    $script:worker=$isolated.worker
+    Send-FixtureRequest @{type='preference';name='captionModel';value='subscription:fixture-chat'}
+    Wait-TestState {$script:slots[$sub.id].report.captionModel -ceq 'subscription:fixture-chat'}
+    if($sub.subscriptionCallModel -ne 'fixture-vision'){throw 'caption selection changed call assistance'}
     Stop-CompanionWorker $sub.id
     $sub.subscriptionWindow=360000
     Save-CompanionBook @($primary,$second,$sub)

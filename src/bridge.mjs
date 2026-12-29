@@ -128,12 +128,13 @@ function startProfile(login){
   const rvc=rvcCatalog();
   // Private one-time panel message. Never add the file catalog to call
   // context, status.json, model instructions or the phone API.
-  emit('callMenu',{ranges:callRanges,...menu,captionModels:captionMenu(companion),rvc:rvcMenu(rvc),
+  const captionModels=captionMenu(companion,{catalog:subscriptionCatalog,hasApi:!!key});
+  emit('callMenu',{ranges:callRanges,...menu,captionModels:captionModels.map(({id,name,hint})=>({id,name,hint})),rvc:rvcMenu(rvc),
     engines:{models:modelAvailability(),ja:hasModel('ja'),zh:hasModel('zh'),
       asr:asrAvailable(),qwenAsr:asrAvailable(undefined,qwenAsr)}});
   voiceReplies=createVoiceReplies({upload:(target,clip)=>uploadQQVoice(bot,target,clip),
     onPhase:phase=>emit('qqSpeech',{phase})});
-  const dialogue=createDialogue({bili,voiceReplies,rvc,canConvert,contextPolicy:contextPolicy(companion,subscriptionCatalog),ttsVoices:ttsOptions,voiceChanges,
+  const dialogue=createDialogue({bili,voiceReplies,rvc,canConvert,captionModels,contextPolicy:contextPolicy(companion,subscriptionCatalog),ttsVoices:ttsOptions,voiceChanges,
     onNativeMenu:menu=>emit('nativeMenu',menu),
     owner:login?.userOpenid,recall,silverVoice:readSilver(folder),frostVoice:readFrost(folder),sugarVoice:readSugar(folder),
     voiceFactory:!key&&companion.callSource==='api'?undefined:hooks=>calls=createCalls({
@@ -141,13 +142,14 @@ function startProfile(login){
       localAsr:companion.localAsr,localService:companion.callSource,
       describe:forCall((jpeg,screen,signal,context)=>describeFrame(jpeg,screen,signal,context,
         (payload,options)=>request(key,payload,options))),
-      delegate:forCall(hooks.delegate),translate:forCall(hooks.translate),phoneRoute:()=>phone.route(),prewarm:true,residentSpeech:voiceReplies,
+      delegate:forCall(hooks.delegate),translate:companion.localAsr?undefined:forCall(hooks.translate),
+      phoneRoute:()=>phone.route(),prewarm:true,residentSpeech:voiceReplies,
       companionName:companion.name,avatar:()=>loadAvatar(undefined,companion.avatar),
       ...(!companion.legacy?{artwork:()=>null}:{}),
       onStatus:(phase,url,local,expiresAt)=>{
       if(phase==='opening')native?.cancel();
       // Only the panel's private pipe receives the loopback capability.
-      if(local?.desktop)emit('liveStatus',{phase,desktop:true,video:local.video,
+      if(local?.desktop)emit('liveStatus',{phase,desktop:true,video:local.video,...(local.wake?{wake:true}:{}),
         ...(local.portUnavailable?{portUnavailable:true}:{}),...(url?{localUrl:url,expiresAt}:{})});
       else emit('liveStatus',{phase,...(local?.fixed?{fixed:true,phoneIssue:local.phoneIssue}:{}),
         ...(url?{matrix:matrixOf(url),expiresAt}:{})});
@@ -318,9 +320,9 @@ input.on('line',async line=>{
     if(item?.type==='bili'&&['login','cancel','logout','resume'].includes(item.action)){
       await localBili?.(item.action);return;
     }
-    if(item?.type==='call'&&['new','end','desktop-voice','desktop-video'].includes(item.action)){
+    if(item?.type==='call'&&['new','end','desktop-voice','desktop-video','desktop-wake'].includes(item.action)){
       const accepted=await localCall?.(item.action);
-      if(!accepted&&item.action.startsWith('desktop-'))emit('desktopDeclined');
+      if(!accepted&&item.action.startsWith('desktop-'))emit('desktopDeclined',item.action==='desktop-wake'?{wake:true}:{});
       return;
     }
     if(item?.type!=='preference')return;
@@ -354,10 +356,11 @@ input.on('line',async line=>{
   mkdirSync(folder,{recursive:true});
   // Resolve the active Codex default once per worker, alongside local warmup.
   // A missing CLI must not prevent a separate API call connection starting.
-  await Promise.all([recall.warm(),companion.chatSource==='subscription'?
+  const liveSubscription=companion.callSource==='subscription'&&!companion.localAsr;
+  await Promise.all([recall.warm(),companion.chatSource==='subscription'||liveSubscription?
     checkSubscription({chatOnly:true}).then(catalog=>{
       subscriptionCatalog=catalog;
-      configureProvider(config.customKey,catalog,config.deepseekKey);
+      if(companion.chatSource==='subscription')configureProvider(config.customKey,catalog,config.deepseekKey);
     }):undefined]);
   if(closing)return;
   if(config.scan===true){

@@ -1,4 +1,5 @@
 import {createNativePreview} from './native-preview.mjs';
+import {networkFailure} from '../subscription/network.mjs';
 import {designSpec,makeVoice,parseTuning} from './native-voice.mjs';
 
 // This API belongs only to the selected local panel's private pipe. No
@@ -46,7 +47,7 @@ export function nativeStudio({key,dialogue,progress,calling,previews=createNativ
       // Preserve a recovery handle after a successful remote creation and a
       // failed local write. Never send this handle to the normal state stream.
       return {result,...(result!=='ok'&&action==='create'?{recovery:output.record.id}:{})};
-    }catch{return {result:'network'};}
+    }catch(error){return {result:networkFailure(error)==='timeout'?'timeout':'network'};}
     finally{creating=null;}
   }
   return {handle,cancel:previews.cancel,refresh:previews.refresh,

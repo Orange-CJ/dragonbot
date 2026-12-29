@@ -10,6 +10,8 @@ import {EventEmitter} from 'node:events';
 import {setTimeout as wait} from 'node:timers/promises';
 import {modelId} from '../companion.mjs';
 import {readModelCatalog,subscriptionOptions,subscriptionEfforts,validWindow} from './options.mjs';
+import {resolveProxy} from './proxy.mjs';
+import {readProxy} from './proxy-settings.mjs';
 
 const processes=new Set();
 export function subscriptionFailure(reason='connection'){
@@ -28,6 +30,7 @@ export function classify(error){
   if(/rate.?limit|usage.?limit|quota|429|insufficient.credit|out.of.credits/i.test(text))return subscriptionFailure('quota');
   if(/sign.in|log.?in|authentication|unauthorized|not authenticated|401|refresh.token/i.test(text))return subscriptionFailure('login');
   if(/model.{0,120}(?:not found|not available|unavailable|not supported|not allowed|not accessible)|(?:unsupported|unknown|invalid) model\b/i.test(text))return subscriptionFailure('model');
+  if(error?.name==='TimeoutError'||/timed?\s*out|ETIMEDOUT|deadline (?:has )?(?:elapsed|exceeded)/i.test(text))return subscriptionFailure('timeout');
   if(/unsupported|method not found|unknown variant|invalid params|invalid request|not available|not (?:allowed|supported)|experimental|403|unknown field/i.test(text))return subscriptionFailure('unsupported');
   return subscriptionFailure('connection');
 }
@@ -69,24 +72,32 @@ export async function codexPath(){
   return cached;
 }
 const disabled=['memories','external_agent_memory_import','shell_tool','shell_snapshot','unified_exec','multi_agent','hooks','apps','plugins','computer_use','image_generation'];
-function cliArgs(logs){
+function cliArgs(logs,source){
   const overrides=['model_provider="openai"','approval_policy="never"','sandbox_mode="read-only"','web_search="disabled"',
     'history.persistence="none"','project_doc_max_bytes=0','memories.use_memories=false','memories.generate_memories=false',
     ...disabled.map(name=>'features.'+name+'=false')];
+  // With explicit choices Codex must not silently fall back to a Windows
+  // proxy. NO_PROXY alone does not cover every Codex transport.
+  if(source==='off'||source==='manual')
+    overrides.push('features.respect_system_proxy=false','features.system_proxy_fallback=false');
   return ['app-server','--stdio','--forced-login-method','chatgpt','--log-dir',logs,...overrides.flatMap(v=>['-c',v])];
 }
 export class CodexSession extends EventEmitter{
-  constructor({find=codexPath,launch=spawn}={}){
+  constructor({find=codexPath,launch=spawn,proxyRoute}={}){
     super();this.find=find;this.launch=launch;this.pending=new Map();this.seq=0;
+    this.proxyRoute=proxyRoute;
   }
   async start(signal){
-    const exe=await this.find();
+    // Long-running bridges pick up a save on the next Codex process. Keep a
+    // live call on its original route. A test may supply an unsaved draft.
+    const [route,exe]=await Promise.all([
+      this.proxyRoute??resolveProxy(readProxy(),cleanEnvironment(),undefined,'subscription'),this.find()]);
     signal?.throwIfAborted();
     this.root=mkdtempSync(join(tmpdir(),'dragonbot-chat-'));
     this.cwd=join(this.root,'empty');
     mkdirSync(this.cwd);
     processes.add(this);
-    const p=this.child=this.launch(exe,cliArgs(join(this.root,'logs')),{cwd:this.cwd,env:cleanEnvironment(),
+    const p=this.child=this.launch(exe,cliArgs(join(this.root,'logs'),route.source),{cwd:this.cwd,env:cleanEnvironment(route.env),
       windowsHide:true,stdio:['pipe','pipe','ignore'],shell:false});
     p.stdin.on('error',()=>this.lost());
     p.on('error',()=>this.lost());
