@@ -129,6 +129,11 @@ $edited=$script:voiceForms.voiceEdit.styles.zh
 $styled=[pscustomobject]@{id='test';name='试用';ttsModels=@{zh='breeze-int4';ja='voxcpm'};refText=$sent.refText;voiceStyles=$sent.voiceStyles;presetStyles=$sent.voiceStyles}
 $script:slots.astra.menu.voices+=@($styled)
 Open-VoiceEditor 'test'
+# The top of the modal overlaps the draggable header. Check the inherited
+# chrome setting because raising Click directly bypasses native hit testing.
+if(![Windows.Shell.WindowChrome]::GetIsHitTestVisibleInChrome($uiVoiceEditAdd)){
+    throw 'The draggable caption intercepts the voice import button'
+}
 if($uiVoiceEditModelZh.SelectedValue -ne 'breeze-int4' -or $edited.card.Visibility -ne 'Visible'){throw 'INT4 settings unavailable'}
 $uiVoiceEditModelZh.SelectedValue='breeze'
 if(!$uiVoiceEditSave.IsEnabled -or (Get-VoiceDraft 'voiceEdit').voiceStyles.zh.tones.bright -ne '雀跃'){throw 'lost INT4 style switching to BF16'}

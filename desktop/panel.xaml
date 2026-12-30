@@ -2243,6 +2243,7 @@
       </Grid>
     </Border>
     <Grid Name="ImportShade" Grid.RowSpan="5" Panel.ZIndex="50" Background="#70202039" Visibility="Collapsed"
+          WindowChrome.IsHitTestVisibleInChrome="True"
           KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle">
       <Border Name="VoiceEditor" Style="{StaticResource Card}" Width="526" MaxHeight="672" VerticalAlignment="Center" Padding="24,22" Visibility="Collapsed">
         <Grid>
