@@ -280,6 +280,7 @@ try{
     Send-FixtureRequest @{type='preference';name='captionModel';value='subscription:fixture-chat'}
     Wait-TestState {$script:slots[$sub.id].report.captionModel -ceq 'subscription:fixture-chat'}
     if($sub.subscriptionCallModel -ne 'fixture-vision'){throw 'caption selection changed call assistance'}
+    . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $repo 'tests/support/codex-panel.ps1'))))
     Stop-CompanionWorker $sub.id
     $sub.subscriptionWindow=360000
     Save-CompanionBook @($primary,$second,$sub)

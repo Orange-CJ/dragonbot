@@ -1209,6 +1209,7 @@ function Send-LiveAction([string]$action) {
     try{
         $msg=@{type='call';action=$action}|ConvertTo-Json -Compress
         $script:worker.StandardInput.WriteLine($msg)
+        if($action -ne 'end'){$script:slots[$script:activeId].pendingCall=$true}
     }catch{Update-LiveView 'failed' $null ($script:callDesktop -or $action.StartsWith('desktop-'))}
 }
 function Start-AstraBrowser([string]$link){
@@ -1599,6 +1600,7 @@ function New-BridgeProcess([string]$exe){
   $config.EnvironmentVariables.Remove('DEEPSEEK_API_KEY')
   $config.EnvironmentVariables.Remove('CODEX_API_KEY')
   $config.EnvironmentVariables['ASTRA_QQ_LOCAL']=$localRoot
+  $config.EnvironmentVariables['ASTRA_CODEX_ROUTE']=if($script:codexRouteSnapshot){$script:codexRouteSnapshot}else{'local'}
   $config.EnvironmentVariables.Remove('ASTRA_FFMPEG')
   $ffmpeg=Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
   if($script:isPortable){$config.EnvironmentVariables['ASTRA_FFMPEG']=Join-Path $localRoot 'bin\ffmpeg.exe'}
@@ -1864,52 +1866,7 @@ $uiRepair.Add_Click({Request-Rebind})
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'native-voice.ps1'))))
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'pet-wake.ps1'))))
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'desktop-pet.ps1'))))
-$script:codexFile=Join-Path $localRoot 'codex-route.txt'
-$script:codexServerFile=Join-Path $localRoot 'codex-ssh.txt'
-function Sync-CodexLocation {
-    $mode='local'
-    $server=''
-    try{
-        if([IO.File]::Exists($script:codexFile)){$mode=[IO.File]::ReadAllText($script:codexFile).Trim()}
-        if([IO.File]::Exists($script:codexServerFile)){$server=[IO.File]::ReadAllText($script:codexServerFile).Trim()}
-    }catch{$mode='invalid'}
-    $script:codexRemote=$mode -ceq 'remote'
-    $valid=$server -cmatch '^(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}@)?[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$'
-    $codexMenu.Visible=$mode -cne 'local' -or [IO.File]::Exists($script:codexServerFile)
-    $uiCodexHostBar.Visibility=if($codexMenu.Visible){'Visible'}else{'Collapsed'}
-    $codexLocalItem.Checked=$mode -ceq 'local'
-    $codexRemoteItem.Checked=$script:codexRemote
-    $codexRemoteItem.Enabled=$valid
-    $codexRemoteItem.Text=if($valid){"远程 SSH · $server"}else{'远程 SSH · 未配置'}
-    $label=if($codexLocalItem.Checked){'本机'}elseif($script:codexRemote -and $valid){"远程 · $server"}else{'配置异常'}
-    $codexMenu.Text="Codex 订阅 · $label"
-    $uiCodexLocation.Text=if($script:codexRemote -and $valid){'Codex 订阅 · 远程 SSH'}else{$codexMenu.Text}
-    $uiCodexSwitch.Content=if($codexLocalItem.Checked){'切换到远程'}else{'切换到本机'}
-    $uiCodexSwitch.IsEnabled=$valid -or !$codexLocalItem.Checked
-    $uiCodexScope.Text=if($valid){"所有伙伴共用，下次新建连接时生效。远程模式会将相关消息、记忆和画面经 SSH 发送至 $server。"}
-        else{'请在 local\codex-ssh.txt 中填写一个有效的 SSH 主机别名。'}
-    Update-ProxyNotice
-}
-function Set-CodexLocation([bool]$remote){
-    $mode=if($remote){'remote'}else{'local'}
-    if(($remote -and (!$codexRemoteItem.Enabled -or $codexRemoteItem.Checked)) -or (!$remote -and $codexLocalItem.Checked)){return}
-    try{
-        $tmp=$script:codexFile+'.'+[guid]::NewGuid().ToString('N')
-        [IO.File]::WriteAllText($tmp,$mode,[Text.Encoding]::ASCII)
-        if([IO.File]::Exists($script:codexFile)){[IO.File]::Replace($tmp,$script:codexFile,[NullString]::Value)}
-        else{[IO.File]::Move($tmp,$script:codexFile)}
-    }catch{Show-Feedback '无法保存 Codex 连接设置，请检查安装目录写入权限。' $true;return}
-    Sync-CodexLocation
-    if($script:catalogs['subscription']){
-        Reset-ProviderModels 'subscription'
-        Update-CatalogStatus
-        Request-CompanionModels $true 'subscription'
-    }
-}
-$uiCodexSwitch.Add_Click({Set-CodexLocation $codexLocalItem.Checked})
-$codexLocalItem.Add_Click({Set-CodexLocation $false})
-$codexRemoteItem.Add_Click({Set-CodexLocation $true})
-Sync-CodexLocation
+. ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'codex-route.ps1'))))
 Read-CompanionBook
 Select-InitialCompanion $initialCompanionId
 Initialize-DesktopPets

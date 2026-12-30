@@ -45,9 +45,13 @@ export function captionMenu(profile,{catalog,hasApi=true}={}){
   }
   if(sources.includes('subscription')){
     if(live!=='subscription')add('subscription:','订阅 · 跟随 Codex','使用当前 Codex 默认模型，消耗订阅额度。','subscription','','low');
-    const rows=[...(catalog?.models??[])];
-    if(profile.chatSource==='subscription')rows.push({id:profile.subscriptionChatModel});
-    if(profile.auxSource==='subscription')rows.push({id:profile.subscriptionCallModel});
+    // A configured chat/assistant ID may belong only to the previous host.
+    // Never reintroduce it into a different subscription's reported catalog.
+    const rows=catalog?.models??[];
+    if(!catalog){
+      if(profile.chatSource==='subscription')rows.push({id:profile.subscriptionChatModel});
+      if(profile.auxSource==='subscription')rows.push({id:profile.subscriptionCallModel});
+    }
     for(const {id,label,efforts} of rows){
       if(!modelId(id)||/^gpt-live/i.test(id))continue;
       add('subscription:'+id,'订阅 · '+(label||id),'使用 '+id+'，消耗订阅额度。','subscription',id,subscriptionEffort(efforts));

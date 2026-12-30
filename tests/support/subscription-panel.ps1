@@ -55,6 +55,8 @@ function Assert-RvcControls([string]$expected){
     if($expected -eq 'Collapsed' -and $uiCenterRvcGroup.Visibility -ne 'Collapsed'){throw 'RVC picker leaked into a non-native call'}
 }
 $script:checks=0;$script:catalogRequests=0
+Reset-SubscriptionCatalog
+if($script:checks){throw 'tray switch opened a closed editor'}
 $script:subscriptionReply='{"ok":true,"realtime":true,"defaultModel":"chat-a","models":[{"id":"chat-a","label":"Chat A","images":true,"window":272000,"maxWindow":872000,"efforts":["low","medium","high","ultra"]},{"id":"call-b","label":"Call B","images":true,"window":500000,"maxWindow":872000,"efforts":["low","medium"]},{"id":"text-c","label":"Text C","images":false}]}'
 $primary=New-CompanionRecord 'astra' 'Astra'
 $primary.useEnv=$false
@@ -154,6 +156,77 @@ if($script:profileDirty -or $uiCompanionChatChoice.SelectedValue -ne 'chat-a' -o
    $uiCompanionAuxChoice.SelectedValue -ne 'call-b'){throw 'login check lost settings or dirtied profile'}
 if($uiCompanionChatEffort.SelectedValue -ne 'ultra' -or $uiCompanionAuxEffort.SelectedValue -ne 'medium' -or
     $uiCompanionWindow.Text -ne '426000'){throw 'did not restore subscription preferences'}
+
+# Changing the shared Codex route must invalidate A before B replies, including
+# model metadata behind the automatic choices. Keep explicit choices as drafts.
+$hostA=$script:subscriptionReply
+$script:codexRemote=$true
+$script:holdLookups=$true
+$script:subscriptionReply='{"ok":false,"reason":"connection"}'
+Reset-SubscriptionCatalog
+if(!$script:catalogs.subscription.job -or $script:catalogs.subscription.rows.Count -or
+   $uiCompanionCatalogHint.Text -match 'chat-a' -or $script:profileDirty){throw 'switch did not immediately reset the catalog'}
+if($uiCompanionChatChoice.Items.Count -ne 2 -or $uiCompanionVoiceChoice.Items.Count -ne 2 -or
+   $uiCompanionAuxChoice.Items.Count -ne 2 -or $uiCompanionChatChoice.SelectedItem.Info -or
+   !$uiCompanionChatChoice.SelectedItem.Unavailable -or $uiCompanionChatChoice.Items[0].Hint -match 'chat-a' -or
+   $uiCompanionChatEffort.IsEnabled -or $uiCompanionChatEffort.Items.Count -ne 1 -or
+   $uiCompanionWindowTip.Text -match '272' -or $uiCompanionWindowHint.Text -match '872'){throw 'stale local models or capabilities'}
+$script:catalogs.subscription.job.task.IsCompleted=$true
+Complete-CompanionLookup
+if($uiCompanionCatalogHint.Text -notmatch 'SSH' -or $uiCompanionChatChoice.SelectedValue -cne 'chat-a' -or
+   $uiCompanionAuxChoice.SelectedValue -cne 'call-b' -or $script:profileDirty){throw 'failed route lost saved selections'}
+$copy=$stored.PSObject.Copy()
+if(!(Save-RouteSettings $copy) -or $copy.subscriptionChatModel -cne 'chat-a' -or $copy.subscriptionChatEffort -ne 'ultra' -or
+   $copy.subscriptionWindow -ne 426000 -or $copy.subscriptionCallModel -cne 'call-b' -or
+   $copy.subscriptionCallEffort -ne 'medium'){throw 'unrelated save replaced unavailable preferences'}
+$script:holdLookups=$false
+$script:subscriptionReply='{"ok":true,"models":[]}'
+Invoke-Button $uiCompanionFetch
+Complete-CompanionLookup
+if($script:catalogs.subscription.loaded -or $uiCompanionCatalogHint.Text -notmatch '未返回可用模型'){throw 'empty remote catalog reported success'}
+$script:subscriptionReply='{"ok":true,"defaultModel":"only-b","models":[{"id":"only-b","label":"Remote B","window":32000,"maxWindow":64000,"efforts":["low","medium"]}]}'
+Invoke-Button $uiCompanionFetch
+Complete-CompanionLookup
+if($script:profileDirty -or !$uiCompanionChatChoice.SelectedItem.Unavailable -or
+   $uiCompanionChatChoice.Items[0].Info.window -ne 32000 -or 'text-c' -in $uiCompanionChatChoice.Items.Id){throw 'remote catalog reused local metadata'}
+# The same ID may also have different limits on B. Flag the mismatch without
+# changing a saved level or budget when saving another field.
+$script:subscriptionReply='{"ok":true,"defaultModel":"only-b","models":[{"id":"only-b","label":"Remote B","window":32000,"maxWindow":64000,"efforts":["low","medium"]},{"id":"chat-a","label":"Remote A","window":16000,"maxWindow":32000,"efforts":["low"]}]}'
+Invoke-Button $uiCompanionFetch
+Complete-CompanionLookup
+if(!$uiCompanionChatEffort.SelectedItem.Unavailable -or $uiCompanionChatEffort.Items.Count -ne 2 -or
+   $uiCompanionWindowHint.Text -notmatch '32' -or $uiCompanionWindowTip.Text -notmatch '16'){throw 'reused capabilities for same model ID'}
+$copy=$stored.PSObject.Copy()
+if(!(Save-RouteSettings $copy) -or $copy.subscriptionChatEffort -ne 'ultra' -or $copy.subscriptionWindow -ne 426000){throw 'lost prior settings on smaller remote catalog'}
+$uiCompanionChatChoice.SelectedValue='only-b'
+if(!$uiCompanionChatEffort.IsEnabled -or !$uiCompanionChatEffort.SelectedItem.Unavailable -or
+   $uiCompanionWindowHint.Text -notmatch '64'){throw 'wrong remote budget or reasoning levels'}
+$uiCompanionChatEffort.SelectedValue='medium'
+$uiCompanionWindow.Text='28000'
+$uiCompanionVoiceChoice.SelectedValue='@default'
+$script:holdLookups=$true
+Invoke-Button $uiCompanionFetch
+$staleRemote=$script:catalogs.subscription.job
+$script:subscriptionReply=$hostA
+$script:codexRemote=$false
+Reset-SubscriptionCatalog
+$staleRemote.task.IsCompleted=$true
+Complete-CompanionLookup
+if($script:catalogs.subscription.loaded -or !$script:catalogs.subscription.job){throw 'late remote catalog replaced the local request'}
+$script:catalogs.subscription.job.task.IsCompleted=$true
+Complete-CompanionLookup
+if(!$script:profileDirty -or $uiCompanionChatChoice.SelectedValue -cne 'only-b' -or !$uiCompanionChatChoice.SelectedItem.Unavailable -or
+   $uiCompanionChatEffort.SelectedValue -ne 'medium' -or $uiCompanionWindow.Text -ne '28000' -or
+   $uiCompanionVoiceChoice.SelectedValue -ne '@default' -or $uiCompanionVoiceChoice.SelectedItem.Info.window -ne 272000){throw 'switch discarded a draft'}
+$priorSave=$script:lastSaved
+Invoke-Button $uiCompanionSave
+if($script:lastSaved -ne $priorSave -or !$script:profileDirty){throw 'saved an unavailable draft model'}
+$script:holdLookups=$false
+Invoke-Button $uiCompanionCancel
+Complete-CompanionLookup
+if($script:profileDirty -or $uiCompanionChatChoice.SelectedValue -ne 'chat-a' -or
+   $uiCompanionChatEffort.SelectedValue -ne 'ultra' -or $uiCompanionWindow.Text -ne '426000'){throw 'lost original choices after route switch'}
+
 $script:subscriptionReply='{"ok":false,"reason":"login"}'
 Invoke-Button $uiCompanionFetch
 Complete-CompanionLookup
