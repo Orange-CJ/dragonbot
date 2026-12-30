@@ -9,6 +9,7 @@ import {openReferenceLibrary,breezeTranscripts} from '../../src/calls/voice-impo
 import {readVoicePaths,referenceFor} from '../../src/calls/voice-paths.mjs';
 import {acceptsCallOption} from '../../src/calls/call-options.mjs';
 import {modelFor,changedRoutes} from '../../src/calls/tts-models.mjs';
+import {styleMenu,workerStyle} from '../../src/calls/voice-styles.mjs';
 import {modelAvailability,speechRoute,breezeHome} from '../../src/calls/live-speech.mjs';
 import {createVoiceReplies} from '../../src/chat/voice-reply.mjs';
 
@@ -59,6 +60,87 @@ test('导入拒绝错误组合、未知模型和不完整逐字稿，仍可在�
   }
   assert.equal(put({ttsModels:{zh:'voxcpm'},breezeStreaming:true}).result,'model');
   assert.equal(put({ttsModels:models,refText}).result,'ok');
+});
+test('新导入的中日声线只用参考音，风格分开保存，重启后只更新改动语言的常驻合成器',t=>{
+  const {root,library,put}=setup(t);
+  const ttsModels={zh:'breeze',ja:'irodori'};
+  const {id}=put({ttsModels,refText,breezeStreaming:false});
+  const fresh=library.resolve(id);
+  for(const lang of ['ja','zh']){
+    const style=workerStyle(fresh,lang);
+    assert.equal(style.dynamic,false);
+    assert.equal(style.prompt,'');
+    assert.equal(style.temperature,undefined);
+    assert.ok(!Object.values(style.tones).some(Boolean));
+  }
+  const zh={prompt:' 慢一点 ',temperature:0.6,dynamic:true,tones:{tease:'窃笑'}};
+  const ja={prompt:'そっと',dynamic:true,tones:{quiet:'静かに'}};
+  assert.equal(change(library,fresh,{voiceStyles:{zh,ja}}).result,'ok');
+  const custom=openReferenceLibrary(root).resolve(id);
+  assert.equal(workerStyle(custom,'zh').prompt,'慢一点');
+  assert.equal(workerStyle(custom,'ja').tones.quiet,'静かに');
+  const voiceStyles={...custom.voiceStyles,ja:{}};
+  assert.equal(change(library,custom,{ttsModels,refText,voiceStyles}).result,'ok');
+  const plain=library.resolve(id);
+  assert.deepEqual(changedRoutes([custom],[plain]),[{id,language:'ja'}]);
+  assert.equal(plain.breezeStreaming,false);
+  assert.deepEqual(plain.voiceStyles.ja,fresh.voiceStyles.ja);
+  assert.equal(change(library,plain,{ttsModels,refText,name:'海风'}).result,'ok');
+  assert.deepEqual(library.resolve(id).voiceStyles,plain.voiceStyles);
+  assert.equal(change(library,plain,{language:'zh'}).result,'ok');
+  assert.deepEqual(library.resolve(id).voiceStyles,{zh:custom.voiceStyles.zh});
+});
+test('未配置风格的旧日语声线继续沿用原语气，清空后不再回填，恢复预设可找回原处理',t=>{
+  const {root,put,library}=setup(t);
+  const {id}=put({language:'ja'});
+  const index=join(root,'references','voices.json');
+  const rows=JSON.parse(readFileSync(index,'utf8'));
+  delete rows[0].voiceStyles;
+  writeFileSync(index,JSON.stringify(rows));
+  const old=library.resolve(id);
+  const menu=()=>styleMenu(library.menu(),modelFor,false).voices[0];
+  assert.equal(workerStyle(old,'ja'),undefined);
+  const preset=menu().voiceStyles.ja;
+  assert.equal(preset.dynamic,true);
+  assert.match(preset.tones.quiet,/夜更け/);
+  assert.equal(change(library,old,{name:'朝露',voiceStyles:{ja:preset}}).result,'ok');
+  assert.equal(library.resolve(id).voiceStyles,undefined);
+  assert.equal(change(library,old,{voiceStyles:{ja:{}}}).result,'ok');
+  const cleared=openReferenceLibrary(root).resolve(id);
+  assert.deepEqual(changedRoutes([old],[cleared]),[{id,language:'ja'}]);
+  assert.equal(menu().voiceStyles.ja.tones.quiet,'');
+  assert.equal(change(library,cleared,{voiceStyles:menu().presetStyles}).result,'ok');
+  assert.equal(workerStyle(library.resolve(id),'ja'),undefined);
+});
+test('大肥鱼保留本机语气开关和采样温度，同名普通录音不继承，清空后移出再恢复仍为空',t=>{
+  const {root}=setup(t);
+  const library=openReferenceLibrary(root,new Map(),{breezeEmotion:true});
+  const stock={name:'大肥鱼',bundled:true,id:'whale',sha256:'a'.repeat(64),language:'zh',ttsModels:{zh:'breeze'},refText};
+  const shared=[stock,{...stock,id:'another',bundled:false}];
+  const [whale,custom]=styleMenu(library.menu(shared),modelFor,true).voices;
+  assert.equal(whale.voiceStyles.zh.dynamic,true);
+  assert.equal(whale.voiceStyles.zh.temperature,0.65);
+  assert.equal(whale.voiceStyles.zh.tones.bright,'惊喜');
+  assert.equal(custom.voiceStyles.zh.prompt,'');
+  assert.equal(custom.presetStyles.zh,undefined);
+  assert.equal(change(library,stock,{name:'鲸鲸',voiceStyles:whale.voiceStyles},shared).result,'ok');
+  assert.equal(library.resolve(stock.id,stock).voiceStyles,undefined);
+  assert.equal(change(library,stock,{name:'鲸鲸',voiceStyles:{zh:{}}},shared).result,'ok');
+  for(const operation of ['remove','restore'])assert.equal(change(library,stock,{operation},shared).result,'ok');
+  assert.equal(workerStyle(openReferenceLibrary(root).resolve(stock.id,stock),'zh').prompt,'');
+});
+test('校验风格语种、情绪、提示词与温度，无效设置不写入声线库',t=>{
+  const {put,library}=setup(t);
+  for(const zh of [{temperature:0},{temperature:2.01},{temperature:'1'},{tones:{unknown:'a'}},
+    {prompt:'字'.repeat(241)},{tones:{soft:'あ'.repeat(161)}},{dynamic:'on'},{prompt:'<soft>'}]){
+    assert.equal(put({ttsModels:models,refText,voiceStyles:{zh}}).result,'style');
+  }
+  assert.equal(put({ttsModels:models,refText,voiceStyles:{ja:{}}}).result,'style');
+  assert.equal(put({language:'ja',voiceStyles:{ja:{temperature:1}}}).result,'style');
+  assert.equal(library.menu().voices.length,0);
+  const {id}=put({ttsModels:models,refText,voiceStyles:{zh:{prompt:'愉快',temperature:0.1}}});
+  assert.equal(library.resolve(id).voiceStyles.zh.temperature,0.1);
+  assert.equal(library.resolve(id).voiceStyles.ja,undefined);
 });
 test('流式开关按声线共享，编辑后跨伙伴生效，保留常驻配音进程',t=>{
   const {root,library,put}=setup(t);
@@ -158,6 +240,14 @@ test('实际可用性取决于选中的推理环境，缺文件不擅自切换�
     const p=join(home,rel);mkdirSync(dirname(p),{recursive:true});writeFileSync(p,'stub');
   }};
   mock(paths.ttsHome,['VoxCPM/.venv/Scripts/python.exe','VoxCPM/src/voxcpm/__init__.py','models/VoxCPM2/config.json']);
+  assert.equal(modelAvailability(paths).voxcpm,false);
+  assert.equal(referenceFor('whale',paths),null);
+  mock(paths.ttsHome,['models/VoxCPM2/pytorch_model.bin']);
+  assert.equal(modelAvailability(paths).voxcpm,false);
+  const vae=join(paths.ttsHome,'models/VoxCPM2/audiovae.safetensors');
+  writeFileSync(vae,'');
+  assert.equal(modelAvailability(paths).voxcpm,false);
+  writeFileSync(vae,'stub');
   const both={ttsModels:models,refText};
   assert.deepEqual(modelAvailability(paths),{voxcpm:true,irodori:false,breeze:false});
   const fallback=referenceFor('whale',paths);

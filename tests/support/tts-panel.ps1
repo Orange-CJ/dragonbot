@@ -29,13 +29,60 @@ $script:importPanel=@{kind='voice';worker=$script:worker;id='astra';file='示例
 $uiImportTitle.Text='导入声线'
 $uiImportFile.Text='示例声线.wav'
 $uiImportShade.Visibility='Visible'
+$script:speechEngines.models=@{voxcpm=$false;breeze=$false;irodori=$false}
+Set-VoiceModels 'voice' $null
+if($uiImportModelZh.Items.Count -ne 1 -or $uiImportModelZh.SelectedValue -ne 'breeze' -or
+   $uiImportModelJa.Items.Count -ne 1 -or $uiImportModelJa.SelectedValue -ne 'irodori'){throw 'legacy model offered on fresh install'}
+$script:speechEngines.models.voxcpm=$true
+Set-VoiceModels 'voice' $null
+if($uiImportModelZh.SelectedValue -ne 'voxcpm' -or $uiImportModelJa.SelectedValue -ne 'voxcpm'){throw 'VoxCPM-only installation'}
+$script:speechEngines.models=@{voxcpm=$true;breeze=$true;irodori=$true}
 Set-VoiceModels 'voice' $null
 Receive-FileImport @{request=10;result='preview';info=@{seconds=6.3;rate=24000;bits=16;channels=1};revision='r1'}
-if(!$uiImportConfirm.IsEnabled -or $uiImportTranscriptField.Visibility -ne 'Collapsed'){throw 'initial import'}
-if(($uiImportModelZh.Items.Tag -join ',') -ne 'voxcpm,breeze' -or ($uiImportModelJa.Items.Tag -join ',') -ne 'irodori,voxcpm'){throw 'wrong model list'}
+if($uiImportConfirm.IsEnabled -or $uiImportTranscriptField.Visibility -ne 'Visible' -or
+    $uiImportModelZh.SelectedValue -ne 'breeze' -or $uiImportModelJa.SelectedValue -ne 'irodori'){throw 'initial import'}
+if(($uiImportModelZh.Items.Tag -join ',') -ne 'breeze,voxcpm' -or ($uiImportModelJa.Items.Tag -join ',') -ne 'irodori,voxcpm'){throw 'wrong model list'}
 $script:importPanel.request=11
 Receive-FileImport @{request=11;result='preview';info=@{seconds=6.3;rate=24000;bits=16;channels=1};revision='r2';suggestedText='核对原文。'}
+$zhInputs=$script:voiceForms.voice.styles.zh
+$jaInputs=$script:voiceForms.voice.styles.ja
+$clean=(Get-VoiceDraft 'voice').voiceStyles
+foreach($lang in 'zh','ja'){
+    $cfg=$clean[$lang]
+    if(!$cfg -or $cfg.dynamic -or $cfg.prompt -or $cfg.temperature -or ($cfg.tones.Values -join '')){throw 'new voice acquired a prompt'}
+}
+if($zhInputs.sampling.Visibility -ne 'Visible' -or $jaInputs.sampling.Visibility -ne 'Collapsed' -or
+   $zhInputs.restore.Visibility -ne 'Collapsed'){throw 'wrong style controls'}
+$zhInputs.body.IsExpanded=$true
+$zhInputs.prompt.Text='轻巧自然'
+$zhInputs.dynamic.IsChecked=$true
+$zhInputs.bright.Text='雀跃'
+$jaInputs.body.IsExpanded=$true
+$jaInputs.prompt.Text='穏やかに'
+$jaInputs.dynamic.IsChecked=$true
+$jaInputs.tease.Text='からかうように'
+if($zhInputs.tones.Visibility -ne 'Visible' -or $jaInputs.tones.Visibility -ne 'Visible'){throw 'missing tone fields'}
+foreach($bad in 'abc','NaN','0','0.09','2.01','9,5'){
+    $zhInputs.temperature.Text=$bad
+    if($uiImportConfirm.IsEnabled -or $zhInputs.summary.Text -notmatch '采样温度'){throw 'bad temperature'}
+}
+foreach($valid in '0.1','2','','0.65'){
+    $zhInputs.temperature.Text=$valid
+    if(!$uiImportConfirm.IsEnabled){throw 'valid temperature refused'}
+}
+$zhInputs.dynamic.IsChecked=$false
+if($zhInputs.tones.Visibility -ne 'Collapsed' -or $zhInputs.bright.Text -ne '雀跃'){throw 'lost tone draft'}
+$zhInputs.dynamic.IsChecked=$true
+$uiImportLanguages.SelectedIndex=2
+$jaDraft=Get-VoiceDraft 'voice'
+if($jaDraft.voiceStyles.zh -or $jaDraft.voiceStyles.ja.temperature -or $jaDraft.voiceStyles.ja.prompt -ne '穏やかに' -or
+   $jaDraft.voiceStyles.ja.tones.tease -ne 'からかうように'){throw 'wrong Japanese style'}
+$uiImportLanguages.SelectedIndex=0
 $uiImportModelZh.SelectedValue='breeze'
+$uiImportModelJa.SelectedValue='voxcpm'
+if($jaInputs.card.Visibility -ne 'Collapsed' -or (Get-VoiceDraft 'voice').voiceStyles.ja){throw 'VoxCPM inherited style settings'}
+$uiImportModelJa.SelectedValue='irodori'
+if((Get-VoiceDraft 'voice').voiceStyles.ja.prompt -ne '穏やかに'){throw 'lost Irodori draft'}
 $uiImportModelJa.SelectedValue='voxcpm'
 if(!$uiImportConfirm.IsEnabled -or $uiImportRefText.Text -ne '核对原文。'){throw 'missing local suggestion'}
 if(!$uiImportBreezeStreaming.IsChecked -or !$uiImportBreezeStreaming.IsEnabled){throw 'new Breeze voice defaults to streaming'}
@@ -57,6 +104,8 @@ $uiImportConfirm.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Pri
 $sent=$script:worker.StandardInput.ToString()|ConvertFrom-Json
 if($sent.ttsModels.zh -ne 'breeze' -or $sent.ttsModels.ja -ne 'voxcpm' -or $sent.refText -ne $uiImportRefText.Text){throw 'missing fields on import'}
 if($sent.breezeStreaming -isnot [bool] -or $sent.breezeStreaming){throw 'import lost opt-out'}
+if($sent.voiceStyles.zh.temperature -ne 0.65 -or !$sent.voiceStyles.zh.dynamic -or $sent.voiceStyles.zh.tones.bright -ne '雀跃' -or
+    $sent.voiceStyles.zh.prompt -ne '轻巧自然' -or $sent.voiceStyles.ja){throw 'incorrect import style'}
 Receive-FileImport @{request=$sent.request;result='transcript'}
 if(!$uiImportConfirm.IsEnabled -or !$uiImportRefText.Text -or !$uiImportWarning.Text){throw 'lost rejected draft'}
 $script:worker.StandardInput=[IO.StringWriter]::new()
@@ -65,6 +114,50 @@ $script:voiceClips=@{u123=$clip}
 $quiet=[pscustomobject]@{id='u456';name='另一条声线';ttsModels=$sent.ttsModels;refText=$sent.refText;breezeStreaming=$false}
 $script:slots.astra.menu.voices=@($clip,$quiet)
 $script:slots.astra.menu.voiceRevision='r2'
+$edited=$script:voiceForms.voiceEdit.styles.zh
+$styled=[pscustomobject]@{id='test';name='试用';ttsModels=$sent.ttsModels;refText=$sent.refText;voiceStyles=$sent.voiceStyles;presetStyles=$sent.voiceStyles}
+$script:slots.astra.menu.voices+=@($styled)
+Open-VoiceEditor 'test'
+if($uiVoiceEditSave.IsEnabled -or $edited.prompt.Text -ne '轻巧自然' -or $edited.bright.Text -ne '雀跃' -or
+   $edited.temperature.Text -ne '0.65' -or $edited.restore.Visibility -ne 'Visible'){throw 'style not restored'}
+$edited.body.IsExpanded=$true
+$edited.temperature.Text='2.5'
+if($uiVoiceEditSave.IsEnabled){throw 'invalid temperature allowed'}
+$edited.temperature.Text='0.65'
+$edited.clear.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+$plain=(Get-VoiceDraft 'voiceEdit').voiceStyles.zh
+if(!$uiVoiceEditSave.IsEnabled -or $plain.dynamic -or $plain.prompt -or $plain.temperature -or ($plain.tones.Values -join '') -or
+    $uiVoiceEditRefText.Text -ne $sent.refText){throw 'did not clear only voice settings'}
+$edited.restore.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+if($uiVoiceEditSave.IsEnabled -or (Get-VoiceDraft 'voiceEdit').voiceStyles.zh.tones.bright -ne '雀跃'){throw 'restore preset'}
+$edited.soft.Text='特别轻柔'
+if(!$uiVoiceEditSave.IsEnabled){throw 'tone-only edit'}
+$uiVoiceEditSave.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+$patch=$script:worker.StandardInput.ToString()|ConvertFrom-Json
+if($patch.voiceStyles.zh.tones.soft -ne '特别轻柔' -or $patch.voiceStyles.zh.temperature -ne 0.65){throw 'edit style omitted'}
+Receive-FileImport @{request=$patch.request;result='style'}
+if(!$uiVoiceEditSave.IsEnabled -or $uiVoiceEditStatus.Text -notmatch '风格' -or $edited.soft.Text -ne '特别轻柔'){throw 'did not retain invalid draft'}
+$script:worker.StandardInput=[IO.StringWriter]::new()
+$script:speechEngines.models.voxcpm=$false
+$legacy=[pscustomobject]@{id='u789';name='旧录音';imported=$true}
+$onlyJa=[pscustomobject]@{id='u999';name='日语旧录音';language='ja';imported=$true}
+$script:slots.astra.menu.voices+=@($legacy,$onlyJa)
+Open-VoiceEditor 'u789'
+if($edited.prompt.Text -or $edited.prompt.CanUndo -or $edited.restore.Visibility -ne 'Collapsed'){throw 'style leaked across voices'}
+if($uiVoiceEditModelZh.SelectedItem.IsEnabled -or (Get-VoiceDraft 'voiceEdit').ttsModels.zh -ne 'voxcpm' -or
+    $uiVoiceEditSave.IsEnabled -or $uiVoiceEditModelWarning.Text -notmatch '原声线'){throw 'legacy voice silently changed'}
+$uiVoiceEditName.Text='只改名字'
+if(!$uiVoiceEditSave.IsEnabled -or (Get-VoiceDraft 'voiceEdit').ttsModels.zh -ne 'voxcpm'){throw 'rename lost old voice'}
+$uiVoiceEditModelZh.SelectedValue='breeze'
+if($uiVoiceEditSave.IsEnabled -or $uiVoiceEditTranscriptField.Visibility -ne 'Visible'){throw 'switch to Breeze without transcript'}
+$uiVoiceEditList.SelectedValue='u999'
+$uiVoiceEditLanguages.SelectedValue='both'
+if($uiVoiceEditModelZh.Items.Count -ne 1 -or $uiVoiceEditModelZh.SelectedValue -ne 'breeze' -or
+    $uiVoiceEditModelJa.Items.Count -ne 1 -or $uiVoiceEditModelJa.SelectedValue -ne 'irodori'){throw 'legacy option leaked to other voice'}
+$uiVoiceEditList.SelectedValue='u123'
+if($uiVoiceEditModelJa.SelectedItem.IsEnabled -or (Get-VoiceDraft 'voiceEdit').ttsModels.ja -ne 'voxcpm' -or
+    $uiVoiceEditModelZh.Items.Count -ne 1){throw 'explicit legacy Japanese mapping lost'}
+$script:speechEngines.models.voxcpm=$true
 Open-VoiceEditor 'u123'
 if($uiVoiceEditSave.IsEnabled -or $uiVoiceEditModelZh.SelectedValue -ne 'breeze' -or
     $uiVoiceEditModelJa.SelectedValue -ne 'voxcpm' -or $uiVoiceEditRefText.Text -ne $sent.refText){throw 'reopen'}
@@ -127,7 +220,7 @@ Sync-CallCenter $false $true
 if($uiCenterVoice.Tag -ne 'ttsZh' -or !$uiCenterTrial.IsEnabled -or $uiCenterDescription.Text -notmatch 'DeepSeek.*Breeze TTS 2'){throw 'local speech model'}
 $script:stats.asrModel='qwen3-asr-0.6b-int8'
 Sync-CallCenter $false $true
-if($uiCenterHint.Text -notmatch '选 4 安装 Qwen3-ASR'){throw 'missing Qwen ASR installation hint'}
+if($uiCenterHint.Text -notmatch '选 3 安装 Qwen3-ASR'){throw 'missing Qwen ASR installation hint'}
 $script:speechEngines.asr=$false
 $script:speechEngines.qwenAsr=$true
 Sync-CallCenter $false $true
@@ -158,11 +251,38 @@ foreach($language in 'zh','ja'){
     $uiQQVoiceJa.IsChecked=$language -eq 'ja'
     [void]$script:worker.StandardInput.GetStringBuilder().Clear()
     Open-FileImport 'voice'
+    if($zhInputs.prompt.Text -or $jaInputs.prompt.Text -or $zhInputs.dynamic.IsChecked -or $jaInputs.body.IsExpanded){throw 'stale style on new voice'}
     if(!$uiImportBreezeStreaming.IsChecked){throw 'new import inherited the previous voice setting'}
     $request=$script:worker.StandardInput.ToString()|ConvertFrom-Json
     if($request.action -ne 'preview' -or $request.kind -ne 'voice' -or
         $uiImportLanguages.SelectedItem.Tag -ne $language){throw 'QQ import language'}
     [void](Close-FileImport $true)
 }
+# Fully populated non-ASCII prompts are escaped on the private bridge.
+$script:tab='Live'
+[void]$script:worker.StandardInput.GetStringBuilder().Clear()
+Open-FileImport 'voice'
+Receive-FileImport @{request=$script:importPanel.request;result='preview';info=@{seconds=6.3;rate=24000;bits=16;channels=1};revision='r3'}
+[void]$script:worker.StandardInput.GetStringBuilder().Clear()
+$uiImportLanguages.SelectedIndex=0
+$uiImportRefText.Text='声'*1000
+foreach($fields in $zhInputs,$jaInputs){
+    $fields.body.IsExpanded=$true
+    $fields.prompt.Text='柔'*240
+    $fields.dynamic.IsChecked=$true
+    foreach($tone in $script:voiceTones){$fields[$tone].Text='轻'*160}
+}
+$size=[Windows.Size]::new($window.Width,$window.Height)
+$window.Content.Measure($size)
+$window.Content.Arrange([Windows.Rect]::new($size))
+$window.Content.UpdateLayout()
+if($uiImportBody.ScrollableHeight -le 0 -or $uiImportBody.ViewportHeight -lt 150 -or
+    $uiImportCard.ActualHeight -gt $size.Height){throw 'expanded settings cannot scroll'}
+$uiImportConfirm.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
+$line=$script:worker.StandardInput.ToString()
+$record=$line|ConvertFrom-Json
+if($line.Length -le 8192 -or $line.Length -gt 32768 -or
+    $record.voiceStyles.ja.tones.bright.Length -ne 160 -or $record.voiceStyles.zh.prompt.Length -ne 240){throw 'long style payload lost'}
+[void](Close-FileImport $true)
 $window.Close()
 Write-Output 'tts-ui-ok'

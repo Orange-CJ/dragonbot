@@ -90,8 +90,8 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
   const maxSegments=sessionBudget(250,duration);
   if(!['ja','zh'].includes(language))throw new Error('unsupported language');
   const chinese=language==='zh';
-  const whale=chinese&&voice.model==='breeze'&&voice.dynamicTone===true;
-  const delivery=reactions&&(whale||!chinese&&voice.model==='irodori')?phraseDelivery():null;
+  const expressiveChinese=chinese&&voice.model==='breeze'&&voice.dynamicTone===true;
+  const delivery=reactions&&(expressiveChinese||!chinese&&voice.model==='irodori')?phraseDelivery():null;
   const captions=chinese?null:createCaptionContext();
   let captionTurn,observer,assessed=false;
   const feed=voiceFeed(waitMs),seen=new Set(),history=[],queue=[],gate=speechGate(language);
@@ -256,7 +256,7 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
     // the words in this clip, even when rendering ahead of playback.
     const choice=delivery?.select(job.toneIds);
     if(choice){job.tone=choice.style;job.toneCue=choice.id;}
-    return job.tone??(whale?mandarinTone(job.line):tone(job.line));
+    return job.tone??(expressiveChinese?mandarinTone(job.line):tone(job.line));
   }
   async function render(job){
     const {raw,signal}=job;

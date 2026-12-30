@@ -1,4 +1,4 @@
-import {existsSync,lstatSync,readFileSync,realpathSync} from 'node:fs';
+import {existsSync,lstatSync,readFileSync,realpathSync,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -112,7 +112,19 @@ export function hasEngine(model,paths=voicePaths){
   const {entry,exe,home}=speechRunner(model,paths);
   if(!existsSync(entry)||!existsSync(exe))return false;
   if(model==='irodori')return hasIrodoriFiles(home);
-  if(model==='voxcpm')return ['VoxCPM/src/voxcpm','models/VoxCPM2/config.json'].every(p=>existsSync(join(home,p)));
+  if(model==='voxcpm'){
+    // An interrupted legacy install may only contain config.json. Support both
+    // checkpoint formats accepted by the original VoxCPM 2 loader.
+    const present=name=>{
+      try{
+        const file=statSync(join(home,'models','VoxCPM2',name));
+        return file.isFile()&&file.size>0;
+      }catch{return false;}
+    };
+    return existsSync(join(home,'VoxCPM/src/voxcpm'))&&present('config.json')&&
+      (present('model.safetensors')||present('pytorch_model.bin'))&&
+      (present('audiovae.pth')||present('audiovae.safetensors'));
+  }
   const weights=join(home,'models','Breeze-TTS-2');
   return ['breeze_infer/runtime.py','breeze_infer/templates.py','models/fast_streaming.py']
     .every(p=>existsSync(join(home,'engine',p)))&&

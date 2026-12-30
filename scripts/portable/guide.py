@@ -2,8 +2,8 @@
 def intro(full):
     edition = '完整绿色版' if full else '轻量绿色版'
     speech = '''要用本地配音或 DeepSeek 通话，在「通话中心」选择中文或日语。
-  中文默认用大肥鱼 · Breeze TTS 2，日语默认用银龙 · Irodori。也能改用 VoxCPM 2。
-  三套配音需要 NVIDIA 显卡及支持 CUDA 13 的驱动。Breeze 还需 BF16。首次加载模型需要一些时间。
+  中文默认用大肥鱼 · Breeze TTS 2，日语默认用银龙 · Irodori。
+  两套配音需要 NVIDIA 显卡及支持 CUDA 13 的驱动。Breeze 还需 BF16。首次加载模型需要一些时间。
   SenseVoice 和 Qwen3-ASR 都使用 CPU。可在「通话设置」选择。''' if full else '''本包适合文字聊天、QQ 私聊和 GPT-Live 原生通话。包含 SenseVoice，未附 Qwen3-ASR 和本地配音。
   想用大肥鱼的 DeepSeek 本地识别通话或中日语配音，请下载完整绿色版。'''
     return f'''DragonBot   ·   {edition}   ·   Windows x64
@@ -61,6 +61,7 @@ def notice(stage, full):
     text = text.replace('npm 依赖以原始 tgz 提供，详见各包和锁文件。', 'npm 依赖请查阅随包的许可证及上游项目。')
     text = text.replace('保留原始压缩包、GPL 许可及 README', '随附 GPL 许可及 README')
     if full:
+        text = text.replace('VoxCPM 2、Irodori-TTS', 'Irodori-TTS')
         text = text[:text.index('运行环境包含 uv、')] + (
             '运行时包含 python-build-standalone、PyTorch、torchaudio 等。Python 依赖和 CUDA 库适用各自许可。\n'
             '仅保留推理环境，省去开发头文件、安装缓存和部分前端资源。各模块原有许可证见 local/tts/lib 中对应包与 dist-info 目录。\n'

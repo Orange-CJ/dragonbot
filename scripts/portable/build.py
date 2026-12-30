@@ -59,7 +59,7 @@ def provision(offline, expected, build):
         raise ValueError('需使用校验过的便携 Node.js。请检查构建机 PATH。')
     env.update(npm_execpath=str(node.parent/'node_modules/npm/bin/npm-cli.js'),
                PATH=str(node.parent)+os.pathsep+env['PATH'])
-    run([node, 'scripts/setup.mjs', '--source', 'offline', '--default', '--zh', '--ja', '--breeze', '--qwen-asr'], work)
+    run([node, 'scripts/setup.mjs', '--source', 'offline', '--default', '--ja', '--breeze', '--qwen-asr'], work)
 
 
 def main():

@@ -46,6 +46,7 @@ for (const name of ['desktop/shortcuts.ps1', 'desktop/panel.ps1', 'desktop/panel
                     'desktop/native-voice.ps1', 'src/calls/native-preview.mjs', 'src/calls/native-studio.mjs', 'src/calls/native-voice.mjs',
                     'scripts/update.ps1', 'scripts/update.mjs', 'scripts/update/archive.mjs', 'scripts/update/git.mjs', 'scripts/update/github.mjs',
                     'src/bridge.mjs', 'src/desktop-import.mjs', 'src/memory/import.mjs', 'src/calls/voice-import.mjs',
+                    'src/calls/voice-styles.mjs', 'voice/style-presets.json',
                     'src/memory/editor.mjs', 'src/memory/export.mjs', 'web/call/live.html',
                     'web/studio/preview.html', 'web/studio/preview.css', 'web/studio/preview.js',
                     'prompts/人格设定.md', 'prompts/语音人格.md', 'prompts/大肥鱼.md', 'prompts/大肥鱼语音.md',
@@ -74,9 +75,9 @@ const renderers=avatarRuntimes();
 report('LangCore 渲染组件',renderers.has('/dragon-runtime.js'),'安装方式见 docs/可选组件.md');
 report('Cubism Web 渲染组件',renderers.has('/cubism-core.js'),'可用官方 5 R6 压缩包安装');
 report((dragon?.custom?'自选动态形象':'银龙动态形象')+(dragon?.decisions?' · 已允许 Decisions 表情':''),!!dragon,'使用静态头像，安装方式见 docs/可选组件.md');
-report('大肥鱼 · 蓝鲸女仆',!!loadAvatar(undefined,'whale'),'运行安装环境.cmd 选择 11，不安装也能使用大肥鱼人格');
-report('本地识别 · SenseVoice',asrAvailable(),'运行安装环境.cmd 选择 10，或选 4 使用 Qwen3-ASR');
-report('本地识别 · Qwen3-ASR 0.6B INT8',asrAvailable(undefined,qwenAsr),'运行安装环境.cmd 选择 4，使用 CPU，和 SenseVoice 可任选其一');
+report('大肥鱼 · 蓝鲸女仆',!!loadAvatar(undefined,'whale'),'运行安装环境.cmd 选择 10，不安装也能使用大肥鱼人格');
+report('本地识别 · SenseVoice',asrAvailable(),'运行安装环境.cmd 选择 9，或选 3 使用 Qwen3-ASR');
+report('本地识别 · Qwen3-ASR 0.6B INT8',asrAvailable(undefined,qwenAsr),'运行安装环境.cmd 选择 3，使用 CPU，和 SenseVoice 可任选其一');
 if (voicePaths.error) {
   report('本机语音配置', false, voicePaths.error, true);
 } else {
@@ -91,9 +92,9 @@ if (voicePaths.error) {
   }
   const configured=clips.filter(v=>!v.bundled);
   const expected = Number(!!voicePaths.referenceSha256) + (voicePaths.referenceVoices?.length ?? 0);
-  report('VoxCPM 2 引擎文件（中文、日语）',hasEngine('voxcpm'),'运行安装环境.cmd 选择 1 安装 VoxCPM 2');
+  if(hasEngine('voxcpm'))report('VoxCPM 2 引擎文件（旧版兼容）',true);
   report('Irodori 引擎文件（仅日语）',hasEngine('irodori'),'运行安装环境.cmd 选择 2 安装 Irodori');
-  report('Breeze TTS 2 引擎文件（中文）',hasEngine('breeze'),'运行安装环境.cmd 选择 3 自动安装，或选 B 连接已有目录');
+  report('Breeze TTS 2 引擎文件（中文）',hasEngine('breeze'),'运行安装环境.cmd 选择 1 自动安装，或选 B 连接已有目录');
   for(const [lang,name] of [['zh','中文'],['ja','日语']]){
     if(hasModel(lang))report(name+' 可用参考音',clips.some(clip=>canSpeak(lang,clip.id)),
       '可在通话中心导入对应语言的声线，已导入的个人声线请在面板查看');

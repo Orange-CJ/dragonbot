@@ -6,11 +6,13 @@ from queue import Queue
 import runpy
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock, call
 
 import numpy as np
 
 root = Path(__file__).resolve().parents[2] / 'voice'
 breeze = runpy.run_path(str(root / 'live-breeze.py'))
+VoiceStyle = breeze['VoiceStyle']
 stream_pcm = breeze['stream_pcm']
 requests = runpy.run_path(str(root / 'tts_runtime.py'))['_requests']
 
@@ -19,9 +21,12 @@ def chunk(level, count=1920, frames=1):
     return SimpleNamespace(audio=np.full(count, level), codec_frames=frames, sample_rate=24000)
 
 
-class BreezeStream(unittest.TestCase):
+class BreezeVoiceStyle(unittest.TestCase):
     def test_whale_uses_exactly_one_label_and_resets_to_the_fixed_direction(self):
-        direct = breeze['whale_direction']
+        default = VoiceStyle({}, True)
+        self.assertEqual(default.temperature, 0.65)
+        self.assertEqual(default.direction('bright'), breeze['WHALE_DIRECTION'])
+        direct = VoiceStyle({'emotion': True}, True).direction
         for tone, expected in [('quiet', '轻声'), ('warm', '亲切'), ('tease', '调皮'),
                                ('bright', '惊喜'), ('soft', '安慰')]:
             self.assertEqual(direct(tone), expected)
@@ -29,6 +34,57 @@ class BreezeStream(unittest.TestCase):
         for invalid in ['[惊喜]', 'bright。', '惊喜', '', 'unknown', {}, [], True]:
             self.assertEqual(direct(invalid), breeze['WHALE_DIRECTION'])
 
+    def test_blank_overrides_bundled_settings_and_does_not_leak_to_imports(self):
+        for style in [VoiceStyle({'emotion': True}, False),
+                      VoiceStyle({'emotion': True, 'style': {}}, True),
+                      VoiceStyle({'style': {'dynamic': True, 'tones': {'bright': '  '}}}, True)]:
+            self.assertIsNone(style.temperature)
+            request = {'text': '这是我的新声线。'}
+            self.assertEqual(style.configure(request, 'bright'), ('ref_clone_tata', 1.0))
+            self.assertEqual(request, {'text': '这是我的新声线。'})
+
+    def test_cues_replace_base_only_when_enabled_and_nonempty(self):
+        settings = dict(prompt=' 自然 ', dynamic=True, temperature=0.8, tones={'quiet': ' 平静 ', 'bright': ''})
+        for bundled in [False, True]:
+            style = VoiceStyle({'style': settings}, bundled)
+            self.assertEqual(style.temperature, 0.8)
+            self.assertEqual(style.direction(None), '自然')
+            self.assertEqual(style.direction('bright'), '自然')
+            self.assertEqual(style.direction('指令'), '自然')
+            self.assertEqual(style.direction('quiet'), '平静')
+            static = VoiceStyle({'emotion': True, 'style': dict(settings, dynamic=False)}, bundled)
+            self.assertEqual(static.direction('quiet'), '自然')
+
+    def test_partial_dynamic_settings_warm_and_switch_both_graphs(self):
+        style = VoiceStyle({'style': {'dynamic': True, 'tones': {'bright': '兴奋'}}}, False)
+        rt = Mock()
+        style.capture(rt)
+        self.assertEqual(rt._ensure_graphs.call_args_list,
+                         [call(1, 1.0, depth_bucket_sizes=[1, 2]), call(2, 4.0, depth_bucket_sizes=[1, 2])])
+        rt._depth_decoder_graph.capture.assert_called_once_with()
+        for tone in [None, 'bright', 'warm', 'bright', 'unknown']:
+            request = {'text': '回来了。'}
+            mode = style.configure(request, tone)
+            if tone == 'bright':
+                self.assertEqual(mode, ('ref_edit_tata', 4.0))
+                self.assertEqual(request['instruction'], '兴奋')
+            else:
+                self.assertEqual(mode, ('ref_clone_tata', 1.0))
+                self.assertNotIn('instruction', request)
+        for bundled, branches, guidance in [(False, 1, 1.0), (True, 2, 4.0)]:
+            rt = Mock()
+            VoiceStyle({}, bundled).capture(rt)
+            rt._ensure_graphs.assert_called_once_with(branches, guidance, depth_bucket_sizes=[branches])
+
+    def test_rejects_invalid_worker_style(self):
+        for style in [None, {'prompt': '<ins_eos>'}, {'prompt': '声' * 241}, {'dynamic': 'false'},
+                      {'tones': {'warm': '字' * 161}}, {'tones': {'bad': '标签'}}, {'temperature': True},
+                      {'temperature': 0.09}, {'temperature': 2.01}, {'temperature': '1'}]:
+            with self.subTest(style=style), self.assertRaises(ValueError):
+                VoiceStyle({'style': style}, False)
+
+
+class BreezeStream(unittest.TestCase):
     def test_audio_before_eos_preserves_pause_and_gain(self):
         blocks = []
 

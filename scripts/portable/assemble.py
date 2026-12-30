@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import zipfile
 
-from archive import FULL, LITE, ROOT, add, json_bytes, windows_text
+from archive import FULL, LITE, ROOT, add, check_voices, json_bytes, windows_text
 from guide import intro, notice
 from payload import checked, NODE, NODE_HASH, digest
 
@@ -92,10 +92,11 @@ def finish(repo, build, out, runtime, runtime_index, full):
     target, draft = folder/name, folder/(name+'.building')
     if target.exists() or draft.exists():
         raise FileExistsError('已存在同名成品或构建文件，未覆盖 '+str(target))
-    files = public_files(repo, build, full)
     index = runtime_index.copy()
-    if full != ('app/local/tts/VoxCPM/.venv/Scripts/python.exe' in index):
-        raise ValueError('运行包版本不匹配')
+    for path, expected in check_voices(build/'DragonBot', index, full).items():
+        if tuple(index[path]) != expected:
+            raise ValueError('运行包模型校验不符 '+path)
+    files = public_files(repo, build, full)
     packages = runtime_packages(repo, build, index)
     with runtime.open('rb') as src, draft.open('xb') as dst:
         shutil.copyfileobj(src, dst, 4*1024**2)

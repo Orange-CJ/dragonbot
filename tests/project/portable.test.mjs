@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {copyFileSync,mkdirSync,mkdtempSync,readFileSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {dirname,join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {pathToFileURL} from 'node:url';
 import {projectRoot} from '../../src/paths.mjs';
@@ -122,19 +122,72 @@ for key in ('version', 'integrity'):
   assert.equal(result.status,0,result.stderr);
 });
 
+test('Full portable builds ship only Breeze and Irodori from a legacy three-engine installer',t=>{
+  const base=fixture(t);
+  const python=process.env.PYTHON||(process.platform==='win32'?'py':'python3');
+  const result=spawnSync(python,['-I','-B','-c',`
+import sys
+from pathlib import Path
+repo, local = map(Path, sys.argv[1:])
+sys.path.insert(0, str(repo / 'scripts/portable'))
+from archive import check_voices, model_hashes
+from guide import intro
+from payload import PYTHON, python_payload
+home = local / 'tts'
+def put(name):
+    target = home / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b'test')
+for part in ['Lib/os.py', 'DLLs/_ssl.pyd', 'LICENSE.txt', 'python.exe', 'python312.dll',
+             'python3.dll', 'vcruntime140.dll', 'vcruntime140_1.dll']:
+    put('python/' + PYTHON + '/' + part)
+for engine in ['Irodori-TTS', 'BreezeTTS-2', 'VoxCPM']:
+    put(engine + '/.venv/Lib/site-packages/torch/__init__.py')
+    put(engine + '/worker.py')
+prefix = 'app/local/tts/'
+put('models/VoxCPM2/model.safetensors')
+put('cache/hf/hub/models--openbmb--VoxCPM2/refs/main')
+for path in model_hashes(repo):
+    put(path.removeprefix(prefix))
+files = {}
+python_payload(local,files)
+assert 'VoxCPM' not in intro(True)
+assert not any('voxcpm' in name.lower() for name in files)
+for name, key in [('Irodori-TTS','i'), ('BreezeTTS-2','b')]:
+    assert prefix+'lib/'+key+'/torch/__init__.py' in files
+    config = files[prefix+name+'/.venv/Scripts/python312._pth']
+    assert config.decode().splitlines()[-1].replace(chr(92),'/').endswith('lib/'+key)
+expected = check_voices(repo,files,True)
+assert expected and not any('voxcpm' in name.lower() for name in expected)
+assert not check_voices(repo,{},False)
+for other, full in [(files, False), ({}, True), (set(files)-{next(iter(expected))},True)] + [
+        (set(files) | {prefix + extra},True) for extra in ['VoxCPM/.venv/Scripts/python.exe',
+        'models/VoxCPM2/model.safetensors','lib/vi/torch/__init__.py','lib/v/extra.py']]:
+    try:
+        check_voices(repo,other,full)
+    except ValueError:
+        continue
+    raise AssertionError('invalid runtime accepted')
+`,projectRoot,base],{encoding:'utf8',windowsHide:true,timeout:10000});
+  if(result.error?.code==='ENOENT')return t.skip('Python is needed for portable builds');
+  assert.equal(result.status,0,result.stderr);
+});
+
 test('Portable Breeze can initialize the Windows torch cache without inheriting the login',t=>{
   const base=fixture(t);
   const root=join(base,'app'),calls=join(root,'src','calls');
   mkdirSync(calls,{recursive:true});
   mkdirSync(join(root,'runtime'));
   writeFileSync(join(root,'runtime','portable.json'),'{"format":1,"edition":"full"}');
-  copyFileSync(join(projectRoot,'src/paths.mjs'),join(root,'src/paths.mjs'));
-  copyFileSync(join(projectRoot,'src/calls/live-speech.mjs'),join(calls,'live-speech.mjs'));
+  for(const path of ['src/paths.mjs','src/calls/live-speech.mjs','src/calls/tts-models.mjs',
+    'src/calls/voice-styles.mjs','src/desktop-import.mjs','src/memory/guards.mjs','voice/style-presets.json']){
+    mkdirSync(dirname(join(root,path)),{recursive:true});
+    copyFileSync(join(projectRoot,path),join(root,path));
+  }
   writeFileSync(join(calls,'call-options.mjs'),"export const defaults={ttsZh:'whale'};");
-  writeFileSync(join(calls,'tts-models.mjs'),"export const modelsByLanguage={zh:['breeze']},modelFor=()=>'breeze';");
   writeFileSync(join(calls,'voice-paths.mjs'),[
     'export const voicePaths={},hasEngine=()=>true,breezeHome=null,modelAvailability=null;',
-    "export const referenceFor=()=>({id:'whale',refText:'你好'}),speechRunner=()=>({});"
+    "export const referenceFor=()=>({id:'whale',ttsModels:{zh:'breeze'},refText:'你好'}),speechRunner=()=>({});"
   ].join('\n'));
   // Intercept only the fixture's child launch. Neither Python nor a GPU is needed.
   const probe=[

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {projectRoot} from '../../src/paths.mjs';
 
-test('WPF 导入和编辑按语言过滤 TTS，Breeze 逐字稿必填，切换模型不传旧稿',
+test('WPF 导入和编辑按语言设置声线风格，保留草稿和预设，切换模型不传无关字段',
   {skip:process.platform!=='win32'},()=>{
     const result=spawnSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-STA','-Command',
       "[Console]::OutputEncoding=[Text.Encoding]::UTF8; & ([scriptblock]::Create([IO.File]::ReadAllText((Resolve-Path 'tests/support/tts-panel.ps1').Path)))"],{cwd:projectRoot,windowsHide:true,timeout:30000,encoding:'utf8'});

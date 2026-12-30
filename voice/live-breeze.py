@@ -14,17 +14,60 @@ import sys
 
 HELLO = '喂，听得见吗？我在呢。'
 MAX_FRAMES = 300  # 12.5 codec frames/s, at most 24 s per short reply.
-WHALE_DIRECTION = (
-    '保持参考音里说话人的音色和自然音高，像坐在身边和熟人聊天一样，轻快亲昵，带一点笑意。'
-    '咬字清晰，气息平稳，语速适中，语调起伏柔和。'
-)
-WHALE_TONES = {'quiet': '轻声', 'warm': '亲切', 'tease': '调皮', 'bright': '惊喜', 'soft': '安慰'}
+WHALE = json.loads(Path(__file__).with_name('style-presets.json').read_text(encoding='utf-8'))['zh']
+WHALE_DIRECTION = WHALE['prompt']
+WHALE_TONES = WHALE['tones']
 
 
-def whale_direction(tone):
-    # Never concatenate model output with either the instruction or the words.
-    # The fixed greeting and missing/invalid cues retain the original D preset.
-    return WHALE_TONES.get(tone, WHALE_DIRECTION) if isinstance(tone, str) else WHALE_DIRECTION
+def style_text(text, limit):
+    if not isinstance(text, str) or len(text) > limit or re.search(r'[\x00-\x1f\x7f<>]', text):
+        raise ValueError('style')
+    return text.strip()
+
+
+class VoiceStyle:
+    def __init__(self, first, bundled_whale):
+        # Only untouched presets inherit the old D direction and temperature.
+        # Saving a blank style explicitly chooses plain reference cloning.
+        if 'style' not in first:
+            self.prompt = WHALE_DIRECTION if bundled_whale else ''
+            self.tones = WHALE_TONES if bundled_whale and first.get('emotion') is True else {}
+            self.temperature = WHALE['temperature'] if bundled_whale else None
+            return
+        style = first['style']
+        if not isinstance(style, dict):
+            raise ValueError('style')
+        self.prompt = style_text(style.get('prompt', ''), 240)
+        dynamic, tones = style.get('dynamic', False), style.get('tones', {})
+        if not isinstance(dynamic, bool) or not isinstance(tones, dict) or tones.keys() - WHALE_TONES.keys():
+            raise ValueError('style')
+        labels = {key: style_text(value, 160) for key, value in tones.items()}
+        self.tones = {key: text for key, text in labels.items() if dynamic and text}
+        self.temperature = style.get('temperature')
+        if self.temperature is not None and (type(self.temperature) not in (int, float) or
+                                             not 0.1 <= self.temperature <= 2.0):
+            raise ValueError('temperature')
+
+    def direction(self, tone):
+        # The model may select a known cue, never supply instruction text.
+        return self.tones.get(tone, self.prompt) if isinstance(tone, str) else self.prompt
+
+    def configure(self, request, tone):
+        direction = self.direction(tone)
+        if direction:
+            request['instruction'] = direction
+            return 'ref_edit_tata', 4.0
+        return 'ref_clone_tata', 1.0
+
+    def capture(self, runtime):
+        # With only some cues filled, the greeting and uncued lines use a
+        # single branch, while directed lines require a guided pair.
+        buckets = [2] if self.prompt else ([1, 2] if self.tones else [1])
+        for branches in buckets:
+            runtime._ensure_graphs(branches, 4.0 if branches == 2 else 1.0, depth_bucket_sizes=buckets)
+        depth = runtime._depth_decoder_graph
+        depth.no_graph = False
+        depth.capture()
 
 
 FADE = 120  # 5 ms at 24 kHz
@@ -104,15 +147,14 @@ def stream_pcm(chunks, np, emit, cancelled):
 def start():
     # setup consumes and verifies these flags. A user-defined "whale" may
     # refer to a different recording and must keep normal voice cloning.
-    directed = (os.environ.get('ASTRA_BUNDLED_REFERENCE') == '1' and
-                os.environ.get('ASTRA_REFERENCE_ID') == 'whale')
+    bundled_whale = (os.environ.get('ASTRA_BUNDLED_REFERENCE') == '1' and
+                     os.environ.get('ASTRA_REFERENCE_ID') == 'whale')
     reference = tts_runtime.setup(Path(sys.argv[1]).resolve())
-    guidance = 4.0 if directed else 1.0
     if os.environ.pop('ASTRA_TTS_LANGUAGE', '') != 'zh':
         raise ValueError('language')
-    first = json.loads(sys.stdin.buffer.readline(8192))
+    first = json.loads(sys.stdin.buffer.readline(32768))
     transcript = first.get('refText')
-    dynamic_tone = directed and first.get('emotion') is True
+    style = VoiceStyle(first, bundled_whale)
     if not isinstance(transcript, str) or not transcript.strip() or len(transcript) > 1000:
         raise ValueError('transcript')
     home = Path(os.environ.pop('ASTRA_BREEZE_HOME')).resolve()
@@ -134,17 +176,11 @@ def start():
     def runtime(fast):
         config = FastStreamingConfig(max_new_tokens=MAX_FRAMES, max_seq_len=2048,
                                      fast_backbone_decode=fast, repetition_penalty=1.1,
-                                     temperature=0.65 if directed else None)
+                                     temperature=style.temperature)
         rt = FastBreezeStreamingRuntime(model, codec, config, tokenizer=tokenizer)
         if fast:
-            # Voice direction needs both the directed and reference-only
-            # branches. Capture just the bucket used by this worker.
-            branches = 2 if directed else 1
             with torch.inference_mode():
-                rt._ensure_graphs(branches, guidance, depth_bucket_sizes=[branches])
-                depth = rt._depth_decoder_graph
-                depth.no_graph = False
-                depth.capture()
+                style.capture(rt)
         return rt
 
     accelerated = sys.argv[2:] == ['--accelerated']
@@ -157,7 +193,6 @@ def start():
         stream = runtime(False)
     if stream.sample_rate != 24000:
         raise ValueError('sample rate')
-    template = templates.get_template('ref_edit_tata' if directed else 'ref_clone_tata')
     # The upstream template normally reopens the WAV on every turn. This
     # process owns one verified reference. Keep its CPU codes after warm-up
     # so a library edit cannot change or interrupt an ongoing call.
@@ -171,8 +206,8 @@ def start():
             raise ValueError('text')
         words = re.sub(r'(?<![a-zA-Z])Astra(?![a-zA-Z])', '阿斯特拉', text, flags=re.I)
         request = dict(id='local', speaker='S0', text=words, ref_audio_path=str(reference), ref_text=transcript)
-        if directed:
-            request['instruction'] = whale_direction(tone if dynamic_tone else None)
+        template_name, guidance = style.configure(request, tone)
+        template = templates.get_template(template_name)
         seed = 827
         set_all_seeds(seed)
         inputs = templates.prepare_inputs(tokenizer, codec, model, [request], template,

@@ -1,5 +1,7 @@
 import {checkImport} from '../desktop-import.mjs';
 import {looksSecret} from '../memory/guards.mjs';
+import {isDeepStrictEqual} from 'node:util';
+import {voiceStyleFields,workerStyle} from './voice-styles.mjs';
 
 // Order matters. A library written before per-language routing keeps its old
 // voices, even when a different engine was installed more recently.
@@ -17,9 +19,8 @@ export function modelFor(voice,language){
 
 // Only accept names from the desktop's two fixed lists. The transcript belongs
 // to a particular WAV, not to the character prompt, the caption or QQ history.
-export function ttsSettings(input,language='both'){
-  const {ttsModels,refText,breezeStreaming}=input;
-  if(ttsModels===undefined&&refText===undefined&&breezeStreaming===undefined)return {};
+export function ttsSettings(input,language='both',options={}){
+  const {ttsModels={},refText,breezeStreaming,voiceStyles}=input;
   checkImport(ttsModels&&typeof ttsModels==='object'&&!Array.isArray(ttsModels),'model');
   const models={};
   for(const [lang,name] of Object.entries(ttsModels)){
@@ -28,24 +29,28 @@ export function ttsSettings(input,language='both'){
     models[lang]=name;
   }
   checkImport(breezeStreaming===undefined||(models.zh==='breeze'&&typeof breezeStreaming==='boolean'),'model');
+  const routes={...models};
+  if(language!=='zh')routes.ja??='irodori';
+  const fields=voiceStyleFields(voiceStyles,routes,options);
+  if(Object.keys(models).length)fields.ttsModels=models;
   if(models.zh==='breeze'){
     checkImport(typeof refText==='string'&&refText.trim()&&refText.length<=1000&&
       !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(refText)&&!looksSecret(refText),'transcript');
-    return {ttsModels:models,refText:refText.trim().replace(/[\r\n\t]+/g,' '),
+    return {...fields,refText:refText.trim().replace(/[\r\n\t]+/g,' '),
       ...(breezeStreaming===undefined?{}:{breezeStreaming})};
   }
   checkImport(refText===undefined||refText==='','transcript');
-  return Object.keys(models).length?{ttsModels:models}:{};
+  return fields;
 }
 
 // Old editors can still rename, hide or narrow a voice without losing its
 // saved models. Drop a transcript when the Breeze route is explicitly removed.
 export function retainTts(voice,language){
-  if(!voice?.ttsModels)return {};
-  const ttsModels=Object.fromEntries(Object.entries(voice.ttsModels)
+  if(!voice?.ttsModels&&!voice?.voiceStyles)return {};
+  const ttsModels=Object.fromEntries(Object.entries(voice.ttsModels??{})
     .filter(([lang])=>language==='both'||lang===language));
-  return ttsSettings({ttsModels,...(ttsModels.zh==='breeze'
-    ?{refText:voice.refText,breezeStreaming:voice.breezeStreaming}:{})},language);
+  return ttsSettings({ttsModels,voiceStyles:voice.voiceStyles,...(ttsModels.zh==='breeze'
+    ?{refText:voice.refText,breezeStreaming:voice.breezeStreaming}:{})},language,{retain:true});
 }
 
 // Return only identifiers for the local worker cache. Never include prompt
@@ -58,7 +63,8 @@ export function changedRoutes(before,after){
     for(const lang of Object.keys(modelsByLanguage)){
       const model=modelFor(clip,lang);
       if(model&&modelFor(old,lang)&&(modelFor(old,lang)!==model||clip.sha256!==old.sha256||
-          (model==='breeze'&&old.refText!==clip.refText)))changes.push({id:clip.id,language:lang});
+          (model==='breeze'&&old.refText!==clip.refText)||
+          !isDeepStrictEqual(workerStyle(old,lang),workerStyle(clip,lang))))changes.push({id:clip.id,language:lang});
     }
   }
   return changes;

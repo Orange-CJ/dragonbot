@@ -451,7 +451,7 @@ function Update-CompanionAvatars([string]$chosen){
             }
         }catch{}
         if($chosen -and $chosen -notin $entries.Id){
-            $label=if($chosen -eq 'whale'){'蓝鲸女仆 · 请安装组件 11'}else{'原形象暂不可用'}
+            $label=if($chosen -eq 'whale'){'蓝鲸女仆 · 请安装组件 10'}else{'原形象暂不可用'}
             $entries+=[pscustomobject]@{Id=$chosen;Label=$label}
         }
         foreach($entry in $entries){[void]$uiCompanionAvatar.Items.Add($entry)}
@@ -669,7 +669,7 @@ function Open-CompanionEditor([string]$id,[bool]$api=$false,[bool]$whale=$false)
         Set-CompanionSection $api
         Update-ProfileHints
         if($script:bookFault){Set-CompanionMessage '无法解密伙伴配置。已停止保存，请用原 Windows 账户打开。' $true}
-        elseif($whale){Set-CompanionMessage '预选 DeepSeek Flash，暂时没有密钥可以关掉「启用」再保存。形象请在「安装环境」选 11。'}
+        elseif($whale){Set-CompanionMessage '预选 DeepSeek Flash，暂时没有密钥可以关掉「启用」再保存。形象请在「安装环境」选 10。'}
         elseif($script:profileNew){Set-CompanionMessage '每位伙伴都有独立记忆。QQ 可选，在「模型与密钥」选择服务。'}
         else{Set-CompanionMessage '切换面板不会中断其他伙伴。每位伙伴都可以单独绑定 QQ。'}
         Write-State $script:state

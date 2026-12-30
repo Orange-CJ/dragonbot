@@ -123,11 +123,11 @@ test('所有来源均未连接时保留文件名、站点和失败原因，不�
   });
   assert.equal(existsSync(file),false);
 });
-test('M 只选本次来源，保留默认项、1234 和本地配音确认',async()=>{
-  const inputs=['m','invalid','M','2','D 1234','Y'];
+test('M 只选本次来源，保留默认项、123 和本地配音确认',async()=>{
+  const inputs=['m','invalid','M','2','D 123','Y'];
   const plan=await menu(async()=>inputs.shift()??null,'offline');
   assert.equal(plan.source,'cn');
-  assert.equal(plan.selected.size,11);
+  assert.equal(plan.selected.size,10);
   assert.equal(parseArgs(['--source','official','--default']).selected.size,7);
   assert.equal(parseArgs(['--default','--source','CN']).source,'cn');
   assert.deepEqual(parseArgs(['--source','offline']),{menu:true,source:'offline'});

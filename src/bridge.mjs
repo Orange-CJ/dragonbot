@@ -20,7 +20,8 @@ import {rvcCatalog,rvcMenu} from './calls/rvc-settings.mjs';
 import {canConvert} from './calls/live-vc-worker.mjs';
 import {asrAvailable,qwenAsr} from './calls/local-asr.mjs';
 import {hasModel,modelAvailability,breezeHome} from './calls/live-speech.mjs';
-import {changedRoutes} from './calls/tts-models.mjs';
+import {changedRoutes,modelFor} from './calls/tts-models.mjs';
+import {styleMenu} from './calls/voice-styles.mjs';
 import {callRanges,captionMenu} from './calls/call-options.mjs';
 import { createDialogue } from './chat/dialogue.mjs';
 import { createExa } from './search/exa.mjs';
@@ -109,7 +110,7 @@ function startProfile(login){
     const dropped=next.voiceRevision&&before&&(!after||(after.language&&after.language!==before.language))
       ?before.id:undefined;
     ttsOptions.splice(0,ttsOptions.length,...next.voices.map(({id,language})=>({id,language})));
-    emit('voiceMenu',{...next,changed,removed:dropped});
+    emit('voiceMenu',{...styleMenu(next,modelFor,voicePaths.breezeEmotion),changed,removed:dropped});
     if(next.voiceRevision){
       const routes=changedRoutes(priorVoices,next.voices);
       priorVoices=next.voices;
@@ -129,7 +130,7 @@ function startProfile(login){
   // Private one-time panel message. Never add the file catalog to call
   // context, status.json, model instructions or the phone API.
   const captionModels=captionMenu(companion,{catalog:subscriptionCatalog,hasApi:!!key});
-  emit('callMenu',{ranges:callRanges,...menu,captionModels:captionModels.map(({id,name,hint})=>({id,name,hint})),rvc:rvcMenu(rvc),
+  emit('callMenu',{ranges:callRanges,...styleMenu(menu,modelFor,voicePaths.breezeEmotion),captionModels:captionModels.map(({id,name,hint})=>({id,name,hint})),rvc:rvcMenu(rvc),
     engines:{models:modelAvailability(),ja:hasModel('ja'),zh:hasModel('zh'),breezeStreaming:voicePaths.breezeStreaming,
       asr:asrAvailable(),qwenAsr:asrAvailable(undefined,qwenAsr)}});
   voiceReplies=createVoiceReplies({upload:(target,clip)=>uploadQQVoice(bot,target,clip),
@@ -277,7 +278,8 @@ input.on('line',async line=>{
       if(!closing)emit('nativeResult',{request:item.request,...response});
       return;
     }
-    if(line.length>8192)return;
+    const voiceImport=item?.type==='import'&&['voice','voiceEdit'].includes(item.kind);
+    if(line.length>(voiceImport?32768:8192))return;
     if(item?.type==='refreshVoices'){reloadVoices?.(false,item.removed);return;}
     if(item?.type==='import'||item?.type==='export'){
       if(!Number.isSafeInteger(item.request)||item.request<1||!['preview','apply'].includes(item.action))return;
@@ -338,7 +340,7 @@ input.on('line',async line=>{
   try{
     installCompanion(config.profile);
     folder=profileDir(folder,companion.id);
-    voiceLibrary=openReferenceLibrary(sharedRoot,breezeTranscripts(breezeHome()));
+    voiceLibrary=openReferenceLibrary(sharedRoot,breezeTranscripts(breezeHome()),voicePaths);
     voiceChanges=config.voiceChanges;
     installReferenceLibrary(voiceLibrary);
     confirmBinding=config.confirmBinding===true;

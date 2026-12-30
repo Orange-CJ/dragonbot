@@ -5,6 +5,7 @@ import {portableRoot} from '../paths.mjs';
 import {voicePaths,referenceFor,hasEngine,speechRunner} from './voice-paths.mjs';
 export {hasEngine,breezeHome,modelAvailability} from './voice-paths.mjs';
 import {modelsByLanguage,modelFor} from './tts-models.mjs';
+import {styleModel,workerStyle} from './voice-styles.mjs';
 import {defaults} from './call-options.mjs';
 
 const ROOT=voicePaths.ttsHome||'';
@@ -46,11 +47,13 @@ export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaul
   const route=speechRoute(reference,language);
   if(!route||signal?.aborted)throw new Error('voice missing');
   const {model,home,entry,exe}=route;
-  // Only the shipped recording has voice directions tuned for it. A local
-  // reference with the same display name or id still gets plain cloning.
-  const dynamicTone=breezeEmotion===true&&model==='breeze'&&reference.bundled===true&&reference.id==='whale';
+  const style=styleModel[language]===model?workerStyle(reference,language):undefined;
+  const dynamicTone=model==='breeze'&&(style
+    ?style.dynamic&&Object.values(style.tones).some(Boolean)
+    :breezeEmotion===true&&reference.bundled===true&&reference.id==='whale');
   const child=spawn(exe,['-I','-B','-X','utf8','-u',entry,ROOT,...(accelerated===true?['--accelerated']:[])],{cwd:home,windowsHide:true,
     env:{...workerEnv(reference),ASTRA_TTS_LANGUAGE:language,...(model==='breeze'?{ASTRA_BREEZE_HOME:home}:{}),
+      ...(model==='irodori'&&style?{ASTRA_VOICE_STYLE:'1'}:{}),
       ...(waveGreeting?{ASTRA_WAVE_GREETING:'1'}:{})},stdio:['pipe','pipe','ignore']});
   let closed=false,warmed=false,fast=false,streaming=false,pending,queued,id=0,resolve,reject,limit;
   const ready=new Promise((r,j)=>{resolve=r;reject=j;});
@@ -113,7 +116,8 @@ export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaul
   });
   // Only the private child pipe carries the reference transcript. It is
   // neither a process argument nor a turn to be spoken.
-  if(model==='breeze')child.stdin.write(JSON.stringify({refText:reference.refText,emotion:dynamicTone})+'\n');
+  if(model==='breeze')child.stdin.write(JSON.stringify({refText:reference.refText,emotion:dynamicTone,style})+'\n');
+  else if(model==='irodori'&&style)child.stdin.write(JSON.stringify({style})+'\n');
   limit=setTimeout(expired,75000);limit.unref();
   signal?.addEventListener('abort',close,{once:true});
   function request(text,tone,signal,onChunk){

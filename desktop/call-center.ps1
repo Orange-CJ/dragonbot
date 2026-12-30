@@ -45,8 +45,15 @@ function Set-CenterChoices($box,$items,[string]$selected){
 }
 function Get-VoiceModel($clip,[string]$language){
     if($clip.ttsModels.$language){return [string]$clip.ttsModels.$language}
-    if($language -eq 'ja'){return 'irodori'}
-    return 'voxcpm'
+    # Untagged existing voices used VoxCPM for Mandarin. Never migrate one on rename.
+    if($clip -and (!$clip.language -or $clip.language -eq $language)){
+        if($language -eq 'ja'){return 'irodori'}
+        return 'voxcpm'
+    }
+    $preferred=if($language -eq 'ja'){'irodori'}else{'breeze'}
+    $installed=$script:speechEngines.models
+    if($installed.voxcpm -and !$installed.$preferred){return 'voxcpm'}
+    return $preferred
 }
 function Get-VoiceModelName([string]$model){
     switch($model){'irodori'{'Irodori'}'voxcpm'{'VoxCPM 2'}'breeze'{'Breeze TTS 2'}default{'本机配音'}}
@@ -62,8 +69,8 @@ function Test-SelectedModel([string]$voiceId,[string]$language){
 }
 
 $script:asrChoices=[ordered]@{
-    'sensevoice'=@{engine='asr';name='SenseVoice';label='SenseVoice · CPU';install=10;hint='识别速度快，适合日常通话。'}
-    'qwen3-asr-0.6b-int8'=@{engine='qwenAsr';name='Qwen3-ASR';label='Qwen3-ASR 0.6B INT8 · CPU';install=4;hint='只用 CPU，不占显存。开口前可能要多等一会儿。'}
+    'sensevoice'=@{engine='asr';name='SenseVoice';label='SenseVoice · CPU';install=9;hint='识别速度快，适合日常通话。'}
+    'qwen3-asr-0.6b-int8'=@{engine='qwenAsr';name='Qwen3-ASR';label='Qwen3-ASR 0.6B INT8 · CPU';install=3;hint='只用 CPU，不占显存。开口前可能要多等一会儿。'}
 }
 function Set-AsrChoices {
     $uiAsrModel.Items.Clear()
@@ -227,7 +234,8 @@ function Sync-CallCenter([bool]$busy,[bool]$preview){
         $uiCenterTrial.Visibility=if($tts){'Visible'}else{'Collapsed'}
         $uiCenterTrialInfo.Margin=if($tts){'10,0,0,0'}else{'0,0,0,0'}
         $hasEngine=$tts -and (Test-SelectedModel $uiCenterVoice.SelectedItem.Tag $sound)
-        $engineName=if($tts){Get-VoiceModelName (Get-SelectedModel $uiCenterVoice.SelectedItem.Tag $sound)}
+        $engineId=if($tts){Get-SelectedModel $uiCenterVoice.SelectedItem.Tag $sound}
+        $engineName=if($tts){Get-VoiceModelName $engineId}
         $uiCenterTrial.IsEnabled=$script:trialStream -or $script:audition -or
             ($tts -and !$busy -and $uiCenterVoice.IsEnabled -and $uiCenterVoice.SelectedItem -and $hasEngine)
         Update-TrialLabel
@@ -248,6 +256,8 @@ function Sync-CallCenter([bool]$busy,[bool]$preview){
             '请选择已安装的本机配音，并为该语言选好声线。'
         }elseif($tts -and $uiCenterVoice.SelectedIndex -lt 0){
             '请先导入参考音并配置本机合成组件。不可用时可在接听页选原生。'
+        }elseif($tts -and !$hasEngine -and $engineId -eq 'voxcpm'){
+            '这条声线原用的 VoxCPM 2 不可用。请在「编辑声线」中改选其他模型。'
         }elseif($tts -and !$hasEngine){
             "未安装 $engineName，请在编辑声线中改选可用模型，或安装后重启。"
         }elseif($vc -and !$script:stats.rvcReady){
@@ -587,7 +597,7 @@ function Update-CenterPreview {
         }
     }catch{
         $hint=if($_.Exception.Message -ne 'missing'){'预览未加载，可在形象设置中检查'}
-            elseif($entry.avatar -eq 'whale'){'在「安装环境」选 11 安装蓝鲸女仆'}else{'在「形象设置」中添加模型'}
+            elseif($entry.avatar -eq 'whale'){'在「安装环境」选 10 安装蓝鲸女仆'}else{'在「形象设置」中添加模型'}
         Show-StagePlaceholder $mark $hint
     }
 }
