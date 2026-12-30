@@ -3,7 +3,7 @@ import {roughText} from '../memory/context.mjs';
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {subscriptionText} from '../subscription/text.mjs';
 import {subscriptionBudget} from '../subscription/options.mjs';
-import {apiFetch} from '../subscription/network.mjs';
+import {apiFetch,networkFailure} from '../subscription/network.mjs';
 
 function headers(secret){
   if(secret&&(typeof secret!=='string'||!/^[\x21-\x7e]{1,4096}$/.test(secret)))throw Error('credential');
@@ -240,26 +240,56 @@ export function chatCandidate(id){
   return /^(?:gpt-\d|chatgpt-|o\d)/i.test(id)&&
     !/-(?:audio|codex|image|healthcare|realtime|search|transcribe|tts|deep-research|20\d\d-\d\d-\d\d)(?:-|$)/i.test(id);
 }
+// The desktop receives a fixed category and, when available, an HTTP status.
+// Provider response bodies and exception messages may contain credentials.
+export function modelListFailure(e){
+  const network=networkFailure(e);
+  const status=e.http;
+  if(Number.isInteger(status)&&status>=400&&status<600){
+    const kinds={401:'auth',402:'quota',403:'permission',404:'missing',405:'missing',429:e.quota?'quota':'limit'};
+    return {error:network??kinds[status]??(status>=500?'server':'http'),status};
+  }
+  if(network)return {error:network};
+  if(e.code==='ERR_INVALID_URL'||e.message==='endpoint')return {error:'endpoint'};
+  if(e.message==='credential')return {error:'credential'};
+  if(e.message==='empty models')return {error:'empty'};
+  if(e.message==='unsupported models')return {error:'unsupported'};
+  if(e.message==='response size')return {error:'size'};
+  if(e.message==='models'||e instanceof SyntaxError)return {error:'format'};
+  return {error:'failed'};
+}
+
 export async function listModels(settings,credential,fetcher){
   const deep=settings.protocol==='deepseek';
   const profile=parseCompanion({...settings,model:deep?flash:defaultModel});
   const official=profile.protocol==='openai';
   if((official||deep)&&!credential||deep&&/^sk-(proj|svcacct|admin)-/.test(credential))throw Error('credential');
   const ids=new Set(),cursors=new Set(),signal=AbortSignal.timeout(12000);
-  let query='';
+  let query='',hasEntries=false;
   for(;;){
     const url=profile.endpoint+'/models'+query,init={headers:headers(credential),redirect:'error',signal};
     const resp=await (fetcher?fetcher(url,init):apiFetch(profile.chatSource,url,init));
-    if(!resp.ok)fail(resp);
-    const {data,has_more,last_id}=await readJson(resp);
-    if(!Array.isArray(data))throw Error('models');
+    if(!resp.ok){
+      // Some providers use 429 for both rate limits and exhausted credit.
+      const detail=resp.status===429?(await readJson(resp).catch(()=>null))?.error:null;
+      fail(resp,{code:detail?.code||detail?.type});
+    }
+    const page=await readJson(resp);
+    if(!Array.isArray(page?.data))throw Error('models');
+    const {data,has_more,last_id}=page;
+    if(data.length)hasEntries=true;
     for(const m of data)if(modelId(m?.id))ids.add(m.id);
-    if(deep)return deepseekModels.filter(id=>ids.has(id));
-    if(!official)return [...ids].sort().slice(0,1500);
-    if(has_more!==true)break;
+    if(!official||has_more!==true)break;
     if(!modelId(last_id)||cursors.has(last_id)||cursors.size>=20)throw Error('models');
     cursors.add(last_id);
     query='?after='+encodeURIComponent(last_id);
   }
+  if(!ids.size)throw Error(hasEntries?'models':'empty models');
+  if(deep){
+    const supported=deepseekModels.filter(id=>ids.has(id));
+    if(!supported.length)throw Error('unsupported models');
+    return supported;
+  }
+  if(!official)return [...ids].sort().slice(0,1500);
   return [...ids].sort((a,b)=>Number(chatCandidate(b))-Number(chatCandidate(a)));
 }

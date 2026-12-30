@@ -377,6 +377,35 @@ function Update-CatalogStatus {
         }else{$details -join '  /  '}
     $uiCompanionCatalogHint.ToolTip=($problems+$details) -join [Environment]::NewLine
 }
+function Get-ApiCatalogProblem([string]$route,$result){
+    # Only use known categories and numeric statuses, never the service's raw text.
+    $status=if([string]$result.status -cmatch '^[45][0-9]{2}$'){"（HTTP $($result.status)）"}else{''}
+    $hint=switch([string]$result.error){
+        'auth'       {'密钥验证失败，请检查 API Key'}
+        'permission' {'无权读取模型列表，请检查账号和密钥权限'}
+        'quota'      {'余额或额度不足，请检查账单'}
+        'limit'      {'请求过于频繁，请稍后重试'}
+        'server'     {'服务端异常，请稍后重试'}
+        'missing'    {
+            if($route -eq 'custom'){'请检查接口地址和 /models 支持情况，也可手填模型 ID'}
+            else{'模型列表接口不可用，请稍后重试'}
+        }
+        'http'       {'模型列表请求被拒绝，请检查接口设置'}
+        'timeout'    {'请求超时，请检查网络代理'}
+        'connection' {
+            if($result.status -eq 407){'代理要求身份验证，请检查代理设置'}
+            else{'连接失败，请检查网络代理'}
+        }
+        'endpoint'   {'接口地址无效，请检查地址和协议'}
+        'credential' {'密钥格式有误，请检查是否有多余字符'}
+        'empty'      {'服务返回的模型列表为空，请检查账号权限'}
+        'unsupported'{'未识别到支持的模型，请检查 Flash 或 V4 Pro 是否可用'}
+        'format'     {'模型列表格式异常，请检查接口返回内容'}
+        'size'       {'模型列表过大，无法读取'}
+        default      {'模型查询失败，请重试'}
+    }
+    return $hint+$status
+}
 function Request-CompanionModels([bool]$automatic=$false,[string]$only='',[bool]$expand=$false){
     if(!$script:profileDraft -or $script:bookFault -or !$uiCompanionApi.IsChecked){return}
     foreach($route in Get-ActiveProviders){
@@ -397,11 +426,17 @@ function Request-CompanionModels([bool]$automatic=$false,[string]$only='',[bool]
             }
             $request=@{action='subscription'}
         }else{
+            # Keep the last choices until a new catalog is valid, but allow another lookup after failure.
+            $catalog.loaded=$false
+            $catalog.label=''
             $protocol=$route
             $url=''
             if($route -eq 'custom'){
                 $protocol=$uiCompanionCustomProtocol.SelectedItem.Tag
-                try{$url=Get-CompanionEndpoint}catch{$catalog.problem='请先在下方填写接口地址';continue}
+                try{$url=Get-CompanionEndpoint}catch{
+                    $catalog.problem=if($uiCompanionEndpoint.Text.Trim()){'接口地址无效，请检查地址和协议'}else{'请先在下方填写接口地址'}
+                    continue
+                }
             }
             $credential=Get-ProviderSecret $route
             if(!$credential -and $route -eq 'openai' -and $uiCompanionUseEnv.IsChecked){$credential=[Environment]::GetEnvironmentVariable('OPENAI_API_KEY','User')}
@@ -421,7 +456,9 @@ function Request-CompanionModels([bool]$automatic=$false,[string]$only='',[bool]
             $catalog.job.owner=$script:profilePanel
             if($expand){$catalog.job.expand=$script:pickRole}
         }catch{
-            $catalog.problem=if($route -eq 'subscription'){'无法启动 Codex 模型查询，请检查安装文件。'}else{'读取失败，已保留原选项'}
+            $catalog.problem=if($route -eq 'subscription'){'无法启动 Codex 模型查询，请检查安装文件。'}
+                elseif($_.Exception.Message -eq 'runtime'){'未找到 Node.js，请先安装基础环境'}
+                else{'无法启动模型查询工具，请检查安装文件'}
         }
     }
     Update-CatalogStatus
@@ -439,7 +476,11 @@ function Complete-CompanionLookup {
                 continue
             }
             if(!$job.task.Result){throw 'helper'}
-            $result=$job.task.Result|ConvertFrom-Json
+            $result=$job.task.Result|ConvertFrom-Json -ErrorAction Stop
+            if($route -ne 'subscription' -and $result.error){
+                $catalog.problem=Get-ApiCatalogProblem $route $result
+                continue
+            }
             if($result.error -eq 'auth'){$catalog.problem='密钥或权限有误';continue}
             if($route -eq 'subscription' -and $script:codexRemote -and ($result.reason -in 'connection','timeout','missing' -or $result.error -in 'connection','timeout')){
                 $catalog.problem='远程连接失败，请检查 SSH 和服务器上的 Codex'
@@ -457,7 +498,10 @@ function Complete-CompanionLookup {
                     }
                     continue
                 }
-                if(!$rows.Count){throw 'models'}
+                if(!$rows.Count){
+                    $catalog.problem=if($null -eq $result.models){'模型查询工具返回异常，请检查安装文件'}else{'未返回可用模型，请检查账号权限'}
+                    continue
+                }
                 $catalog.rows=$rows
                 $catalog.defaultModel=[string]$result.defaultModel
                 Sync-ProviderChoices $route
@@ -466,7 +510,10 @@ function Complete-CompanionLookup {
                     $status+$(if($result.defaultModel){' · 默认 '+$result.defaultModel})
                 }else{[string]$catalog.rows.Count+' 个模型'}
             }else{
-                if(!$result.ids){throw 'models'}
+                if(!$result.ids){
+                    $catalog.problem=if($null -eq $result.ids){'模型查询工具返回异常，请检查安装文件'}else{'服务返回的模型列表为空，请检查账号权限'}
+                    continue
+                }
                 $catalog.ids=@($result.ids)
                 $catalog.chatCount=[int]$result.chatCount
                 $catalog.label=[string]$catalog.ids.Count+' 个模型'
@@ -477,7 +524,9 @@ function Complete-CompanionLookup {
             }
             $catalog.loaded=$true
         }catch{
-            $catalog.problem=if($route -eq 'subscription'){'无法读取当前 Codex 模型，请刷新重试。'}else{'暂时无法读取，已保留原选项'}
+            $catalog.problem=if($route -eq 'subscription'){'无法读取当前 Codex 模型，请刷新重试。'}
+                elseif($_.Exception.Message -eq 'helper'){'模型查询工具未返回结果，请检查安装文件'}
+                else{'模型查询结果处理失败，请重试'}
         }
         finally{
             Stop-CompanionLookup $route
