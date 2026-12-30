@@ -423,6 +423,58 @@ test('only a fresh invitation can warm the voice, and only a connected phone can
   assert.ok((await send('end',{control:access})).ok);
   await wait(170);assert.equal(service.busy,false);assert.equal(closed,1);assert.equal(transportStopped,1);
 });
+test('encrypted PCM needs local opt-in, worker and client support; retries read a contiguous prefix',async t=>{
+  for(const mode of ['off','old phone','old worker','voxcpm','stream']){
+    const control=token(),client=await phone(),tail=Promise.withResolvers();
+    let live,push;
+    const service=createCalls({key:'unused',available:()=>true,breezeStreaming:mode!=='off',
+      speech:()=>({model:mode==='voxcpm'?'voxcpm':'breeze',ready:Promise.resolve(audio),close(){},
+        speak:async()=>audio,stream:mode==='old worker'?undefined:(line,tone,signal,emit)=>{
+          push=emit;return tail.promise;
+        }}),
+      expose:async({port})=>({origin:'http://127.0.0.1:'+port,stop(){}}),
+      readContext:async()=>({}),provider:async o=>{live=o.hybrid;return {sdp:'answer',close(){}};}});
+    t.after(()=>service.stop());
+    const {origin,hash}=new URL(await service.invite());
+    async function post(path,data={}){
+      const r=await fetch(origin+'/api/'+path,{method:'POST',headers:{'Content-Type':'application/json',Origin:origin},
+        body:JSON.stringify({control,...data})});
+      assert.ok(r.ok,path);return r.json();
+    }
+    const ticket=hash.slice(1);
+    assert.ok((await post('warm',{token:ticket,language:'zh'})).ready);
+    const result=await post('session',{token:ticket,mode:'zh',sdp:base,pub:client.pub,
+      ...(mode==='old phone'?{}:{breezeStreaming:true})});
+    assert.ok(result.realtime);await client.pair(result.pub);
+    await post('ping');
+    live.output(fragment(1,'先说一段。'));await flush();
+    if(mode!=='stream'){
+      assert.equal((await live.poll(0)).value.type,'speak',mode);
+      assert.equal(push,undefined);service.stop();continue;
+    }
+    const data=Buffer.alloc(48000,3).toString('base64');
+    push(data);push(data);push(data);
+    const first=await post('next',{after:0});
+    assert.ok(!JSON.stringify(first).includes(data));
+    const prefix=await client.read(first.packet,'reply:'+first.seq);
+    assert.equal(prefix.offset,0);assert.equal(prefix.zh,'先说一段。');
+    assert.deepEqual(prefix.chunks,[data,data]);assert.equal(prefix.done,false);
+    assert.ok(first.seq<live.version); // valid despite newer chunks
+    tail.resolve({duration:3000});await flush();
+    const retry=await post('next',{after:0});
+    assert.equal(retry.seq,first.seq);
+    assert.deepEqual(await client.read(retry.packet,'reply:'+retry.seq),prefix);
+    const end=await post('next',{after:first.seq});
+    assert.equal(end.seq,live.version);
+    assert.deepEqual(await client.read(end.packet,'reply:'+end.seq),
+      {type:'pcm',id:prefix.id,offset:2,chunks:[data],done:true});
+    assert.ok((await post('action',{action:'began',id:prefix.id})).accepted);
+    assert.ok((await post('action',{action:'played',id:prefix.id})).accepted);
+    const idle=await post('next',{after:0});
+    assert.equal((await client.read(idle.packet,'reply:'+idle.seq)).type,'idle');
+    service.stop();
+  }
+});
 test('hybrid calls reuse the QQ assistant and conversation, never send camera input to web search',async t=>{
   let hook,request,requests=0,seen=0;
   const storage=initial(Date.now()),ac=new AbortController();

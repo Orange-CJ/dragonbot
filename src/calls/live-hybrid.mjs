@@ -67,20 +67,40 @@ export async function exchange(peer){
 // the client confirms playback, a newer utterance supersedes it, or the call ends.
 export function voiceFeed(waitMs=9500){
   const listeners=new Set();
-  let seq=0,value={type:'waiting'},ended=false;
+  let seq=0,value={type:'waiting'},ended=false,base=0;
   function publish(next){
     if(ended)return;
-    value=next;seq++;
+    // One version per chunk plus a distinct end marker. A prefetched clip
+    // only acquires versions when it becomes the head of the playback queue.
+    if(next.type==='pcm'){
+      if(next!==value)base=seq;
+      seq=base+next.chunks.length+Number(!!next.duration);
+    }else seq++;
+    value=next;
     for(const wake of [...listeners])wake();
   }
+  function snapshot(after){
+    if(ended||after>=seq)return null;
+    if(value.type!=='pcm')return {seq,value};
+    // Keep the bounded clip until ACK, even after a successful HTTP write.
+    // Retries use the same cursor. Freeze this prefix before async sealing.
+    const clip=value,offset=Math.max(0,after-base);
+    let to=offset,size=0;
+    while(to<clip.chunks.length&&size+clip.chunks[to].length<=128000){
+      size+=clip.chunks[to++].length;
+    }
+    const done=!!clip.duration&&to===clip.chunks.length;
+    return {seq:base+to+Number(done),current:()=>value===clip,
+      value:{type:'pcm',...(offset?{id:clip.header.id}:clip.header),offset,chunks:clip.chunks.slice(offset,to),done}};
+  }
   function poll(after,cancel){
-    if(ended||after!==seq)return Promise.resolve(ended?null:{seq,value});
+    if(ended||after!==seq)return Promise.resolve(snapshot(after));
     if(listeners.size>=3)throw new Error('too many reads');
     return new Promise(resolve=>{
       const finish=()=>{
         clearTimeout(timeout);listeners.delete(finish);
         cancel?.removeEventListener('abort',finish);
-        resolve(ended||after===seq?null:{seq,value});
+        resolve(snapshot(after));
       };
       const timeout=setTimeout(finish,waitMs);
       listeners.add(finish);cancel?.addEventListener('abort',finish,{once:true});
@@ -94,6 +114,20 @@ export function voiceFeed(waitMs=9500){
   return {publish,poll,close,get type(){return value?.type;},get version(){return seq;}};
 }
 
+// The worker validates the bounded 24 kHz mono stream. A single clip owns
+// both the unacknowledged prefix and any chunks rendered ahead of playback.
+export async function streamPcm(voice,line,tone,signal,header,update){
+  const clip={type:'pcm',header,chunks:[]};
+  const {duration}=await voice.stream(line,tone,signal,chunk=>{
+    if(signal.aborted)return;
+    clip.chunks.push(chunk);
+    update(clip);
+  });
+  if(signal.aborted)return;
+  clip.duration=duration;
+  update(clip);
+}
+
 // Live often emits ASCII punctuation even between Chinese words. Match the
 // caption to the Mandarin prosody without changing decimals or digit groups.
 export function mandarinLine(text){
@@ -104,7 +138,7 @@ export function mandarinLine(text){
     .replace(/(\p{Script=Han})[ \u3000]+(?=\p{Script=Han})/gu,'$1');
 }
 
-export function conversation({voice,delegate,signal,language='ja',remember=false,fullContext=false,settleMs=620,frameMs=2400,waitMs=9500,now=Date.now,
+export function conversation({voice,delegate,signal,language='ja',streaming=false,remember=false,fullContext=false,settleMs=620,frameMs=2400,waitMs=9500,now=Date.now,
   duration,topics=topicPolicy({},duration),topicContext,sight,faces,resetThread}){
   if(!['ja','zh'].includes(language))throw new Error('unsupported language');
   const chinese=language==='zh';
@@ -324,11 +358,23 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       const clip=id();
       faces?.decide('output',spoken,clip,job.signal);
       stage='voice';publish({type:'rendering'});
-      const sound=await voice.speak(spoken,result.tone,job.signal);
-      if(!alive())return;
       const zh=chinese?spoken:result.out.trim();
-      staged={id:clip,line:spoken,pair:safe?{user:question,assistant:zh}:null,started:false};
-      publish({type:'speak',id:staged.id,end:latestEnd,zh,...sound,...faceTone(result.tone)});
+      const reply={id:clip,line:spoken,pair:safe?{user:question,assistant:zh}:null,started:false};
+      const header={id:clip,end:latestEnd,zh,...faceTone(result.tone)};
+      if(streaming){
+        await streamPcm(voice,spoken,result.tone,job.signal,header,pcm=>{
+          if(!alive())return;
+          staged=reply;
+          reply.pcm=pcm;
+          publish(pcm);
+          if(pcm.duration)timer=setTimeout(()=>control({action:'skipped',id:clip}),pcm.duration+18000);
+        });
+      }else{
+        const sound=await voice.speak(spoken,result.tone,job.signal);
+        if(!alive())return;
+        staged=reply;
+        publish({type:'speak',...header,...sound});
+      }
     }catch(error){
       if(!alive())return;
       failTurn(stage==='voice'?speechIssue(error):replyIssue(error));
@@ -364,6 +410,11 @@ export function conversation({voice,delegate,signal,language='ja',remember=false
       staged.started=true;return true;
     }
     if(d.action==='played'||d.action==='skipped'){
+      if(staged.pcm){
+        if(d.action==='played'&&(!staged.started||!staged.pcm.duration))return false;
+        clearTimeout(timer);
+        if(d.action==='skipped')turn.abort();
+      }
       faces?.cancel('output');
       resetQuiet();
       if(topic){

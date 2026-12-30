@@ -106,15 +106,19 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=canSpe
       if(worker!==active)active.close();
     }
     signal.addEventListener('abort',close,{once:true});
+    async function speech(text,tone,cancel,onChunk){
+      const stop=cancel?AbortSignal.any([scope.signal,cancel]):scope.signal;
+      stop.throwIfAborted();
+      const clip=await (onChunk?active.stream(text,tone,stop,pcm=>{
+        if(!stop.aborted)onChunk(pcm);
+      }):active.speak(text,tone,stop));
+      stop.throwIfAborted();
+      return clip;
+    }
     return lease={
       model:active.model,ready:active.ready,close,get closed(){return scope.signal.aborted||active.closed;},
-      async speak(text,tone,cancel){
-        const stop=cancel?AbortSignal.any([scope.signal,cancel]):scope.signal;
-        stop.throwIfAborted();
-        const clip=await active.speak(text,tone,stop);
-        stop.throwIfAborted();
-        return clip;
-      }
+      get stream(){return active.stream?speech:undefined;},
+      speak(text,tone,cancel){return speech(text,tone,cancel);}
     };
   }
   // This path reads only the fixed local warm-up greeting. There is no

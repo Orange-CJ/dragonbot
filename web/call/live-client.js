@@ -632,7 +632,14 @@ async function subscriptionView(version,on,screen,{activeMs=2500,idleMs=6000}={}
 
 function stopReply(){
   actor?.phase('stop');
+  if(breeze){
+    lastBreeze=playingId;breeze.close();breeze=null;localAudio=null;
+  }
   playingId='';localPending=null;
+  if(wholeBreeze){
+    if(wholeBreeze.node)window.AstraBreeze.stop(ctx,localAudio,[wholeBreeze.node]);
+    wholeBreeze=null;localAudio=null;
+  }
   if(localAudio){
     localAudio.onended=null;
     try{localAudio.stop();localAudio.disconnect();}catch{}
@@ -664,6 +671,8 @@ async function speakLocal(m){
   if(m.topic&&!topics.valid(m.topic)){void action({action:'skipped',id:m.id});return;}
   if(m.end<acceptedEnd&&acceptedEnd>=0){void action({action:'skipped',id:m.id});return;}
   stopReply();playingId=m.id;
+  // Track a Breeze clip through resume, decode and the began acknowledgement.
+  if(m.breeze&&window.AstraBreeze)wholeBreeze={node:null};
   const valid=()=>own===serial&&playingId===m.id&&mode()==='active';
   try{
     if(!ctx)throw new Error('no audio');
@@ -679,21 +688,36 @@ async function speakLocal(m){
     if(m.topic&&!topics.valid(m.topic)){
       stopReply();voiceStatus('');void action({action:'skipped',id:m.id});return;
     }
-    const node=localAudio=ctx.createBufferSource();
-    node.buffer=decoded;node.connect(ctx.destination);recorder?.tap(node);
-    if(!reduced||actor?.visible){
-      if(!analyser){analyser=ctx.createAnalyser();analyser.fftSize=512;analyser.smoothingTimeConstant=.76;redraw();}
-      node.connect(analyser);
-    }
-    node.onended=()=>{
+    const node=ctx.createBufferSource();
+    node.buffer=decoded;
+    if(wholeBreeze){
+      localAudio=ctx.createGain();wholeBreeze.node=node;
+      node.connect(localAudio);
+    }else localAudio=node;
+    localAudio.connect(ctx.destination);recorder?.tap(localAudio);observeVoice(localAudio);
+    node.onended=async()=>{
       if(!valid())return;
-      playingId='';localAudio=null;node.disconnect();voiceStatus('');topics.finished();
+      node.disconnect();
+      if(wholeBreeze){
+        wholeBreeze.node=null;localAudio.disconnect();localAudio=null;
+        const ack=await began;
+        if(!valid()||!ack?.accepted)return;
+        wholeBreeze=null;
+      }
+      playingId='';localAudio=null;voiceStatus('');topics.finished();
       actor?.phase('stop');
       void action({action:'played',id:m.id});
     };
     node.start();liveCue=null;topics.speaking();subtitles.phrase(m.id,m.zh);voiceStatus('正在说话');
     actor?.speak(m);
-    void action({action:'began',id:m.id});
+    const began=action({action:'began',id:m.id});
+    if(wholeBreeze){
+      const ack=await began;
+      if(valid()&&!ack?.accepted){
+        stopReply();voiceStatus('');
+        void action({action:'skipped',id:m.id});
+      }
+    }
   }catch{
     if(valid()){
       stopReply();voiceStatus('这句没能播放，请再说一次');
@@ -701,7 +725,61 @@ async function speakLocal(m){
     }
   }
 }
+// Match the worker's minimum playable prefix, including trimmed lead-ins.
+let breeze=null,wholeBreeze=null,lastBreeze='',breezeBuffer=230;
+function receiveBreeze(m,own){
+  if(!m.id||m.id===lastBreeze)return;
+  if(breeze&&playingId===m.id){
+    try{breeze.push(m);}catch{skip();}
+    return;
+  }
+  function skip(quiet=false){
+    stopReply();lastBreeze=m.id;voiceStatus(quiet?'':'这句没能播放，请再说一次');
+    void action({action:'skipped',id:m.id});
+  }
+  if(m.offset!==0){
+    // An abandoned clip must not interrupt its replacement.
+    if(!playingId)skip();
+    return;
+  }
+  stopReply();
+  if(liveLocal&&liveCue&&performance.now()<liveCue.until)m.topic=liveCue.id;
+  const current=()=>own===serial&&playingId===m.id&&mode()==='active';
+  const canStart=()=>current()&&m.end>=acceptedEnd&&(!m.topic||topics.valid(m.topic));
+  playingId=m.id;
+  if(!canStart())return skip(true);
+  let began;
+  try{
+    breeze=window.AstraBreeze({
+      ctx,decode:bytes64,targetMs:breezeBuffer,canStart,failed:skip,
+      paused(blocked){
+        show('play',blocked);
+        voiceStatus(blocked?'点一下打开声音':began?'正在说话':'');
+      },
+      started(){
+        liveCue=null;topics.speaking();subtitles.phrase(m.id,m.zh);voiceStatus('正在说话');
+        actor?.speak(m);
+        began=action({action:'began',id:m.id});
+        void began.then(r=>{if(current()&&!r?.accepted)skip();});
+      },
+      async finished(stats){
+        // Serialized acknowledgements matter on short clips and slow tunnels.
+        const ack=await began;
+        if(!current()||!ack?.accepted)return;
+        breezeBuffer=stats.targetMs;
+        console.debug('Breeze PCM',stats);
+        stopReply();voiceStatus('');topics.finished();
+        void action({action:'played',id:m.id});
+      }
+    });
+    localAudio=breeze.bus;recorder?.tap(localAudio);observeVoice(localAudio);
+    if(ctx.state!=='running')ctx.resume().catch(()=>{});
+    breeze.push(m);
+  }catch{skip();}
+}
 function handleLocal(m,own){
+  if(m.type==='pcm'){topicBusy=false;receiveBreeze(m,own);return;}
+  if((breeze||wholeBreeze)&&m.type!=='subtitle'&&m.type!=='listening')stopReply();
   if(!m.topic)actor?.phase(m.type);
   if(m.type!=='subtitle')topicBusy=!m.topic&&['thinking','rendering','frame'].includes(m.type);
   switch(m.type){
@@ -767,8 +845,8 @@ async function pollLocal(own){
       const buf=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes64(r.packet.iv),additionalData:aad('reply:'+r.seq)},
         relayKey,bytes64(r.packet.box));
       if(own!==serial||mode()!=='active')return;
-      rx=r.seq;failures=0;failedAt=0;
       handleLocal(JSON.parse(new TextDecoder().decode(buf)),own);
+      rx=r.seq;failures=0;failedAt=0;
     }catch(e){
       if(own!==serial||mode()!=='active')return;
       if(e.status===403||e.status===410)return finish('通话已结束');
@@ -913,6 +991,7 @@ function release(){
   vcLoading=null;vcPub='';nativeTrack=null;nativeLevel=0;releaseLevel();
   if(vcStream){vcStream.close();vcStream=null;localAudio=null;}
   joinWithVideo=false;stopCamera('',true);cameraSlot=null;stopReply();relayKey=null;rx=0;lastHeard=acceptedEnd=-1;phaseHint='';
+  lastBreeze='';breezeBuffer=230;
   clearTimeout(timeout);clearTimeout(beatTimer);cancelAnimationFrame(raf);
   localStream?.getTracks().forEach(t=>t.stop());localStream=null;
   if(events)events.onmessage=events.onclose=null;
@@ -1310,6 +1389,7 @@ async function dial(fromWake=false){
     statusLine('正在接通…');
     control=newControl();
     const request={sdp,token,control,mode:selection,pub,remember:$('remember').checked};
+    if(selection==='zh'&&window.AstraBreeze)request.breezeStreaming=true;
     if(localAsr)request.localAsr=true;
     if(actor?.visible)request.avatarMode=reduced?'reduced':'full';
     if(actor?.metered)request.reactions=true;

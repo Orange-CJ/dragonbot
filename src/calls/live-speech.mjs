@@ -48,14 +48,14 @@ export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaul
   const child=spawn(exe,['-I','-B','-X','utf8','-u',entry,ROOT,...(accelerated===true?['--accelerated']:[])],{cwd:home,windowsHide:true,
     env:{...workerEnv(reference),ASTRA_TTS_LANGUAGE:language,...(model==='breeze'?{ASTRA_BREEZE_HOME:home}:{}),
       ...(waveGreeting?{ASTRA_WAVE_GREETING:'1'}:{})},stdio:['pipe','pipe','ignore']});
-  let closed=false,warmed=false,fast=false,pending,queued,id=0,resolve,reject,limit;
+  let closed=false,warmed=false,fast=false,streaming=false,pending,queued,id=0,resolve,reject,limit;
   const ready=new Promise((r,j)=>{resolve=r;reject=j;});
   ready.catch(()=>{});
   const lines=createInterface({input:child.stdout,terminal:false});
   const expired=()=>close('timeout');
   function close(reason){
     if(closed)return;
-    closed=true;clearTimeout(limit);
+    closed=true;clearTimeout(limit);clearTimeout(pending?.stall);
     signal?.removeEventListener('abort',close);
     const err=reason==='timeout'?Object.assign(new Error('speech timeout'),{code:'speech_timeout'}):new Error('speech closed');
     reject(err);pending?.reject(err);queued?.reject(err);pending=queued=null;
@@ -66,20 +66,44 @@ export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaul
     if(closed||pending||!warmed||!queued)return;
     const item=pending=queued;queued=null;
     if(item.signal?.aborted){pending=null;item.reject(new Error('cancelled'));return;}
-    limit=setTimeout(expired,model==='breeze'&&!fast?55000:20000);limit.unref();
-    child.stdin.write(JSON.stringify({id:item.id,text:item.text,tone:item.tone})+'\n');
+    // A valid streamed utterance can be almost 24 s long. Keep the fast
+    // worker's 20 s stall limit, bounded by the normal Breeze hard deadline.
+    if(item.onChunk&&fast)item.stall=setTimeout(expired,20000).unref();
+    limit=setTimeout(expired,model==='breeze'&&(!fast||item.onChunk)?55000:20000);limit.unref();
+    child.stdin.write(JSON.stringify({id:item.id,text:item.text,tone:item.tone,stream:item.onChunk?true:undefined})+'\n');
   }
   child.once('error',close);child.once('exit',close);
   child.stdin.on('error',close);child.stdout.on('error',close);
   lines.on('line',line=>{
     if(closed)return;
     let m;try{m=JSON.parse(line);}catch{return close();}
+    if(!m||m.type==='fatal')return close();
     if(m.type==='ready'&&!warmed&&audio(m)){
+      streaming=model==='breeze'&&m.streaming===true;
       warmed=true;fast=m.accelerated===true;clearTimeout(limit);resolve(shape(m));pump();return;
     }
-    if(!pending||m.type==='fatal')return close();
-    const last=pending;pending=null;clearTimeout(limit);
-    if(m.type==='reply'&&m.id===last.id&&audio(m)&&!last.signal?.aborted)last.resolve(shape(m));
+    const last=pending;
+    if(!last)return close();
+    if(last.onChunk){
+      if(m.id!==last.id)return close();
+      if(m.type==='pcm'){
+        if(last.cancelled)return;
+        if(m.index!==last.index||last.index>=300||typeof m.pcm!=='string'||m.pcm.length>128000)return close();
+        const pcm=Buffer.from(m.pcm,'base64');
+        if(!pcm.length||pcm.length%2||pcm.toString('base64')!==m.pcm)return close();
+        last.samples+=pcm.length/2;
+        if(last.samples>=24*24000)return close();
+        last.index++;
+        last.stall?.refresh();
+        try{last.onChunk(m.pcm);}catch(error){last.cancel(error);}
+        return;
+      }
+      if(!['done','cancelled','error'].includes(m.type))return close();
+    }
+    pending=null;clearTimeout(limit);clearTimeout(last.stall);
+    if(last.onChunk&&m.type==='done'&&last.samples>5520&&m.samples===last.samples&&!last.cancelled)
+      last.resolve({duration:Math.round(last.samples/24)});
+    else if(!last.onChunk&&m.type==='reply'&&m.id===last.id&&audio(m)&&!last.signal?.aborted)last.resolve(shape(m));
     else last.reject(new Error('speech failed'));
     pump();
   });
@@ -88,12 +112,36 @@ export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaul
   if(model==='breeze')child.stdin.write(JSON.stringify({refText:reference.refText})+'\n');
   limit=setTimeout(expired,75000);limit.unref();
   signal?.addEventListener('abort',close,{once:true});
-  return {model,ready,close,get closed(){return closed;},speak(text,tone,signal){
+  function request(text,tone,signal,onChunk){
     if(closed||signal?.aborted)return Promise.reject(new Error('cancelled'));
-    return new Promise((resolve,reject)=>{
-      queued?.reject(new Error('superseded'));
-      queued={text,tone,signal,id:++id,resolve,reject};
+    const {promise,resolve,reject}=Promise.withResolvers();
+    queued?.reject(new Error('superseded'));
+    const item=queued={text,tone,signal,id:++id,resolve,reject};
+    if(onChunk){
+      item.onChunk=onChunk;item.index=item.samples=0;
+      // Release the caller now, but keep the pipe reserved until the worker
+      // closes the old codec request and acknowledges its terminal state.
+      item.cancel=error=>{
+        if(item.cancelled)return;
+        item.cancelled=true;
+        if(item===queued)queued=null;
+        if(item===pending)child.stdin.write(JSON.stringify({cancel:item.id})+'\n');
+        reject(error);
+      };
+      const abort=()=>item.cancel(new Error('cancelled'));
+      signal?.addEventListener('abort',abort,{once:true});
       pump();
-    });
-  }};
+      return promise.finally(()=>signal?.removeEventListener('abort',abort));
+    }
+    pump();
+    return promise;
+  }
+  function stream(text,tone,signal,onChunk){
+    if(typeof onChunk!=='function')return Promise.reject(new Error('missing audio callback'));
+    return request(text,tone,signal,onChunk);
+  }
+  return {model,ready,close,get closed(){return closed;},
+    get stream(){return streaming?stream:undefined;},
+    speak(text,tone,signal){return request(text,tone,signal);}
+  };
 }
