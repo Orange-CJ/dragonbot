@@ -191,7 +191,7 @@ function Set-ModelChoices([string]$role){
                 [void]$box.Items.Add([pscustomobject]@{Id='@live';Label='GPT-Live 订阅';Hint='原生实时语音，使用订阅的实时语音模型。'})
                 $defaultId='@default'
             }
-            $hint=if($catalog.defaultModel){'Codex 默认 · '+$catalog.defaultModel}else{'跟随本机 Codex 默认模型'}
+            $hint=if($catalog.defaultModel){'Codex 默认 · '+$catalog.defaultModel}else{'跟随所选 Codex 默认模型'}
             [void]$box.Items.Add([pscustomobject]@{Id=$defaultId;Label='跟随 Codex';Hint=$hint;Info=$default})
         }
         foreach($item in $catalog.rows){
@@ -323,7 +323,7 @@ function Update-CatalogStatus {
         if($catalog.job){$working=$true;$details+="$name 读取中…"}
         elseif($catalog.problem){$problems+="$name · $($catalog.problem)"}
         elseif($catalog.label){$details+="$name · $($catalog.label)"}
-        elseif($route -eq 'subscription'){$details+='使用本机登录的 Codex'}
+        elseif($route -eq 'subscription'){$details+=$uiCodexLocation.Text}
         elseif($route -eq 'deepseek'){$details+='DeepSeek 提供 Flash 和 Pro'}
         elseif($route -eq 'custom'){$details+='填写地址后可刷新其他 API'}
         else{$details+='可直接填写模型 ID'}
@@ -392,6 +392,10 @@ function Complete-CompanionLookup {
             if(!$job.task.Result){throw 'helper'}
             $result=$job.task.Result|ConvertFrom-Json
             if($result.error -eq 'auth'){$catalog.problem='密钥或权限有误';continue}
+            if($route -eq 'subscription' -and $script:codexRemote -and ($result.reason -in 'connection','timeout','missing' -or $result.error -in 'connection','timeout')){
+                $catalog.problem='远程连接失败，请检查 SSH 和服务器上的 Codex'
+                continue
+            }
             if($result.error -eq 'timeout' -or $result.reason -eq 'timeout'){$catalog.problem='请求超时，请检查网络代理';continue}
             if($result.error -eq 'connection' -or $result.reason -eq 'connection'){$catalog.problem='连接失败，请检查网络代理';continue}
             if($route -in @('subscription','deepseek')){
@@ -467,7 +471,7 @@ function Show-ProviderFields {
     }
     $uiCompanionPrivacy.Text=if($script:routes.Values -notcontains 'subscription' -or (Get-ActiveProviders).Count -gt 1){
         '每个服务只用自己的密钥，由 Windows 加密保存。所选服务会收到对应任务所需的对话、相关记忆或画面。'
-    }else{'使用本机 Codex 登录的 ChatGPT 账号。订阅额度用完不会自动切换到 API。'}
+    }else{'使用所选 Codex 登录的 ChatGPT 账号。订阅额度用完不会自动切换到 API。'}
     Update-CatalogStatus
 }
 function Set-CompanionRoute([string]$role,[string]$route){

@@ -1,7 +1,9 @@
 // The installed Codex client owns sign-in and refresh. No credential files,
 // session tokens, shared daemons or network listeners belong to DragonBot.
 import {spawn,execFile} from 'node:child_process';
-import {existsSync,mkdtempSync,mkdirSync,rmSync} from 'node:fs';
+import {existsSync,mkdtempSync,mkdirSync,rmSync,readFileSync} from 'node:fs';
+import {randomUUID} from 'node:crypto';
+import {localRoot} from '../paths.mjs';
 import {tmpdir} from 'node:os';
 import {join,isAbsolute,delimiter} from 'node:path';
 import {promisify} from 'node:util';
@@ -82,22 +84,57 @@ function cliArgs(logs,source){
     overrides.push('features.respect_system_proxy=false','features.system_proxy_fallback=false');
   return ['app-server','--stdio','--forced-login-method','chatgpt','--log-dir',logs,...overrides.flatMap(v=>['-c',v])];
 }
+// The SSH client owns host aliases, authentication, port and identity selection.
+// No paths, options or shell fragments are accepted from the local overlay.
+const sshDestination=/^(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}@)?[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+export function codexHost(root=localRoot){
+  let mode;
+  try{mode=readFileSync(join(root,'codex-route.txt'),'utf8').trim();}
+  catch(e){if(e.code==='ENOENT')return '';throw subscriptionFailure();}
+  if(mode==='local')return '';
+  if(mode==='remote'){
+    try{
+      const host=readFileSync(join(root,'codex-ssh.txt'),'utf8').trim();
+      if(sshDestination.test(host))return host;
+    }catch{}
+  }
+  throw subscriptionFailure();
+}
+export function sshCodex(host,env=process.env){
+  if(!sshDestination.test(host)||!env.SystemRoot)throw subscriptionFailure();
+  const exe=join(env.SystemRoot,'System32','OpenSSH','ssh.exe');
+  // Only fixed flags and our UUID enter the POSIX shell. Send all JSON over
+  // stdin. Never install an EXIT trap until this invocation owns the directory.
+  const root='/tmp/dragonbot-'+randomUUID(),cwd=root+'/empty';
+  const flags=cliArgs(root+'/logs','off').map(v=>"'"+v.replaceAll("'","'\\''")+"'").join(' ');
+  const command='umask 077; mkdir '+root+' || exit 1; trap \'rm -rf -- '+root+'\' EXIT; '+
+    'mkdir '+cwd+' && cd '+cwd+' && codex '+flags;
+  return {exe,cwd,args:['-T','-a','-x','-o','ClearAllForwardings=yes','-o','BatchMode=yes',
+    '-o','StrictHostKeyChecking=yes','-o','UpdateHostKeys=no','-o','ControlMaster=no','-o','ControlPath=none',
+    '-o','ConnectTimeout=8','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=2',
+    host,command]};
+}
 export class CodexSession extends EventEmitter{
-  constructor({find=codexPath,launch=spawn,proxyRoute}={}){
+  constructor({find=codexPath,launch=spawn,proxyRoute,root=localRoot}={}){
     super();this.find=find;this.launch=launch;this.pending=new Map();this.seq=0;
     this.proxyRoute=proxyRoute;
+    this.settingsRoot=root;
   }
   async start(signal){
     // Long-running bridges pick up a save on the next Codex process. Keep a
     // live call on its original route. A test may supply an unsaved draft.
-    const [route,exe]=await Promise.all([
+    const host=codexHost(this.settingsRoot);
+    this.remote=!!host;
+    const ssh=host?sshCodex(host):null;
+    const [route,exe]=ssh?[{env:cleanEnvironment()},ssh.exe]:await Promise.all([
       this.proxyRoute??resolveProxy(readProxy(),cleanEnvironment(),undefined,'subscription'),this.find()]);
     signal?.throwIfAborted();
     this.root=mkdtempSync(join(tmpdir(),'dragonbot-chat-'));
-    this.cwd=join(this.root,'empty');
-    mkdirSync(this.cwd);
+    const localCwd=join(this.root,'empty');
+    mkdirSync(localCwd);
+    this.cwd=ssh?.cwd??localCwd;
     processes.add(this);
-    const p=this.child=this.launch(exe,cliArgs(join(this.root,'logs'),route.source),{cwd:this.cwd,env:cleanEnvironment(route.env),
+    const p=this.child=this.launch(exe,ssh?.args??cliArgs(join(this.root,'logs'),route.source),{cwd:localCwd,env:cleanEnvironment(route.env),
       windowsHide:true,stdio:['pipe','pipe','ignore'],shell:false});
     p.stdin.on('error',()=>this.lost());
     p.on('error',()=>this.lost());
@@ -221,9 +258,10 @@ async function catalogSettings(cli,signal){
 export async function checkSubscription(options={}){
   const cli=new CodexSession(options);
   try{
-    const signal=AbortSignal.timeout(options.chatOnly?5500:12500);
+    const signal=AbortSignal.timeout(options.chatOnly&&!codexHost(cli.settingsRoot)?5500:12500);
     await cli.start(signal);
     const settings=await catalogSettings(cli,signal);
+    if(cli.remote)settings.cache=new Map();
     const [voices,models]=await Promise.all([
       options.chatOnly?null:cli.rpc('thread/realtime/listVoices',{}, {signal,timeout:3000}).catch(()=>null),
       subscriptionModels(cli,signal,settings).catch(()=>null)

@@ -1064,6 +1064,15 @@
                     </Border>
                   </StackPanel>
                   <StackPanel Name="CompanionApiForm" Visibility="Collapsed">
+                    <Border Name="CodexHostBar" Visibility="Collapsed" Background="#F3F1FC" CornerRadius="8" Padding="10,7" Margin="0,0,0,9">
+                      <StackPanel>
+                        <DockPanel>
+                          <Button Name="CodexSwitch" DockPanel.Dock="Right" Style="{StaticResource Tool}" Padding="10,3" Height="29" FontSize="12"/>
+                          <TextBlock Name="CodexLocation" FontWeight="SemiBold" Foreground="#473E71" VerticalAlignment="Center" FontSize="13"/>
+                        </DockPanel>
+                        <TextBlock Name="CodexScope" Style="{StaticResource Small}" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                      </StackPanel>
+                    </Border>
                     <StackPanel Name="CompanionRoles">
                       <Grid Margin="0,2,0,0">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="64"/><ColumnDefinition Width="132"/><ColumnDefinition/><ColumnDefinition Width="80"/></Grid.ColumnDefinitions>

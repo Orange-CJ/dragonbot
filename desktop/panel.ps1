@@ -105,6 +105,9 @@ $openItem=$menu.MenuItems.Add('打开 DragonBot')
 $openItem.DefaultItem=$true
 $liveItem=$menu.MenuItems.Add('通话中心')
 $petMenu=$menu.MenuItems.Add('桌宠')
+$codexMenu=$menu.MenuItems.Add('Codex 订阅')
+$codexLocalItem=$codexMenu.MenuItems.Add('本机')
+$codexRemoteItem=$codexMenu.MenuItems.Add('远程 SSH')
 $qqItem=$menu.MenuItems.Add('QQ')
 $biliItem=$menu.MenuItems.Add('B 站')
 $prefsItem=$menu.MenuItems.Add('偏好设置')
@@ -1861,6 +1864,52 @@ $uiRepair.Add_Click({Request-Rebind})
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'native-voice.ps1'))))
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'pet-wake.ps1'))))
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'desktop-pet.ps1'))))
+$script:codexFile=Join-Path $localRoot 'codex-route.txt'
+$script:codexServerFile=Join-Path $localRoot 'codex-ssh.txt'
+function Sync-CodexLocation {
+    $mode='local'
+    $server=''
+    try{
+        if([IO.File]::Exists($script:codexFile)){$mode=[IO.File]::ReadAllText($script:codexFile).Trim()}
+        if([IO.File]::Exists($script:codexServerFile)){$server=[IO.File]::ReadAllText($script:codexServerFile).Trim()}
+    }catch{$mode='invalid'}
+    $script:codexRemote=$mode -ceq 'remote'
+    $valid=$server -cmatch '^(?:[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}@)?[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$'
+    $codexMenu.Visible=$mode -cne 'local' -or [IO.File]::Exists($script:codexServerFile)
+    $uiCodexHostBar.Visibility=if($codexMenu.Visible){'Visible'}else{'Collapsed'}
+    $codexLocalItem.Checked=$mode -ceq 'local'
+    $codexRemoteItem.Checked=$script:codexRemote
+    $codexRemoteItem.Enabled=$valid
+    $codexRemoteItem.Text=if($valid){"远程 SSH · $server"}else{'远程 SSH · 未配置'}
+    $label=if($codexLocalItem.Checked){'本机'}elseif($script:codexRemote -and $valid){"远程 · $server"}else{'配置异常'}
+    $codexMenu.Text="Codex 订阅 · $label"
+    $uiCodexLocation.Text=if($script:codexRemote -and $valid){'Codex 订阅 · 远程 SSH'}else{$codexMenu.Text}
+    $uiCodexSwitch.Content=if($codexLocalItem.Checked){'切换到远程'}else{'切换到本机'}
+    $uiCodexSwitch.IsEnabled=$valid -or !$codexLocalItem.Checked
+    $uiCodexScope.Text=if($valid){"所有伙伴共用，下次新建连接时生效。远程模式会将相关消息、记忆和画面经 SSH 发送至 $server。"}
+        else{'请在 local\codex-ssh.txt 中填写一个有效的 SSH 主机别名。'}
+    Update-ProxyNotice
+}
+function Set-CodexLocation([bool]$remote){
+    $mode=if($remote){'remote'}else{'local'}
+    if(($remote -and (!$codexRemoteItem.Enabled -or $codexRemoteItem.Checked)) -or (!$remote -and $codexLocalItem.Checked)){return}
+    try{
+        $tmp=$script:codexFile+'.'+[guid]::NewGuid().ToString('N')
+        [IO.File]::WriteAllText($tmp,$mode,[Text.Encoding]::ASCII)
+        if([IO.File]::Exists($script:codexFile)){[IO.File]::Replace($tmp,$script:codexFile,[NullString]::Value)}
+        else{[IO.File]::Move($tmp,$script:codexFile)}
+    }catch{Show-Feedback '无法保存 Codex 连接设置，请检查安装目录写入权限。' $true;return}
+    Sync-CodexLocation
+    if($script:catalogs['subscription']){
+        Reset-ProviderModels 'subscription'
+        Update-CatalogStatus
+        Request-CompanionModels $true 'subscription'
+    }
+}
+$uiCodexSwitch.Add_Click({Set-CodexLocation $codexLocalItem.Checked})
+$codexLocalItem.Add_Click({Set-CodexLocation $false})
+$codexRemoteItem.Add_Click({Set-CodexLocation $true})
+Sync-CodexLocation
 Read-CompanionBook
 Select-InitialCompanion $initialCompanionId
 Initialize-DesktopPets

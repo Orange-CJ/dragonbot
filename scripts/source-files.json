@@ -206,6 +206,7 @@
   "tests/memory/memory.test.mjs",
   "tests/memory/recall.test.mjs",
   "tests/project/checkout.test.mjs",
+  "tests/project/codex-route.test.mjs",
   "tests/project/companions.test.mjs",
   "tests/project/desktop-pet.test.mjs",
   "tests/project/desktop.test.mjs",
