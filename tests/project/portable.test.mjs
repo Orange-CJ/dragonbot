@@ -53,6 +53,7 @@ test('Windows portable defaults use bundled Node and never opt in to an existing
     const check=[
       "$ErrorActionPreference='Stop'",
       '$repo=$env:PORTABLE_TEST',
+      "[Console]::Error.WriteLine('parsing desktop scripts')",
       "foreach($part in 'portable','panel','companions','call-center'){",
       "  $tokens=$null;$errors=$null",
       "  $path=(Resolve-Path ('desktop/'+$part+'.ps1')).Path",
@@ -62,6 +63,7 @@ test('Windows portable defaults use bundled Node and never opt in to an existing
       "    . ([scriptblock]::Create($f.Extent.Text))",
       '  }',
       '}',
+      "[Console]::Error.WriteLine('checking bundled Node')",
       '$script:isPortable=$true',
       "if(Find-Runtime){throw 'leaked system Node'}",
       "$runtime=Join-Path $repo 'runtime\\node.exe'",
@@ -70,15 +72,18 @@ test('Windows portable defaults use bundled Node and never opt in to an existing
       "if((Find-Runtime) -ne $runtime){throw 'missed portable runtime'}",
       "$profile=New-CompanionRecord 'astra' 'Astra'",
       "if($profile.useEnv -or $profile.useDeepLocal){throw 'implicit credential'}",
+      "[Console]::Error.WriteLine('checking source defaults')",
       '$script:isPortable=$false',
       "$profile=New-CompanionRecord 'astra' 'Astra'",
       "if(!$profile.useEnv -or !$profile.useDeepLocal){throw 'regular defaults changed'}"
     ].join('\n');
     const result=spawnSync('powershell.exe',['-NoLogo','-NoProfile','-NonInteractive','-Command',check],{
-      cwd:projectRoot,env:{SystemRoot:process.env.SystemRoot,PATH:process.env.PATH,PORTABLE_TEST:base},
-      windowsHide:true,timeout:20000,encoding:'utf8'
+      cwd:projectRoot,env:{SystemRoot:process.env.SystemRoot,windir:process.env.SystemRoot,
+        PATH:process.env.PATH,ProgramFiles:process.env.ProgramFiles,PSModulePath:process.env.PSModulePath,
+        TEMP:base,TMP:base,APPDATA:base,LOCALAPPDATA:base,PORTABLE_TEST:base},
+      windowsHide:true,stdio:['ignore','pipe','pipe'],timeout:20000,encoding:'utf8'
     });
-    assert.equal(result.status,0,result.stderr);
+    assert.equal(result.status,0,[result.error?.message,result.signal,result.stderr].filter(Boolean).join('\n'));
 });
 
 test('Portable entrypoint checks extraction before using the panel or initializing a profile',()=>{
