@@ -4,7 +4,9 @@ function Get-DragonLauncher {
     if(![IO.File]::Exists($launch) -or ([IO.File]::GetAttributes($launch) -band [IO.FileAttributes]::ReparsePoint)){
         throw 'Missing launcher'
     }
-    return $launch
+    # Windows Shell expands 8.3 aliases (for example, a shortened TEMP).
+    # Compare the same absolute spelling when verifying the saved launcher.
+    return [IO.Path]::GetFullPath($launch)
 }
 # WScript.Shell can lose characters outside the Windows ANSI code page.
 # Load the Unicode shell interface only when a shortcut must be read/written.

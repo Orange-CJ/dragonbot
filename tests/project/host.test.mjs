@@ -29,12 +29,19 @@ function Show-Feedback {}
 $uiStartup=[pscustomobject]@{IsChecked=$false; IsEnabled=$false}
 $uiStartupHint=[pscustomobject]@{Text=''}
 $launch=Get-DragonLauncher
+$short=(New-Object -ComObject Scripting.FileSystemObject).GetFolder($launchRoot).ShortPath
+if($short){
+    $launchRoot=$short
+    if((Get-DragonLauncher) -ne $launch){throw '8.3 alias changed the launcher identity'}
+}
 Read-AutoStart
 if(!$uiStartup.IsEnabled -or $uiStartup.IsChecked){throw 'clean profile'}
 $uiStartup.IsChecked=$true
 Change-AutoStart
 $link=Get-DragonStartup $folder $launch
-if(!$uiStartup.IsChecked -or !$link -or $link.target -ne $launch -or $link.args -ne '--background'){throw 'startup link did not round-trip the Unicode path and --background'}
+if(!$uiStartup.IsChecked -or !$link -or $link.target -ne $launch -or $link.args -ne '--background'){
+    throw "startup link verification failed (created=$([bool]$link), correct target=$($link.target -eq $launch), background=$($link.args -eq '--background'))"
+}
 $script:disabled=$true
 Read-AutoStart
 if($uiStartup.IsEnabled -or $uiStartup.IsChecked){throw 'disabled by Windows'}

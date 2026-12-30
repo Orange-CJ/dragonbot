@@ -41,7 +41,8 @@ jobs:
       - name: Run full Windows test suite
         run: |
           $env:PYTHON = (Get-Command python.exe).Source
-          npm run test:full
+          # Keep the Windows PowerShell / WPF fixtures from competing for a small runner.
+          node --test --test-concurrency=1 "tests/**/*.test.mjs"
       - name: Check the voice import button with real mouse input
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
         run: npm run test:mouse
