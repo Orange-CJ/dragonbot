@@ -5,6 +5,8 @@ import {basename, isAbsolute, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {projectRoot,silverDragon,blueWhale} from '../src/paths.mjs';
 
+// Repository metadata, never a valid manifest entry or installed file.
+export const ciWorkflow = '.github/workflows/test.yml';
 const allowedRoots = new Set([
   '.gitattributes', '.gitignore', 'README.md', 'LICENSE', 'config.example.json',
   'package.json', 'package-lock.json', '安装环境.cmd', '启动 DragonBot.cmd', '更新 DragonBot.cmd'
@@ -98,6 +100,7 @@ export function collect(root = projectRoot) {
     const listing = execFileSync(gitExecutable(root), ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
       {cwd: root, encoding: 'utf8', windowsHide: true});
     const visible = new Set(listing.split('\0').filter(Boolean));
+    visible.delete(ciWorkflow);
     for (const name of visible) if (!files.has(name)) throw Error('Git 可见但不在发布清单中，先检查 ' + name);
     for (const name of files.keys()) if (!visible.has(name)) throw Error('Git 未包含清单中的文件 ' + name);
   }

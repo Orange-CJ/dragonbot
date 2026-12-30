@@ -86,3 +86,23 @@ test('Source export uses the explicit manifest even without a Git checkout', t =
   writeFileSync(join(root, manifest), JSON.stringify([manifest, 'README.md', '.env']));
   assert.throws(() => collect(root));
 });
+
+test('Git source checks exclude only the exact CI workflow from the release', t => {
+  const root = sandbox(t);
+  const git = spawnSync('git', ['init', '--quiet'], {cwd: root, windowsHide: true});
+  if (git.error?.code === 'ENOENT') return t.skip('Git unavailable');
+  assert.equal(git.status, 0);
+  const manifest = 'scripts/source-files.json', workflow = '.github/workflows/test.yml';
+  mkdirSync(join(root, 'scripts'));
+  mkdirSync(join(root, '.github/workflows'), {recursive: true});
+  writeFileSync(join(root, manifest), JSON.stringify([manifest]));
+  writeFileSync(join(root, workflow), 'CI only');
+  assert.deepEqual([...collect(root).keys()], [manifest]);
+  for (const extra of ['.github/workflows/test.yaml', '.github/other.md', 'bug和更新.md']) {
+    writeFileSync(join(root, extra), 'private');
+    assert.throws(() => collect(root), err => err.message.includes(extra));
+    rmSync(join(root, extra));
+  }
+  writeFileSync(join(root, manifest), JSON.stringify([manifest, workflow]));
+  assert.throws(() => collect(root), /不允许导出/);
+});

@@ -183,14 +183,17 @@ $script:statNames+=$script:rvcStatNames
 $script:statNames+=@('chatSource','callSource','auxSource','localAsr','asrModel','asrPauseMs','senseLanguage')
 $script:statNames+=@('qqVoice','qqVoiceReady','qqVoiceCaption','qqVoiceIssue','qqVoicePhase','qqVoiceLanguage','qqVoiceId','qqTtsJa','qqTtsZh')
 # Keep the usual Windows caption behavior while drawing the header into the title bar.
-$chrome=[Windows.Shell.WindowChrome]::new()
-$chrome.GlassFrameThickness='0'
-$chrome.ResizeBorderThickness='0'
-$chrome.UseAeroCaptionButtons=$false
-$chrome.CornerRadius='0'
-[Windows.Shell.WindowChrome]::SetWindowChrome($window,$chrome)
-[Windows.Shell.WindowChrome]::SetIsHitTestVisibleInChrome($uiCaps,$true)
-[Windows.Shell.WindowChrome]::SetIsHitTestVisibleInChrome($uiCompanionHub,$true)
+function Initialize-PanelChrome {
+    $script:chrome=[Windows.Shell.WindowChrome]::new()
+    $chrome.GlassFrameThickness='0'
+    $chrome.ResizeBorderThickness='0'
+    $chrome.UseAeroCaptionButtons=$false
+    $chrome.CornerRadius='0'
+    [Windows.Shell.WindowChrome]::SetWindowChrome($window,$chrome)
+    [Windows.Shell.WindowChrome]::SetIsHitTestVisibleInChrome($uiCaps,$true)
+    [Windows.Shell.WindowChrome]::SetIsHitTestVisibleInChrome($uiCompanionHub,$true)
+}
+Initialize-PanelChrome
 function Fit-Panel([double]$width,[double]$height){
     $scale=[Math]::Min(1.0,[Math]::Max(0.4,($width-16)/752.0))
     $window.Width=[Math]::Round(752*$scale)
