@@ -79,9 +79,9 @@ test('Mandarin starts with a full clause, pre-renders the next and remembers onl
 });
 
 // Hold the tail until the test explicitly completes the worker request.
-function streamingCall(t,direct=true,extra={},dynamicTone=false){
+function streamingCall(t,direct=true,extra={},dynamicTone=false,model='breeze'){
   const jobs=[];
-  const voice={model:'breeze',dynamicTone,ready:Promise.resolve(audio),close(){},
+  const voice={model,dynamicTone,ready:Promise.resolve(audio),close(){},
     stream(line,tone,signal,push){
       const job={line,tone,signal,push,...Promise.withResolvers()};
       jobs.push(job);
@@ -94,8 +94,9 @@ function streamingCall(t,direct=true,extra={},dynamicTone=false){
   return {...state,jobs};
 }
 
-test('Breeze uses only a timely matching Live expression for Mandarin PCM, without changing what is remembered',async t=>{
-  const {c,jobs,read}=streamingCall(t,true,{reactions:true},true);
+for(const model of ['breeze','breeze-int4'])
+test(model+' uses only a timely matching Live expression for Mandarin PCM, without changing what is remembered',async t=>{
+  const {c,jobs,read}=streamingCall(t,true,{reactions:true},true,model);
   const choose=(n,expression)=>{
     const answers=Object.entries({expression,intensity:'medium',gesture:'none'})
       .map(([name,choice])=>({type:'choice',name,choice}));

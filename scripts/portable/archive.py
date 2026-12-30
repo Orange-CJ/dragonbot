@@ -101,8 +101,8 @@ def model_hashes(stage):
     expected = {}
     for rec in records:
         repo = rec['repo']
-        if repo == 'openbmb/VoxCPM2':
-            continue  # Older offline installers still carry these weights.
+        if repo in ('openbmb/VoxCPM2', 'alimpfard/breeze-tts-2-int4'):
+            continue  # This portable build stages original Breeze and Irodori only.
         if repo == 'BreezeBlue/Breeze-TTS-2':
             sub = 'BreezeTTS-2/models/Breeze-TTS-2'
         else:

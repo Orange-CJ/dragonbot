@@ -424,10 +424,10 @@ test('only a fresh invitation can warm the voice, and only a connected phone can
   await wait(170);assert.equal(service.busy,false);assert.equal(closed,1);assert.equal(transportStopped,1);
 });
 test('encrypted PCM respects the off switch and needs worker and client support; retries read a contiguous prefix',async t=>{
-  for(const mode of ['off','voice off','old phone','old worker','voxcpm','stream']){
+  for(const mode of ['off','voice off','old phone','old worker','voxcpm','stream','breeze-int4']){
     const control=token(),client=await phone(),tail=Promise.withResolvers();
     let live,push;
-    const worker={model:mode==='voxcpm'?'voxcpm':'breeze',ready:Promise.resolve(audio),close(){},
+    const worker={model:mode==='voxcpm'||mode==='breeze-int4'?mode:'breeze',ready:Promise.resolve(audio),close(){},
       speak:async()=>audio,stream:mode==='old worker'?undefined:(line,tone,signal,emit)=>{
         push=emit;return tail.promise;
       }};
@@ -452,7 +452,7 @@ test('encrypted PCM respects the off switch and needs worker and client support;
     assert.ok(result.realtime);await client.pair(result.pub);
     await post('ping');
     live.output(fragment(1,'先说一段。'));await flush();
-    if(mode!=='stream'){
+    if(mode!=='stream'&&mode!=='breeze-int4'){
       assert.equal((await live.poll(0)).value.type,'speak',mode);
       assert.equal(push,undefined);service.stop();continue;
     }

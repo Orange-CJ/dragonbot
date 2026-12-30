@@ -9,6 +9,8 @@ const presets=JSON.parse(readFileSync(new URL('../../voice/style-presets.json',i
 const toneKeys=Object.keys(presets.zh.tones);
 const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 export const styleModel={zh:'breeze',ja:'irodori'};
+export const isBreeze=model=>model==='breeze'||model==='breeze-int4';
+export const supportsStyle=(lang,model)=>lang==='zh'?isBreeze(model):lang==='ja'&&model==='irodori';
 
 function direction(value='',limit){
   checkImport(typeof value==='string'&&value.length<=limit&&value.isWellFormed()&&
@@ -33,12 +35,12 @@ export function voiceStyleFields(styles,routes,{adding=false,retain=false}={}){
   const saved={};
   for(const [lang,style] of Object.entries(styles)){
     checkImport(Object.hasOwn(styleModel,lang),'style');
-    if(retain&&routes[lang]!==styleModel[lang])continue;
-    checkImport(routes[lang]===styleModel[lang],'style');
+    if(retain&&!supportsStyle(lang,routes[lang]))continue;
+    checkImport(supportsStyle(lang,routes[lang]),'style');
     saved[lang]=normalize(style,lang);
   }
-  if(adding)for(const [lang,engine] of Object.entries(styleModel)){
-    if(routes[lang]===engine&&!saved[lang])saved[lang]=normalize({},lang);
+  if(adding)for(const lang of Object.keys(styleModel)){
+    if(supportsStyle(lang,routes[lang])&&!saved[lang])saved[lang]=normalize({},lang);
   }
   return Object.keys(saved).length?{voiceStyles:saved}:{};
 }
@@ -54,8 +56,8 @@ export function presetFor(clip,lang,breezeEmotion){
 export function styleMenu(menu,modelFor,breezeEmotion){
   function describe(clip){
     const voiceStyles={},presetStyles={};
-    for(const [lang,engine] of Object.entries(styleModel)){
-      if(modelFor(clip,lang)!==engine)continue;
+    for(const lang of Object.keys(styleModel)){
+      if(!supportsStyle(lang,modelFor(clip,lang)))continue;
       const preset=presetFor(clip,lang,breezeEmotion);
       if(preset)presetStyles[lang]=preset;
       voiceStyles[lang]=clip.voiceStyles?.[lang]??preset??normalize({},lang);

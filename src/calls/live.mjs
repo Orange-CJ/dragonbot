@@ -15,6 +15,7 @@ import {reactionFeed} from './reply-cues.mjs';
 import {activeRules,enabledSpecials,renderProfile} from '../../web/call/avatar-options.js';
 import {isStockVoice,voiceName} from './voice-settings.mjs';
 import {canSpeak,openSpeech} from './live-speech.mjs';
+import {isBreeze} from './tts-models.mjs';
 import {voicePaths} from './voice-paths.mjs';
 import {conversation,exchange,speechIssue} from './live-hybrid.mjs';
 import {liveConversation} from './live-japanese.mjs';
@@ -364,7 +365,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       const snap=await feed.poll(data.after,cancel.signal);
       res.off('close',disconnect);
       if(!active(c)||!snap||res.destroyed)return end(res,200,{});
-      const value=!watchingReactions&&snap.value.type==='speak'&&c.voice?.model==='breeze'
+      const value=!watchingReactions&&snap.value.type==='speak'&&isBreeze(c.voice?.model)
         ?{...snap.value,breeze:true}:snap.value;
       const packet=await c.box.seal(value,(watchingReactions?'reaction:':'reply:')+snap.seq);
       // A PCM prefix survives appends to its own clip, never an interruption or replacement.
@@ -495,7 +496,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       if(language){
         // Choose playback once at answer time, independently of any warm QQ worker.
         const streaming=breezeStreaming===true&&data.breezeStreaming===true&&language==='zh'&&
-          c.voice.model==='breeze'&&typeof c.voice.stream==='function'&&voiceStreaming(c.voices.zh);
+          isBreeze(c.voice.model)&&typeof c.voice.stream==='function'&&voiceStreaming(c.voices.zh);
         if(converted){
           c.vcPub=data.pub;
           attachConverter(c);

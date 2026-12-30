@@ -1,14 +1,16 @@
 import {checkImport} from '../desktop-import.mjs';
 import {looksSecret} from '../memory/guards.mjs';
 import {isDeepStrictEqual} from 'node:util';
-import {voiceStyleFields,workerStyle} from './voice-styles.mjs';
+import {isBreeze,voiceStyleFields,workerStyle} from './voice-styles.mjs';
 
 // Order matters. A library written before per-language routing keeps its old
 // voices, even when a different engine was installed more recently.
 export const modelsByLanguage=Object.freeze({
-  zh:Object.freeze(['voxcpm','breeze']),
+  zh:Object.freeze(['voxcpm','breeze','breeze-int4']),
   ja:Object.freeze(['irodori','voxcpm'])
 });
+
+export {isBreeze};
 
 export function modelFor(voice,language){
   if(!voice||typeof language!=='string'||!Object.hasOwn(modelsByLanguage,language)||(voice.language&&voice.language!==language))return null;
@@ -28,12 +30,12 @@ export function ttsSettings(input,language='both',options={}){
       modelsByLanguage[lang].includes(name),'model');
     models[lang]=name;
   }
-  checkImport(breezeStreaming===undefined||(models.zh==='breeze'&&typeof breezeStreaming==='boolean'),'model');
+  checkImport(breezeStreaming===undefined||(isBreeze(models.zh)&&typeof breezeStreaming==='boolean'),'model');
   const routes={...models};
   if(language!=='zh')routes.ja??='irodori';
   const fields=voiceStyleFields(voiceStyles,routes,options);
   if(Object.keys(models).length)fields.ttsModels=models;
-  if(models.zh==='breeze'){
+  if(isBreeze(models.zh)){
     checkImport(typeof refText==='string'&&refText.trim()&&refText.length<=1000&&
       !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(refText)&&!looksSecret(refText),'transcript');
     return {...fields,refText:refText.trim().replace(/[\r\n\t]+/g,' '),
@@ -49,7 +51,7 @@ export function retainTts(voice,language){
   if(!voice?.ttsModels&&!voice?.voiceStyles)return {};
   const ttsModels=Object.fromEntries(Object.entries(voice.ttsModels??{})
     .filter(([lang])=>language==='both'||lang===language));
-  return ttsSettings({ttsModels,voiceStyles:voice.voiceStyles,...(ttsModels.zh==='breeze'
+  return ttsSettings({ttsModels,voiceStyles:voice.voiceStyles,...(isBreeze(ttsModels.zh)
     ?{refText:voice.refText,breezeStreaming:voice.breezeStreaming}:{})},language,{retain:true});
 }
 
@@ -63,7 +65,7 @@ export function changedRoutes(before,after){
     for(const lang of Object.keys(modelsByLanguage)){
       const model=modelFor(clip,lang);
       if(model&&modelFor(old,lang)&&(modelFor(old,lang)!==model||clip.sha256!==old.sha256||
-          (model==='breeze'&&old.refText!==clip.refText)||
+          (isBreeze(model)&&old.refText!==clip.refText)||
           !isDeepStrictEqual(workerStyle(old,lang),workerStyle(clip,lang))))changes.push({id:clip.id,language:lang});
     }
   }

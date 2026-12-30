@@ -95,6 +95,9 @@ function Test-VoiceStyleChanged($value,$saved){
     }
     return $false
 }
+function Test-BreezeModel([string]$model){
+    return $model -in 'breeze','breeze-int4'
+}
 function Set-VoiceModels([string]$kind,$clip){
     $form=$script:voiceForms[$kind]
     $form.scroll.ScrollToTop()
@@ -109,13 +112,14 @@ function Set-VoiceModels([string]$kind,$clip){
         $chosen=Get-VoiceModel $clip $lang
         $installed=$script:speechEngines.models
         $box.Items.Clear()
-        $primary=if($lang -eq 'zh'){'breeze'}else{'irodori'}
-        foreach($id in $primary,'voxcpm'){
+        foreach($id in $script:voiceModelChoices[$lang]){
             $legacyMissing=$id -eq 'voxcpm' -and !$installed.voxcpm
             if($legacyMissing -and $chosen -ne $id){continue}
             # Keep a missing legacy route intact until the owner explicitly changes it.
             $item=[Windows.Controls.ComboBoxItem]::new()
             $item.Tag=$id
+            if($id -eq 'breeze-int4'){$item.ToolTip='显存 8 GB 及以下推荐 INT4，可与原版共用 Python 环境。'}
+            if($id -eq 'breeze'){$item.ToolTip='原版 Breeze TTS 2（BF16）'}
             $item.IsEnabled=!$legacyMissing
             $item.Content=if($legacyMissing){'原模型不可用'}else{Get-VoiceModelName $id}
             if(!$legacyMissing -and $installed -and !$installed.$id){$item.Content+='（未安装）'}
@@ -137,13 +141,13 @@ function Get-VoiceDraft([string]$kind){
     if($language -in 'zh','both'){$models.zh=$form.zh.SelectedItem.Tag}
     if($language -in 'ja','both'){$models.ja=$form.ja.SelectedItem.Tag}
     $draft=@{ttsModels=$models}
-    if($models.zh -eq 'breeze'){
+    if(Test-BreezeModel $models.zh){
         $draft.refText=$form.text.Text.Trim()
         $draft.breezeStreaming=[bool]$form.streaming.IsChecked
     }
     $styles=@{}
     foreach($lang in $models.Keys){
-        if($models[$lang] -in 'breeze','irodori'){$styles[$lang]=Get-VoiceStyleDraft $form.styles[$lang] $lang}
+        if($models[$lang] -eq 'irodori' -or (Test-BreezeModel $models[$lang])){$styles[$lang]=Get-VoiceStyleDraft $form.styles[$lang] $lang}
     }
     if($styles.Count){$draft.voiceStyles=$styles}
     return $draft
@@ -153,11 +157,11 @@ function Update-VoiceModels([string]$kind,$draft){
     $models=$draft.ttsModels
     $form.zhField.Visibility=if($models.zh){'Visible'}else{'Collapsed'}
     $form.jaField.Visibility=if($models.ja){'Visible'}else{'Collapsed'}
-    $form.refField.Visibility=if($models.zh -eq 'breeze'){'Visible'}else{'Collapsed'}
+    $form.refField.Visibility=if(Test-BreezeModel $models.zh){'Visible'}else{'Collapsed'}
     $valid=$true
     foreach($lang in 'zh','ja'){
         $fields=$form.styles[$lang]
-        $show=$models[$lang] -in 'breeze','irodori'
+        $show=$models[$lang] -eq 'irodori' -or (Test-BreezeModel $models[$lang])
         $fields.card.Visibility=if($show){'Visible'}else{'Collapsed'}
         if(!$show){continue}
         $style=$draft.voiceStyles[$lang]
@@ -173,7 +177,7 @@ function Update-VoiceModels([string]$kind,$draft){
     $form.warning.Visibility=if($missing.Count){'Visible'}else{'Collapsed'}
     $form.warning.Text=if($missing -contains 'VoxCPM 2'){'原声线使用的 VoxCPM 2 不可用。可以保留原设置，或改选其他模型后保存。'}
         elseif($missing.Count){(($missing | Select-Object -Unique) -join '、')+' 尚未安装。可以先保存，安装后才能合成。'}else{''}
-    return ($valid -and $models.Count -gt 0 -and $null -notin $models.Values -and ($models.zh -ne 'breeze' -or [bool]$draft.refText))
+    return ($valid -and $models.Count -gt 0 -and $null -notin $models.Values -and (!(Test-BreezeModel $models.zh) -or [bool]$draft.refText))
 }
 function Update-VoiceImportButtons {
     $pending=$script:importPanel
@@ -218,7 +222,7 @@ function Update-VoiceEditButtons {
         if($draft.ttsModels[$lang] -cne (Get-VoiceModel $clip $lang)){$changed=$true}
         if(Test-VoiceStyleChanged $draft.voiceStyles.$lang $clip.voiceStyles.$lang){$changed=$true}
     }
-    if($draft.ttsModels.zh -eq 'breeze' -and
+    if((Test-BreezeModel $draft.ttsModels.zh) -and
        ($draft.refText -cne $clip.refText -or $draft.breezeStreaming -ne ($clip.breezeStreaming -ne $false))){$changed=$true}
     $uiVoiceEditSave.IsEnabled=$canEdit -and ($edit.operation -ne 'update' -or ($name -and $language -and $valid -and $changed))
     $uiVoiceEditReset.Visibility=if($clip.originalName -and $name -cne $clip.originalName){'Visible'}else{'Collapsed'}

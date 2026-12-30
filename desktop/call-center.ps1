@@ -43,20 +43,27 @@ function Set-CenterChoices($box,$items,[string]$selected){
     elseif($box.SelectedValue -cne $selected){$box.SelectedValue=$selected}
     $box.ToolTip=[string]$box.SelectedItem.Content
 }
+$script:voiceModelChoices=@{
+    zh=@('breeze-int4','breeze','voxcpm')
+    ja=@('irodori','voxcpm')
+}
 function Get-VoiceModel($clip,[string]$language){
+    if(!$script:voiceModelChoices[$language]){return ''}
     if($clip.ttsModels.$language){return [string]$clip.ttsModels.$language}
     # Untagged existing voices used VoxCPM for Mandarin. Never migrate one on rename.
     if($clip -and (!$clip.language -or $clip.language -eq $language)){
         if($language -eq 'ja'){return 'irodori'}
         return 'voxcpm'
     }
-    $preferred=if($language -eq 'ja'){'irodori'}else{'breeze'}
-    $installed=$script:speechEngines.models
-    if($installed.voxcpm -and !$installed.$preferred){return 'voxcpm'}
-    return $preferred
+    # Only a new voice or newly enabled language uses the first installed model.
+    $choices=$script:voiceModelChoices[$language]
+    foreach($id in $choices){
+        if($script:speechEngines.models.$id){return $id}
+    }
+    return $choices[0]
 }
 function Get-VoiceModelName([string]$model){
-    switch($model){'irodori'{'Irodori'}'voxcpm'{'VoxCPM 2'}'breeze'{'Breeze TTS 2'}default{'本机配音'}}
+    switch($model){'irodori'{'Irodori'}'voxcpm'{'VoxCPM 2'}'breeze'{'Breeze TTS 2'}'breeze-int4'{'Breeze TTS 2 INT4'}default{'本机配音'}}
 }
 function Get-SelectedModel([string]$voiceId,[string]$language){
     $clip=if($voiceId -and $script:voiceClips){$script:voiceClips[$voiceId]}
@@ -69,8 +76,8 @@ function Test-SelectedModel([string]$voiceId,[string]$language){
 }
 
 $script:asrChoices=[ordered]@{
-    'sensevoice'=@{engine='asr';name='SenseVoice';label='SenseVoice · CPU';install=9;hint='识别速度快，适合日常通话。'}
-    'qwen3-asr-0.6b-int8'=@{engine='qwenAsr';name='Qwen3-ASR';label='Qwen3-ASR 0.6B INT8 · CPU';install=3;hint='只用 CPU，不占显存。开口前可能要多等一会儿。'}
+    'sensevoice'=@{engine='asr';name='SenseVoice';label='SenseVoice · CPU';install=10;hint='识别速度快，适合日常通话。'}
+    'qwen3-asr-0.6b-int8'=@{engine='qwenAsr';name='Qwen3-ASR';label='Qwen3-ASR 0.6B INT8 · CPU';install=4;hint='只用 CPU，不占显存。开口前可能要多等一会儿。'}
 }
 function Set-AsrChoices {
     $uiAsrModel.Items.Clear()
@@ -597,7 +604,7 @@ function Update-CenterPreview {
         }
     }catch{
         $hint=if($_.Exception.Message -ne 'missing'){'预览未加载，可在形象设置中检查'}
-            elseif($entry.avatar -eq 'whale'){'在「安装环境」选 10 安装蓝鲸女仆'}else{'在「形象设置」中添加模型'}
+            elseif($entry.avatar -eq 'whale'){'在「安装环境」选 11 安装蓝鲸女仆'}else{'在「形象设置」中添加模型'}
         Show-StagePlaceholder $mark $hint
     }
 }

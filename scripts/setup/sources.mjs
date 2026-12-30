@@ -49,6 +49,14 @@ export const ttsModels=JSON.parse(readFileSync(new URL('models.json',import.meta
 for(const {repo,revision,files,modelscope} of ttsModels){
   if(modelscope)pin(hf+repo+'/resolve/'+revision+'/',modelscope.repo,modelscope.revision,files.map(f=>f.file));
 }
+// The INT4 checkpoint has a different publisher. Only identical, pinned
+// tokenizer and config files can be fetched from the BF16 mirror.
+const original=ttsModels.find(m=>m.repo==='BreezeBlue/Breeze-TTS-2');
+const int4=ttsModels.find(m=>m.repo==='alimpfard/breeze-tts-2-int4');
+if(original?.modelscope&&int4&&!int4.modelscope){
+  const same=int4.files.filter(f=>original.files.some(v=>v.file===f.file&&v.sha256===f.sha256&&v.bytes===f.bytes));
+  pin(hf+int4.repo+'/resolve/'+int4.revision+'/',original.modelscope.repo,original.modelscope.revision,same.map(f=>f.file));
+}
 const familyOf=url=>mirrors.get(url)?.family??new URL(url).host;
 const routes=[
   [hf,(p,url)=>[mirrors.get(url)?.url,'https://hf-mirror.com/'+p].filter(Boolean)],

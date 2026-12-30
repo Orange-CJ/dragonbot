@@ -41,6 +41,24 @@ test('向量记忆的魔搭文件固定到对应提交，其他模型和仅官�
   const other=bgeOrigin.replace(/resolve\/\w+\//,'resolve/main/')+'tokenizer.json';
   assert.deepEqual(candidates(other,'cn'),[other.replace('huggingface.co','hf-mirror.com'),other]);
 });
+test('INT4 只复用与原版同名同摘要的魔搭文件，独立量化权重保留镜像和原站',t=>{
+  const root=temp(t);
+  const original=modelFiles(root,'breeze');
+  const int4=modelFiles(root,'breeze-int4');
+  let shared=0;
+  for(const item of int4){
+    const from=item.url.split(/\/resolve\/[a-f0-9]{40}\//)[1];
+    const same=original.find(f=>f.url.endsWith('/'+from)&&f.hash===item.hash&&f.size===item.size);
+    const sources=candidates(item.url,'cn');
+    if(same){
+      assert.equal(sources.shift(),candidates(same.url,'cn')[0]);
+      shared++;
+    }
+    assert.deepEqual(sources,[item.url.replace('huggingface.co','hf-mirror.com'),item.url]);
+    assert.deepEqual(candidates(item.url,'official'),[item.url]);
+  }
+  assert.equal(shared,9);
+});
 test('三套配音和两套识别的每份 HF 文件都有独立的魔搭版本，只改下载站点',t=>{
   const root=temp(t);
   const tts=['ja','zh','breeze'].flatMap(lang=>modelFiles(root,lang));
@@ -124,10 +142,10 @@ test('所有来源均未连接时保留文件名、站点和失败原因，不�
   assert.equal(existsSync(file),false);
 });
 test('M 只选本次来源，保留默认项、123 和本地配音确认',async()=>{
-  const inputs=['m','invalid','M','2','D 123','Y'];
+  const inputs=['m','invalid','M','2','D 1234','Y'];
   const plan=await menu(async()=>inputs.shift()??null,'offline');
   assert.equal(plan.source,'cn');
-  assert.equal(plan.selected.size,10);
+  assert.equal(plan.selected.size,11);
   assert.equal(parseArgs(['--source','official','--default']).selected.size,7);
   assert.equal(parseArgs(['--default','--source','CN']).source,'cn');
   assert.deepEqual(parseArgs(['--source','offline']),{menu:true,source:'offline'});

@@ -14,12 +14,12 @@ import {probeFixed} from './calls/live-tunnel.mjs';
 import {openAvatarStudio} from './calls/avatar-studio.mjs';
 import { readSilver,readFrost,readSugar } from './calls/voice-settings.mjs';
 import {nativeStudio} from './calls/native-studio.mjs';
-import {installReferenceLibrary,configuredReferences,voicePaths} from './calls/voice-paths.mjs';
+import {installReferenceLibrary,configuredReferences,voicePaths,breezeHome,breezeInt4Home} from './calls/voice-paths.mjs';
 import {openReferenceLibrary,breezeTranscripts} from './calls/voice-import.mjs';
 import {rvcCatalog,rvcMenu} from './calls/rvc-settings.mjs';
 import {canConvert} from './calls/live-vc-worker.mjs';
 import {asrAvailable,qwenAsr} from './calls/local-asr.mjs';
-import {hasModel,modelAvailability,breezeHome} from './calls/live-speech.mjs';
+import {hasModel,modelAvailability} from './calls/live-speech.mjs';
 import {changedRoutes,modelFor} from './calls/tts-models.mjs';
 import {styleMenu} from './calls/voice-styles.mjs';
 import {callRanges,captionMenu} from './calls/call-options.mjs';
@@ -340,7 +340,8 @@ input.on('line',async line=>{
   try{
     installCompanion(config.profile);
     folder=profileDir(folder,companion.id);
-    voiceLibrary=openReferenceLibrary(sharedRoot,breezeTranscripts(breezeHome()),voicePaths);
+    const transcripts=new Map([...breezeTranscripts(breezeInt4Home()),...breezeTranscripts(breezeHome())]);
+    voiceLibrary=openReferenceLibrary(sharedRoot,transcripts,voicePaths);
     voiceChanges=config.voiceChanges;
     installReferenceLibrary(voiceLibrary);
     confirmBinding=config.confirmBinding===true;

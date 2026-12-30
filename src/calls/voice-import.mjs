@@ -3,7 +3,7 @@ import {existsSync,lstatSync,mkdirSync,readdirSync,readFileSync,realpathSync,ren
 import {basename,join} from 'node:path';
 import {isDeepStrictEqual} from 'node:util';
 import {readSelected,checkImport,fingerprint,importFailure} from '../desktop-import.mjs';
-import {ttsSettings,retainTts} from './tts-models.mjs';
+import {isBreeze,ttsSettings,retainTts} from './tts-models.mjs';
 import {presetFor} from './voice-styles.mjs';
 import {looksSecret} from '../memory/guards.mjs';
 
@@ -15,8 +15,17 @@ const label=name=>typeof name==='string'&&/^[\p{L}\p{N}][\p{L}\p{N} _·.\-()（�
 const key=name=>name.normalize('NFKC').toLowerCase();
 const languages=['both','zh','ja'];
 function savedTts(row){
+  // Other source checkouts can share this library. Keep their known model
+  // name on disk, and expand the precision only for a validated Breeze route.
+  if(row.breezePrecision==='int4'&&row.ttsModels?.zh==='breeze')
+    row={...row,ttsModels:{...row.ttsModels,zh:'breeze-int4'}};
   try{return ttsSettings(row,row.language);}
   catch{checkImport(false,'library');}
+}
+function saveRows(file,rows){
+  const stored=rows.map(row=>row.ttsModels?.zh==='breeze-int4'
+    ?{...row,ttsModels:{...row.ttsModels,zh:'breeze'},breezePrecision:'int4'}:row);
+  atomic(file,JSON.stringify(stored));
 }
 const check=ok=>checkImport(ok,'wav');
 
@@ -248,7 +257,7 @@ export function openReferenceLibrary(folder,transcripts=new Map(),{breezeEmotion
       if(operation==='update'){
         // Older editors send the model and transcript without a playback preference.
         if(req.ttsModels!==undefined||req.refText!==undefined){
-          const prior=req.ttsModels?.zh==='breeze'?clip.breezeStreaming:undefined;
+          const prior=isBreeze(req.ttsModels?.zh)?clip.breezeStreaming:undefined;
           settings=ttsSettings({breezeStreaming:prior,voiceStyles:clip.voiceStyles,...req},language,
             {retain:req.voiceStyles===undefined});
         }else if(req.breezeStreaming!==undefined||req.voiceStyles!==undefined){
@@ -278,16 +287,16 @@ export function openReferenceLibrary(folder,transcripts=new Map(),{breezeEmotion
         checkImport(next.length<=2048,'full');
         mkdirSync(dir,{recursive:true});
         safeDir();
-        atomic(display,JSON.stringify(next));
+        saveRows(display,next);
       }else if(updating){
         const row={id,name,sha256:clip.sha256,...(language==='both'?{}:{language}),...settings};
-        atomic(index,JSON.stringify(rows.map(v=>v.id===id?row:v)));
+        saveRows(index,rows.map(v=>v.id===id?row:v));
       }else{
         // Delete only the verified library copy. Restore the index if another
         // process (for example a WAV player on Windows) holds the file open.
-        atomic(index,JSON.stringify(rows.filter(v=>v.id!==id)));
+        saveRows(index,rows.filter(v=>v.id!==id));
         try{unlinkSync(clip.file);}
-        catch(err){atomic(index,JSON.stringify(rows));throw err;}
+        catch(err){saveRows(index,rows);throw err;}
       }
       return {result:'ok',id,name,operation};
     }catch(err){return importFailure(err);}
@@ -315,7 +324,7 @@ export function openReferenceLibrary(folder,transcripts=new Map(),{breezeEmotion
       safeDir();
       const dest=join(dir,id+'.wav');
       atomic(dest,wav);
-      try{atomic(index,JSON.stringify([...others,row]));}
+      try{saveRows(index,[...others,row]);}
       catch(err){try{unlinkSync(dest);}catch{}throw err;}
       return {result:'ok',name:row.name,id};
     }catch(err){return importFailure(err);}

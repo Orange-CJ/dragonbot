@@ -4,6 +4,7 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {voiceFeed,mandarinLine,speechIssue,streamPcm} from './live-hybrid.mjs';
 import {networkFailure} from '../subscription/network.mjs';
 import {speechGate} from './live-interruption.mjs';
+import {isBreeze} from './tts-models.mjs';
 import {createCaptionContext} from './caption-context.mjs';
 import {sensitive,restorable} from '../memory/memory.mjs';
 
@@ -90,7 +91,7 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
   const maxSegments=sessionBudget(250,duration);
   if(!['ja','zh'].includes(language))throw new Error('unsupported language');
   const chinese=language==='zh';
-  const expressiveChinese=chinese&&voice.model==='breeze'&&voice.dynamicTone===true;
+  const expressiveChinese=chinese&&isBreeze(voice.model)&&voice.dynamicTone===true;
   const delivery=reactions&&(expressiveChinese||!chinese&&voice.model==='irodori')?phraseDelivery():null;
   const captions=chinese?null:createCaptionContext();
   let captionTurn,observer,assessed=false;

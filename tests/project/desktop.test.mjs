@@ -549,7 +549,7 @@ if(!$uiCaptionModel.IsEnabled -or $uiCaptionModel.SelectedItem.Tag -ne 'subscrip
 $script:localAsrCall=$true
 Set-CallChoices $menu
 if($uiAsrModel.Items.Count -ne 2 -or $uiAsrModel.SelectedItem.Tag -ne 'sensevoice' -or
-    $uiAsrModel.Items[1].IsEnabled -or $uiAsrModel.Items[1].ToolTip -notmatch '选 3 安装 Qwen3-ASR'){throw 'missing ASR installation state'}
+    $uiAsrModel.Items[1].IsEnabled -or $uiAsrModel.Items[1].ToolTip -notmatch '选 4 安装 Qwen3-ASR'){throw 'missing ASR installation state'}
 [void]$uiAsrPauseMs.ApplyTemplate()
 if($uiAsrPauseMs.Text -ne '600' -or $uiAsrPauseMs.Template.FindName('Unit',$uiAsrPauseMs).Text -ne '毫秒' -or
     $uiSenseLanguage.SelectedItem.Tag -ne 'zh'){throw 'default local ASR controls'}
@@ -588,7 +588,7 @@ $script:stats.asrModel=$command.value
 $menu.engines.qwenAsr=$false
 Set-CallChoices $menu
 Flush-Ui
-if($uiAsrModel.SelectedItem.Tag -ne $command.value -or $uiAsrModelHint.Text -notmatch '选 3 安装 Qwen3-ASR' -or
+if($uiAsrModel.SelectedItem.Tag -ne $command.value -or $uiAsrModelHint.Text -notmatch '选 4 安装 Qwen3-ASR' -or
    !$uiAsrModel.Items[0].IsEnabled -or $script:worker.StandardInput.ToString()){throw 'missing model silently replaced'}
 $uiAsrModel.SelectedIndex=0
 $command=ConvertFrom-Json $script:worker.StandardInput.ToString()
