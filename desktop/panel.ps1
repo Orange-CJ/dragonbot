@@ -105,6 +105,9 @@ $openItem=$menu.MenuItems.Add('打开 DragonBot')
 $openItem.DefaultItem=$true
 $liveItem=$menu.MenuItems.Add('通话中心')
 $petMenu=$menu.MenuItems.Add('桌宠')
+$codexMenu=$menu.MenuItems.Add('Codex 订阅')
+$codexLocalItem=$codexMenu.MenuItems.Add('本机')
+$codexRemoteItem=$codexMenu.MenuItems.Add('远程 SSH')
 $qqItem=$menu.MenuItems.Add('QQ')
 $biliItem=$menu.MenuItems.Add('B 站')
 $prefsItem=$menu.MenuItems.Add('偏好设置')
@@ -1209,6 +1212,7 @@ function Send-LiveAction([string]$action) {
     try{
         $msg=@{type='call';action=$action}|ConvertTo-Json -Compress
         $script:worker.StandardInput.WriteLine($msg)
+        if($action -ne 'end'){$script:slots[$script:activeId].pendingCall=$true}
     }catch{Update-LiveView 'failed' $null ($script:callDesktop -or $action.StartsWith('desktop-'))}
 }
 function Start-AstraBrowser([string]$link){
@@ -1599,6 +1603,7 @@ function New-BridgeProcess([string]$exe){
   $config.EnvironmentVariables.Remove('DEEPSEEK_API_KEY')
   $config.EnvironmentVariables.Remove('CODEX_API_KEY')
   $config.EnvironmentVariables['ASTRA_QQ_LOCAL']=$localRoot
+  $config.EnvironmentVariables['ASTRA_CODEX_ROUTE']=if($script:codexRouteSnapshot){$script:codexRouteSnapshot}else{'local'}
   $config.EnvironmentVariables.Remove('ASTRA_FFMPEG')
   $ffmpeg=Get-Command ffmpeg.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
   if($script:isPortable){$config.EnvironmentVariables['ASTRA_FFMPEG']=Join-Path $localRoot 'bin\ffmpeg.exe'}
@@ -1864,6 +1869,7 @@ $uiRepair.Add_Click({Request-Rebind})
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'native-voice.ps1'))))
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'pet-wake.ps1'))))
 . ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'desktop-pet.ps1'))))
+. ([ScriptBlock]::Create([IO.File]::ReadAllText((Join-Path $root 'codex-route.ps1'))))
 Read-CompanionBook
 Select-InitialCompanion $initialCompanionId
 Initialize-DesktopPets

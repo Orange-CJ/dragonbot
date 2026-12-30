@@ -388,11 +388,16 @@ test('only a listed translator can receive a caption, and invitation snapshots s
   assert.deepEqual(sent.map(x=>[x.source,x.model]),[['subscription','translate'],['api','gpt-6.1-terra']]);
   assert.equal(bot.configure('captionModel',invitation),'ok');
   bot.disconnect();
-  bot=start(captionMenu(api));
-  assert.equal(hooks.callTuning().captionModel,invitation);
-  assert.equal(await hooks.translate('こんにちは',{signal}),null);
-  assert.equal(sent.length,2);
-  bot.disconnect();
+  const prior={...api,chatSource:'subscription',subscriptionChatModel:'translate',
+    auxSource:'subscription',subscriptionCallModel:'translate'};
+  for(const menu of [captionMenu(api),captionMenu(prior,{catalog:{models:[{id:'other'}]}}),
+    captionMenu(prior,{catalog:{ok:false,reason:'connection'}})]){
+    bot=start(menu);
+    assert.equal(hooks.callTuning().captionModel,invitation);
+    assert.equal(await hooks.translate('こんにちは',{signal}),null);
+    assert.equal(sent.length,2);
+    bot.disconnect();
+  }
   bot=start(mixed);
   assert.equal(hooks.callTuning().captionModel,invitation);
   await hooks.translate('こんにちは',{signal});

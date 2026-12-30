@@ -325,6 +325,7 @@ input.on('line',async line=>{
     }
     if(item?.type==='call'&&['new','end','desktop-voice','desktop-video','desktop-wake'].includes(item.action)){
       const accepted=await localCall?.(item.action);
+      if(!accepted&&item.action==='new')emit('inviteDeclined');
       if(!accepted&&item.action.startsWith('desktop-'))emit('desktopDeclined',item.action==='desktop-wake'?{wake:true}:{});
       return;
     }
@@ -360,7 +361,7 @@ input.on('line',async line=>{
   mkdirSync(folder,{recursive:true});
   // Resolve the active Codex default once per worker, alongside local warmup.
   // A missing CLI must not prevent a separate API call connection starting.
-  const liveSubscription=companion.callSource==='subscription'&&!companion.localAsr;
+  const liveSubscription=!companion.localAsr&&[companion.callSource,companion.auxSource].includes('subscription');
   await Promise.all([recall.warm(),companion.chatSource==='subscription'||liveSubscription?
     checkSubscription({chatOnly:true}).then(catalog=>{
       subscriptionCatalog=catalog;

@@ -62,6 +62,7 @@ function Start-CompanionHelper($request){
     $opts.StandardOutputEncoding=$utf8
     foreach($key in 'NODE_OPTIONS','NODE_DEBUG','OPENAI_API_KEY','CODEX_API_KEY','DEEPSEEK_API_KEY'){$opts.EnvironmentVariables.Remove($key)}
     $opts.EnvironmentVariables['ASTRA_QQ_LOCAL']=$localRoot
+    $opts.EnvironmentVariables['ASTRA_CODEX_ROUTE']=if($script:codexRouteSnapshot){[string]$script:codexRouteSnapshot}else{'local'}
     $proc=[Diagnostics.Process]::Start($opts)
     try{
         $proc.BeginErrorReadLine()
@@ -86,17 +87,21 @@ function Invoke-LocalCompanionCheck($request){
     }
 }
 $script:effortNames=@{none='关闭';minimal='极低';low='低';medium='中';high='高';xhigh='很高';max='最高';ultra='超高';persistent='持续推理'}
-function Set-ReasoningLevels($box,$levels,[string]$chosen,[string]$automatic=''){
+function Set-ReasoningLevels($box,$levels,[string]$chosen,[string]$automatic='',[switch]$pending){
     $before=$script:profileSync
     $script:profileSync=$true
     try{
         $box.Items.Clear()
+        $box.IsEnabled=!$pending
+        if($pending){
+            [void]$box.Items.Add([pscustomobject]@{Id=$chosen;Label='待确认';Hint='已保留原档位，读取当前 Codex 模型后可调整。'})
+            $box.SelectedIndex=0
+            return
+        }
         if($automatic){
             [void]$box.Items.Add([pscustomobject]@{Id='';Label=$automatic;Hint='沿用当前任务的默认推理强度。'})
         }elseif(!$levels){
-            # Keep a saved level available while the client is offline.
             $levels=@('low','medium','high')
-            if($chosen -and $chosen -notin $levels){$levels+=$chosen}
         }
         foreach($id in $levels){
             if(!$script:effortNames.ContainsKey($id)){continue}
@@ -166,7 +171,11 @@ function Set-RoleEffort([string]$role,[string]$chosen){
             $levels=if($role -eq 'aux' -and !$id){@('low','medium','high','xhigh','max')}else{Get-ApiEfforts $id}
             Set-ReasoningLevels $field.effort $levels $chosen '自动'
         }
-        'subscription' {Set-ReasoningLevels $field.effort $field.choice.SelectedItem.Info.efforts $chosen}
+        'subscription' {
+            $choice=$field.choice.SelectedItem
+            $pending=$choice.Unavailable -or !$script:catalogs.subscription.rows.Count
+            Set-ReasoningLevels $field.effort $choice.Info.efforts $chosen -pending:$pending
+        }
         'deepseek' {Set-ReasoningLevels $field.effort @('none','low','high','max') $chosen}
     }
 }
@@ -191,7 +200,7 @@ function Set-ModelChoices([string]$role){
                 [void]$box.Items.Add([pscustomobject]@{Id='@live';Label='GPT-Live 订阅';Hint='原生实时语音，使用订阅的实时语音模型。'})
                 $defaultId='@default'
             }
-            $hint=if($catalog.defaultModel){'Codex 默认 · '+$catalog.defaultModel}else{'跟随本机 Codex 默认模型'}
+            $hint=if($catalog.defaultModel){'Codex 默认 · '+$catalog.defaultModel}else{'跟随所选 Codex 默认模型'}
             [void]$box.Items.Add([pscustomobject]@{Id=$defaultId;Label='跟随 Codex';Hint=$hint;Info=$default})
         }
         foreach($item in $catalog.rows){
@@ -201,7 +210,12 @@ function Set-ModelChoices([string]$role){
         }
         $box.SelectedValue=$selected
         if($box.SelectedIndex -lt 0 -and $selected){
-            $box.SelectedIndex=$box.Items.Add([pscustomobject]@{Id=$selected;Label=$selected+'（列表外）';Hint='保留原来的选择'})
+            if($route -eq 'subscription'){
+                $box.SelectedIndex=$box.Items.Add([pscustomobject]@{Id=$selected;Label="不可用 · $selected（列表外）"
+                    Hint="当前 Codex 尚未列出 $selected，已保留原选择。";Unavailable=$true})
+            }else{
+                $box.SelectedIndex=$box.Items.Add([pscustomobject]@{Id=$selected;Label=$selected+'（列表外）';Hint='保留原来的选择'})
+            }
         }
         if($box.SelectedIndex -lt 0){$box.SelectedIndex=0}
     }
@@ -228,6 +242,10 @@ function Update-ModelBudget {
     $uiCompanionWindowTip.Text=if($normal){'自动 · {0:N0}' -f $normal}else{'自动'}
     $uiCompanionWindowAuto.IsEnabled=[bool]$length
     $uiCompanionWindowHint.Foreground='#666784'
+    if($script:routes.chat -eq 'subscription' -and !$uiCompanionChatChoice.SelectedItem.Info){
+        $uiCompanionWindowHint.Text='当前 Codex 模型的预算范围尚未确认，手填值会保留。'
+        return
+    }
     $uiCompanionWindowHint.Text='可填 8,192 至 {0:N0} tokens，留空使用自动预算。' -f $max
     if($length -and ($length -notmatch '^[0-9]{4,7}$' -or [int]$length -lt 8192 -or [int]$length -gt $max)){
         $uiCompanionWindowHint.Foreground='#AA4051'
@@ -313,6 +331,27 @@ function Reset-ProviderModels([string]$route){
     }
     $script:catalogs[$route]=$catalog
 }
+function Sync-ProviderChoices([string]$route){
+    $before=$script:profileSync
+    try{
+        $script:profileSync=$true
+        foreach($role in 'chat','voice','aux'){
+            if($script:routes[$role] -ne $route){continue}
+            Save-RouteDraft $role
+            Set-ModelChoices $role
+        }
+        Update-ProfileHints
+    }finally{$script:profileSync=$before}
+}
+function Reset-SubscriptionCatalog {
+    if(!$script:catalogs.subscription){return}
+    Reset-ProviderModels 'subscription'
+    if(!$script:profileDraft -or 'subscription' -notin $script:routes.Values){return}
+    # Drop the old host's metadata before starting any asynchronous lookup.
+    Sync-ProviderChoices 'subscription'
+    Update-CatalogStatus
+    Request-CompanionModels $true 'subscription'
+}
 function Update-CatalogStatus {
     $working=$false
     $problems=@()
@@ -323,7 +362,7 @@ function Update-CatalogStatus {
         if($catalog.job){$working=$true;$details+="$name 读取中…"}
         elseif($catalog.problem){$problems+="$name · $($catalog.problem)"}
         elseif($catalog.label){$details+="$name · $($catalog.label)"}
-        elseif($route -eq 'subscription'){$details+='使用本机登录的 Codex'}
+        elseif($route -eq 'subscription'){$details+=$uiCodexLocation.Text}
         elseif($route -eq 'deepseek'){$details+='DeepSeek 提供 Flash 和 Pro'}
         elseif($route -eq 'custom'){$details+='填写地址后可刷新其他 API'}
         else{$details+='可直接填写模型 ID'}
@@ -351,6 +390,11 @@ function Request-CompanionModels([bool]$automatic=$false,[string]$only='',[bool]
         if($automatic -and ($catalog.loaded -or $route -eq 'custom')){continue}
         $catalog.problem=''
         if($route -eq 'subscription'){
+            if($catalog.loaded){
+                Reset-ProviderModels $route
+                $catalog=$script:catalogs[$route]
+                Sync-ProviderChoices $route
+            }
             $request=@{action='subscription'}
         }else{
             $protocol=$route
@@ -376,7 +420,9 @@ function Request-CompanionModels([bool]$automatic=$false,[string]$only='',[bool]
             $catalog.job=Start-CompanionHelper $request
             $catalog.job.owner=$script:profilePanel
             if($expand){$catalog.job.expand=$script:pickRole}
-        }catch{$catalog.problem='读取失败，已保留原选项'}
+        }catch{
+            $catalog.problem=if($route -eq 'subscription'){'无法启动 Codex 模型查询，请检查安装文件。'}else{'读取失败，已保留原选项'}
+        }
     }
     Update-CatalogStatus
 }
@@ -388,34 +434,33 @@ function Complete-CompanionLookup {
         if(!$job -or (!$job.task.IsCompleted -and [datetime]::UtcNow -lt $job.until)){continue}
         try{
             if($job.owner -ne $script:profilePanel -or $route -notin $script:routes.Values){continue}
-            if(!$job.task.IsCompleted){$catalog.problem='请求超时，请检查网络代理';continue}
+            if(!$job.task.IsCompleted){
+                $catalog.problem=if($route -eq 'subscription' -and $script:codexRemote){'远程连接超时，请检查 SSH 和服务器上的 Codex'}else{'请求超时，请检查网络代理'}
+                continue
+            }
             if(!$job.task.Result){throw 'helper'}
             $result=$job.task.Result|ConvertFrom-Json
             if($result.error -eq 'auth'){$catalog.problem='密钥或权限有误';continue}
+            if($route -eq 'subscription' -and $script:codexRemote -and ($result.reason -in 'connection','timeout','missing' -or $result.error -in 'connection','timeout')){
+                $catalog.problem='远程连接失败，请检查 SSH 和服务器上的 Codex'
+                continue
+            }
             if($result.error -eq 'timeout' -or $result.reason -eq 'timeout'){$catalog.problem='请求超时，请检查网络代理';continue}
             if($result.error -eq 'connection' -or $result.reason -eq 'connection'){$catalog.problem='连接失败，请检查网络代理';continue}
             if($route -in @('subscription','deepseek')){
-                if($route -eq 'subscription' -and (!$result.ok -or !$result.models)){
+                $rows=@($result.models|Where-Object {$_.id})
+                if($route -eq 'subscription' -and (!$result.ok -or !$rows.Count)){
                     $catalog.problem=switch($result.reason){
                         'missing'{'未找到 Codex，请安装并登录'}
                         'login'{'请用 ChatGPT 账号登录 Codex'}
-                        default{'未能读取模型，已保留原选项'}
+                        default{if($result.ok){'当前 Codex 未返回可用模型，请刷新重试。'}else{'未能读取当前 Codex 模型，请刷新重试。'}}
                     }
                     continue
                 }
-                if(!$result.models){throw 'models'}
-                $sync=$script:profileSync
-                try{
-                    $script:profileSync=$true
-                    $catalog.rows=@($result.models)
-                    $catalog.defaultModel=[string]$result.defaultModel
-                    foreach($role in 'chat','voice','aux'){
-                        if($script:routes[$role] -ne $route){continue}
-                        Save-RouteDraft $role
-                        Set-ModelChoices $role
-                    }
-                    Update-ProfileHints
-                }finally{$script:profileSync=$sync}
+                if(!$rows.Count){throw 'models'}
+                $catalog.rows=$rows
+                $catalog.defaultModel=[string]$result.defaultModel
+                Sync-ProviderChoices $route
                 $catalog.label=if($route -eq 'subscription'){
                     $status=if($result.realtime){'支持实时语音'}else{'未检测到实时语音权限'}
                     $status+$(if($result.defaultModel){' · 默认 '+$result.defaultModel})
@@ -431,7 +476,9 @@ function Complete-CompanionLookup {
                 }
             }
             $catalog.loaded=$true
-        }catch{$catalog.problem='暂时无法读取，已保留原选项'}
+        }catch{
+            $catalog.problem=if($route -eq 'subscription'){'无法读取当前 Codex 模型，请刷新重试。'}else{'暂时无法读取，已保留原选项'}
+        }
         finally{
             Stop-CompanionLookup $route
             Update-CatalogStatus
@@ -467,7 +514,7 @@ function Show-ProviderFields {
     }
     $uiCompanionPrivacy.Text=if($script:routes.Values -notcontains 'subscription' -or (Get-ActiveProviders).Count -gt 1){
         '每个服务只用自己的密钥，由 Windows 加密保存。所选服务会收到对应任务所需的对话、相关记忆或画面。'
-    }else{'使用本机 Codex 登录的 ChatGPT 账号。订阅额度用完不会自动切换到 API。'}
+    }else{'使用所选 Codex 登录的 ChatGPT 账号。订阅额度用完不会自动切换到 API。'}
     Update-CatalogStatus
 }
 function Set-CompanionRoute([string]$role,[string]$route){
@@ -692,6 +739,7 @@ function Set-RouteError([string]$text,$control){
     return $false
 }
 function Save-RouteSettings($next){
+    $was=$script:profileDraft
     $properties=@{
         openai=@{chat='model';voice='apiVoiceModel';aux='apiAuxModel';window='window';chatLevel='apiChatEffort';voiceLevel='apiVoiceEffort';auxLevel='apiCallEffort'}
         subscription=@{chat='subscriptionChatModel';voice='subscriptionVoiceModel';aux='subscriptionCallModel';window='subscriptionWindow';chatLevel='subscriptionChatEffort';voiceLevel='subscriptionVoiceEffort';auxLevel='subscriptionCallEffort'}
@@ -707,9 +755,21 @@ function Save-RouteSettings($next){
         $field=$script:fields[$role]
         $props=$properties[$route]
         if(!$props){return Set-RouteError '请选择接入方式。' $field.source}
+        # An unrelated edit may keep a previously saved preference. A new
+        # choice from another host must be checked against the current list.
+        $keepModel=$false
+        if($route -eq 'subscription'){
+            $source=if($role -eq 'aux'){Get-AuxSource $was}else{$was.($sources[$role])}
+            $keepModel=$source -eq 'subscription' -and $draft[$role] -ceq $was.($props[$role])
+            if(!$field.choice.SelectedItem -or ($field.choice.SelectedItem.Unavailable -and !$keepModel)){
+                return Set-RouteError '请刷新并选择当前 Codex 可用的模型。' $field.choice
+            }
+        }
         $next.($sources[$role])=if($route -eq 'openai'){'api'}else{$route}
         if($field.effort.Visibility -eq 'Visible'){
-            if(!$field.effort.SelectedItem -or $field.effort.SelectedItem.Unavailable){
+            $keepLevel=$keepModel -and $draft[$role+'Level'] -ceq $was.($props[$role+'Level'])
+            $unavailable=$field.effort.SelectedItem.Unavailable -or ($route -eq 'subscription' -and $field.choice.SelectedItem.Unavailable)
+            if(!$field.effort.SelectedItem -or ($unavailable -and !$keepLevel)){
                 return Set-RouteError '所选模型不支持当前推理档位，请重新选择。' $field.effort
             }
             $next.($props[$role+'Level'])=$draft[$role+'Level']
@@ -730,7 +790,8 @@ function Save-RouteSettings($next){
         $next.($props[$role])=[string]$draft[$role]
         if($role -eq 'chat'){
             $limit=Get-ChatCapacity
-            if($draft.window -and ($draft.window -notmatch '^[0-9]{4,7}$' -or [int]$draft.window -lt 8192 -or [int]$draft.window -gt $limit)){
+            $keepBudget=$keepModel -and $was.subscriptionWindow -gt 0 -and $draft.window -ceq [string]$was.subscriptionWindow
+            if($draft.window -and !$keepBudget -and ($draft.window -notmatch '^[0-9]{4,7}$' -or [int]$draft.window -lt 8192 -or [int]$draft.window -gt $limit)){
                 return Set-RouteError ("聊天预算可留空，或填入 8,192 至 {0:N0} 的整数。" -f $limit) $uiCompanionWindow
             }
             $next.($props.window)=[int]$draft.window
