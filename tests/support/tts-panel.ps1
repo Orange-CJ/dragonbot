@@ -24,7 +24,7 @@ $script:worker=[pscustomobject]@{StandardInput=[IO.StringWriter]::new()}
 $script:connected=$true
 $script:book=@(@{id='astra';name='Astra'})
 $script:slots.astra=@{menu=@{voices=@()};report=@{ttsJa='';ttsZh='';qqTtsJa='@call';qqTtsZh='@call'}}
-$script:speechEngines=@{zh=$true;ja=$true;models=@{voxcpm=$true;irodori=$true;breeze=$true}}
+$script:speechEngines=@{zh=$true;ja=$true;models=@{voxcpm=$true;irodori=$true;breeze=$true;'breeze-int4'=$true}}
 $script:importPanel=@{kind='voice';worker=$script:worker;id='astra';file='示例声线.wav';ready=$false;request=10}
 $uiImportTitle.Text='导入声线'
 $uiImportFile.Text='示例声线.wav'
@@ -32,7 +32,7 @@ $uiImportShade.Visibility='Visible'
 Set-VoiceModels 'voice' $null
 Receive-FileImport @{request=10;result='preview';info=@{seconds=6.3;rate=24000;bits=16;channels=1};revision='r1'}
 if(!$uiImportConfirm.IsEnabled -or $uiImportTranscriptField.Visibility -ne 'Collapsed'){throw 'initial import'}
-if(($uiImportModelZh.Items.Tag -join ',') -ne 'voxcpm,breeze' -or ($uiImportModelJa.Items.Tag -join ',') -ne 'irodori,voxcpm'){throw 'wrong model list'}
+if(($uiImportModelZh.Items.Tag -join ',') -ne 'voxcpm,breeze,breeze-int4' -or ($uiImportModelJa.Items.Tag -join ',') -ne 'irodori,voxcpm'){throw 'wrong model list'}
 $script:importPanel.request=11
 Receive-FileImport @{request=11;result='preview';info=@{seconds=6.3;rate=24000;bits=16;channels=1};revision='r2';suggestedText='核对原文。'}
 $uiImportModelZh.SelectedValue='breeze'
@@ -40,6 +40,10 @@ $uiImportModelJa.SelectedValue='voxcpm'
 if(!$uiImportConfirm.IsEnabled -or $uiImportRefText.Text -ne '核对原文。'){throw 'missing local suggestion'}
 if(!$uiImportBreezeStreaming.IsChecked -or !$uiImportBreezeStreaming.IsEnabled){throw 'new Breeze voice defaults to streaming'}
 $uiImportBreezeStreaming.IsChecked=$false
+$uiImportModelZh.SelectedValue='breeze-int4'
+$int4=Get-VoiceDraft 'voice'
+if($int4.ttsModels.zh -ne 'breeze-int4' -or $int4.refText -ne '核对原文。' -or $int4.breezeStreaming -ne $false -or
+    $uiImportModelWarning.Visibility -ne 'Collapsed'){throw 'INT4 import draft'}
 $uiImportRefText.Text=''
 if($uiImportConfirm.IsEnabled -or $uiImportTranscriptField.Visibility -ne 'Visible'){throw 'require transcript'}
 $uiImportRefText.Text='  '
@@ -55,11 +59,12 @@ if($uiImportJaField.Visibility -ne 'Collapsed' -or (Get-VoiceDraft 'voice').ttsM
 $uiImportLanguages.SelectedIndex=0
 $uiImportConfirm.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Primitives.ButtonBase]::ClickEvent))
 $sent=$script:worker.StandardInput.ToString()|ConvertFrom-Json
-if($sent.ttsModels.zh -ne 'breeze' -or $sent.ttsModels.ja -ne 'voxcpm' -or $sent.refText -ne $uiImportRefText.Text){throw 'missing fields on import'}
+if($sent.ttsModels.zh -ne 'breeze-int4' -or $sent.ttsModels.ja -ne 'voxcpm' -or $sent.refText -ne $uiImportRefText.Text){throw 'missing fields on import'}
 if($sent.breezeStreaming -isnot [bool] -or $sent.breezeStreaming){throw 'import lost opt-out'}
 Receive-FileImport @{request=$sent.request;result='transcript'}
 if(!$uiImportConfirm.IsEnabled -or !$uiImportRefText.Text -or !$uiImportWarning.Text){throw 'lost rejected draft'}
 $script:worker.StandardInput=[IO.StringWriter]::new()
+$sent.ttsModels.zh='breeze'
 $clip=[pscustomobject]@{id='u123';name='示例声线';ttsModels=$sent.ttsModels;refText=$sent.refText;imported=$true}
 $script:voiceClips=@{u123=$clip}
 $quiet=[pscustomobject]@{id='u456';name='另一条声线';ttsModels=$sent.ttsModels;refText=$sent.refText;breezeStreaming=$false}
@@ -82,6 +87,12 @@ $uiVoiceEditBreezeStreaming.IsChecked=$true
 if(!$uiVoiceEditSave.IsEnabled -or !(Get-VoiceDraft 'voiceEdit').breezeStreaming){throw 're-enable streaming'}
 $uiVoiceEditBreezeStreaming.IsChecked=$false
 if($uiVoiceEditSave.IsEnabled){throw 'stream setting restored'}
+$uiVoiceEditModelZh.SelectedValue='breeze-int4'
+$int4=Get-VoiceDraft 'voiceEdit'
+if(!$uiVoiceEditSave.IsEnabled -or $int4.ttsModels.zh -ne 'breeze-int4' -or $int4.refText -ne $sent.refText -or
+    $int4.breezeStreaming -ne $false -or $uiVoiceEditTranscriptField.Visibility -ne 'Visible'){throw 'INT4 edit'}
+$uiVoiceEditModelZh.SelectedValue='breeze'
+if($uiVoiceEditSave.IsEnabled){throw 'Breeze variant restored'}
 $script:speechEngines.breezeStreaming=$false
 $uiVoiceEditList.SelectedValue='u123'
 if($uiVoiceEditBreezeStreaming.IsEnabled -or $uiVoiceEditStreamingHint.Text -notmatch '本机已关闭' -or
@@ -118,6 +129,15 @@ $clip | Add-Member -NotePropertyName sha256 -NotePropertyValue ('a'*64)
 Set-CallVoiceCatalog @($clip)
 Sync-CallCenter $false $true
 if($uiCenterTrial.IsEnabled -or $uiCenterHint.Text -notmatch '未安装 Breeze TTS 2'){throw 'missing selected engine'}
+$clip.ttsModels.zh='breeze-int4'
+Sync-CallCenter $false $true
+if(!$uiCenterTrial.IsEnabled -or $uiCenterDescription.Text -notmatch 'Breeze TTS 2 INT4'){throw 'INT4 trial'}
+$script:speechEngines.models['breeze-int4']=$false
+Sync-CallCenter $false $true
+if($uiCenterTrial.IsEnabled -or $uiCenterHint.Text -notmatch '未安装 Breeze TTS 2 INT4'){throw 'missing INT4 model'}
+$script:speechEngines.models['breeze-int4']=$true
+$clip.ttsModels.zh='breeze'
+Sync-CallCenter $false $true
 if($uiAsrSettings.Visibility -ne 'Visible' -or $uiSenseLanguageRow.Visibility -ne 'Visible'){throw 'missing SenseVoice settings'}
 $script:stats.callSound='native'
 Sync-CallCenter $false $true

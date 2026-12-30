@@ -6,6 +6,7 @@ local installation. No studio server, network request or audio file output.
 import base64
 from contextlib import closing
 from functools import lru_cache
+import gc
 import json
 import os
 from pathlib import Path
@@ -101,6 +102,58 @@ def stream_pcm(chunks, np, emit, cancelled):
     return sent
 
 
+def load_int4(weights, torch):
+    # The fork installs packed layers on an empty model. Never materialize
+    # the full BF16 checkpoint, even briefly, when INT4 was selected.
+    from models.int4_linear import Int4Linear
+    from models.quantized_checkpoint import load_quantized_runtime, read_manifest
+    tokenizer, model, codec, stats = load_quantized_runtime(
+        weights, device='cuda:0', offload_embeddings=True)
+    packed = [m.weight_int4 for m in model.modules() if isinstance(m, Int4Linear)]
+    if (stats['missing'] or stats['unexpected'] or not packed or
+            len(packed) != len(read_manifest(weights)['modules']) or
+            any(w.device.type != 'cuda' or w.dtype != torch.int32 for w in packed)):
+        raise RuntimeError('incompatible INT4 weights')
+    return tokenizer, model, codec
+
+
+def int4_codec(rt, codec, torch):
+    # One lane per call. Keep native CUDA graph replay without the fork's
+    # optional torch.compile / Triton path on Windows.
+    from models.stream_runtime import MultiRequestStreamRuntime, QwenStreamRuntimeConfig
+
+    class NativeCodec(MultiRequestStreamRuntime):
+        def _compile_snakes(self):
+            torch.backends.cudnn.benchmark = False
+
+    options = QwenStreamRuntimeConfig(chunk_frames=rt.codec_chunk_frames, num_lanes=1,
+                                      max_active_reqs=1, fast=True, device=rt.device,
+                                      dtype=next(codec.model.decoder.parameters()).dtype)
+    return NativeCodec(codec, options)
+
+
+def prepare_stream(runtime, torch, accelerated, codec=None):
+    # If only the optional codec graph fails, retain accelerated decoding.
+    # A failure building the decoder itself goes straight to eager execution.
+    with_codec = codec is not None
+    while accelerated:
+        stream = None
+        try:
+            stream = runtime(True, with_codec)
+            if with_codec:
+                with torch.inference_mode():
+                    stream._codec_runtime = int4_codec(stream, codec, torch)
+            return stream, True
+        except (AttributeError, ImportError, RuntimeError):
+            accelerated = with_codec and stream is not None
+        # Drop the traceback and all graph pools before another allocation.
+        with_codec = False
+        del stream
+        gc.collect()
+        torch.cuda.empty_cache()
+    return runtime(False, False), False
+
+
 def start():
     # setup consumes and verifies these flags. A user-defined "whale" may
     # refer to a different recording and must keep normal voice cloning.
@@ -116,26 +169,47 @@ def start():
     if not isinstance(transcript, str) or not transcript.strip() or len(transcript) > 1000:
         raise ValueError('transcript')
     home = Path(os.environ.pop('ASTRA_BREEZE_HOME')).resolve()
+    int4 = os.environ.pop('ASTRA_BREEZE_INT4', '') == '1'
     code = home / 'engine'
     os.chdir(code)
     sys.path.insert(0, str(code))
     import numpy as np
     import soundfile as sf
     import torch
-    from breeze_infer.runtime import load_runtime, set_all_seeds, update_generation_config_for_breeze
+    from breeze_infer.runtime import set_all_seeds, update_generation_config_for_breeze
     from breeze_infer import templates
     from models.fast_streaming import FastBreezeStreamingRuntime, FastStreamingConfig
     if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
         raise RuntimeError('gpu')
-    tokenizer, model, codec = load_runtime(home / 'models' / 'Breeze-TTS-2', device='cuda:0',
-                                           attn_implementation='eager')
+    prompt = {'ref_audio_path': str(reference)}
+    if int4:
+        tokenizer, model, codec = load_int4(home / 'models' / 'breeze-tts-2-int4', torch)
+        # This worker owns one verified recording. Encode it before capture
+        # and release the encoder's GPU storage for the duration of the call.
+        with torch.inference_mode():
+            codes = templates.encode_prompt_audio(codec, str(reference)).cpu().contiguous()
+            if codes.ndim != 2 or not codes.numel():
+                raise ValueError('reference')
+            prompt = {'ref_audio_codes': codes}
+            codec.model.encoder.cpu()
+            torch.cuda.empty_cache()
+    else:
+        from breeze_infer.runtime import load_runtime
+        tokenizer, model, codec = load_runtime(home / 'models' / 'Breeze-TTS-2', device='cuda:0',
+                                               attn_implementation='eager')
     update_generation_config_for_breeze(model)
 
-    def runtime(fast):
+    # Breeze infers KV precision from its first parameter. Capture promotes
+    # the output head to FP32 in place, so retries must use the original dtype.
+    cache_dtype = next(model.parameters()).dtype
+
+    def runtime(fast, fast_codec):
         config = FastStreamingConfig(max_new_tokens=MAX_FRAMES, max_seq_len=2048,
-                                     fast_backbone_decode=fast, repetition_penalty=1.1,
+                                     fast_backbone_decode=fast, fast_codec=fast_codec,
+                                     repetition_penalty=1.1,
                                      temperature=0.65 if directed else None)
         rt = FastBreezeStreamingRuntime(model, codec, config, tokenizer=tokenizer)
+        rt.dtype = cache_dtype
         if fast:
             # Voice direction needs both the directed and reference-only
             # branches. Capture just the bucket used by this worker.
@@ -147,21 +221,21 @@ def start():
                 depth.capture()
         return rt
 
-    accelerated = sys.argv[2:] == ['--accelerated']
-    try:
-        stream = runtime(accelerated)
-    except (AttributeError, ImportError, RuntimeError):
-        if not accelerated:
-            raise
-        accelerated = False
-        stream = runtime(False)
+    stream, accelerated = prepare_stream(runtime, torch, sys.argv[2:] == ['--accelerated'],
+                                         codec if int4 else None)
     if stream.sample_rate != 24000:
         raise ValueError('sample rate')
-    template = templates.get_template('ref_edit_tata' if directed else 'ref_clone_tata')
+    if int4 and not directed and 'ref_clone_tata' not in templates.TEMPLATES:
+        # The quantized fork includes the clone builder but only registers
+        # the editing template. Imported voices need no style instruction.
+        template = templates.TemplateSpec('ref_clone_tata', ('text', 'ref_audio_codes', 'ref_text'),
+                                          templates._ref_clone_tata_segments)
+    else:
+        template = templates.get_template('ref_edit_tata' if directed else 'ref_clone_tata')
     # The upstream template normally reopens the WAV on every turn. This
     # process owns one verified reference. Keep its CPU codes after warm-up
     # so a library edit cannot change or interrupt an ongoing call.
-    if hasattr(templates, 'encode_prompt_audio'):
+    if not int4 and hasattr(templates, 'encode_prompt_audio'):
         templates.encode_prompt_audio = lru_cache(maxsize=1)(templates.encode_prompt_audio)
 
     @torch.inference_mode()
@@ -170,7 +244,7 @@ def start():
                 re.search(r'[\x00-\x1f<>\\\[\]]|https?:', text, re.I) or not re.search(r'\w', text)):
             raise ValueError('text')
         words = re.sub(r'(?<![a-zA-Z])Astra(?![a-zA-Z])', '阿斯特拉', text, flags=re.I)
-        request = dict(id='local', speaker='S0', text=words, ref_audio_path=str(reference), ref_text=transcript)
+        request = dict(id='local', speaker='S0', text=words, ref_text=transcript, **prompt)
         if directed:
             request['instruction'] = whale_direction(tone if dynamic_tone else None)
         seed = 827
@@ -179,7 +253,8 @@ def start():
                                           guidance_scale=guidance, guidance_scale_ref=None, guidance_scale_ins=None)
         if inputs['input_ids'].shape[-1] + MAX_FRAMES > stream.config.max_seq_len:
             raise ValueError('context')
-        chunks = stream.iter_audio_chunks(inputs, request_id='local', seed=seed)
+        # The INT4 fork uses the global seed set above and has no seed keyword.
+        chunks = stream.iter_audio_chunks(inputs, request_id='local', **({} if int4 else {'seed': seed}))
         if emit is not None:
             return stream_pcm(chunks, np, emit, cancelled)
         audio = []

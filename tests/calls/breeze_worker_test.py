@@ -19,6 +19,55 @@ def chunk(level, count=1920, frames=1):
     return SimpleNamespace(audio=np.full(count, level), codec_frames=frames, sample_rate=24000)
 
 
+class BreezeAcceleration(unittest.TestCase):
+    def test_failed_graph_capture_retries_only_the_required_stages(self):
+        from contextlib import nullcontext
+        from unittest.mock import patch
+
+        prepare = breeze['prepare_stream']
+        for failure, expected in (
+            ('none', [(True, True)]),
+            ('codec', [(True, True), (True, False)]),
+            ('decoder', [(True, True), (False, False)]),
+            ('both', [(True, True), (True, False), (False, False)]),
+            ('disabled', [(False, False)]),
+        ):
+            with self.subTest(failure=failure):
+                calls, released = [], []
+                torch = SimpleNamespace(inference_mode=nullcontext,
+                                        cuda=SimpleNamespace(empty_cache=lambda: released.append(True)))
+
+                def build(fast, codec):
+                    calls.append((fast, codec))
+                    if fast and (failure == 'decoder' or (failure == 'both' and not codec)):
+                        raise RuntimeError('decoder capture failed')
+                    return SimpleNamespace(_codec_runtime=None)
+
+                def capture(*_):
+                    if failure in ('codec', 'both'):
+                        raise RuntimeError('codec capture failed')
+                    return 'graph'
+
+                with patch.dict(prepare.__globals__, int4_codec=capture):
+                    runtime, fast = prepare(build, torch, failure != 'disabled', object())
+                self.assertEqual(calls, expected)
+                self.assertEqual(len(released), len(expected) - 1)
+                self.assertEqual(fast, expected[-1][0])
+                self.assertEqual(runtime._codec_runtime, 'graph' if failure == 'none' else None)
+
+    def test_bf16_never_requests_int4_codec_and_eager_errors_propagate(self):
+        def build(fast, codec):
+            self.assertFalse(codec)
+            if fast:
+                return 'original'
+            raise RuntimeError('no eager runtime')
+
+        prepare = breeze['prepare_stream']
+        self.assertEqual(prepare(build, None, True), ('original', True))
+        with self.assertRaisesRegex(RuntimeError, 'no eager runtime'):
+            prepare(build, None, False)
+
+
 class BreezeStream(unittest.TestCase):
     def test_whale_uses_exactly_one_label_and_resets_to_the_fixed_direction(self):
         direct = breeze['whale_direction']

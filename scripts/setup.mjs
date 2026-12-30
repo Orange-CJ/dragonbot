@@ -14,7 +14,7 @@ const defaults=['memory','preview','phone','ffmpeg','silver','asr','whale'];
 const withDefaults=selected=>new Map([...defaults.map(key=>[key,[]]),...selected]);
 const optional=['zh','ja','breeze','qwen-asr'];
 const numbered=[...optional,...defaults];
-const manual={r:'rvc',l:'cubism',b:'breeze',s:'silver'};
+const manual={r:'rvc',l:'cubism',b:'breeze',i:'breeze-int4',s:'silver'};
 
 const help=[
   '双击 安装环境.cmd 进入菜单，或运行 npm run setup -- 加以下参数。',
@@ -30,7 +30,8 @@ const help=[
   '                           两者使用 CPU，可单独安装，另选 --ja、--zh 或 --breeze 配音',
   '  --zh --ja                下载 VoxCPM 2（中日）或 Irodori（日语），可同时选',
   '  --breeze [已有目录]       自动安装 Breeze TTS 2（中文），指定路径则只连接已有环境',
-  '                           --zh 和 --breeze 均可使用内置中文声线「大肥鱼」',
+  '  --breeze-int4 已有目录    连接 Breeze TTS 2 INT4（中文），可复用原版 Python',
+  '                           中文配音均可使用内置声线「大肥鱼」',
   '  --rvc 已有目录            连接本机 RVC',
   '  --silver [角色目录 Studio目录]  下载银龙形象，或从已有的两个目录安装',
   '  --whale                  下载大肥鱼形象 · 蓝鲸女仆（CC BY-NC-SA 4.0）',
@@ -41,6 +42,7 @@ const help=[
 ].join('\n');
 const prompts={
   breeze:['可信的 Breeze TTS 2 根目录（包含 .venv、engine 和 models）'],
+  'breeze-int4':['可信的 Breeze TTS 2 INT4 根目录（包含量化版 engine 和 models，需原版或量化版 Python 环境）'],
   rvc:['可信的 RVC 根目录（包含 runtime、infer 和 assets）'],
   silver:['角色目录 characters/astra','LangCore Studio 源码目录'],
   cubism:['已阅读并同意 Live2D 许可后，指定官方 CubismSdkForWeb-5-r.6.zip']
@@ -232,8 +234,8 @@ async function main(){
   for(const {name,ok,detail} of results)console.log('  '+(ok?'✓ ':'× ')+name+'  '+detail);
   if(results.some(r=>r.ok&&r.key==='ja'))
     console.log('到「通话中心」选「日语」，点「合成试听」听一句问候。已有声线选择会保留。');
-  if(results.some(r=>r.ok&&['zh','breeze'].includes(r.key)))
-    console.log('到「通话中心」选「中文」，点「合成试听」。内置「大肥鱼」优先使用 Breeze TTS 2，未连接时使用 VoxCPM 2。已有声线选择会保留。');
+  if(results.some(r=>r.ok&&['zh','breeze','breeze-int4'].includes(r.key)))
+    console.log('到「通话中心」选「中文」，点「合成试听」。在「编辑声线」里切换模型。已有声线选择会保留。');
   if(results.some(r=>!r.ok)){
     console.log('部分组件未完成。可重新运行安装器，只选需要重试的项目。');
     if(results.some(r=>!r.ok&&r.key==='memory'))

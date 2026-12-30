@@ -4,7 +4,7 @@ import {createInterface} from 'node:readline';
 import {portableRoot} from '../paths.mjs';
 import {voicePaths,referenceFor,hasEngine,speechRunner} from './voice-paths.mjs';
 export {hasEngine,breezeHome,modelAvailability} from './voice-paths.mjs';
-import {modelsByLanguage,modelFor} from './tts-models.mjs';
+import {isBreeze,modelsByLanguage,modelFor} from './tts-models.mjs';
 import {defaults} from './call-options.mjs';
 
 const ROOT=voicePaths.ttsHome||'';
@@ -13,7 +13,7 @@ export function hasModel(language){
 }
 export function speechRoute(reference,language,paths=voicePaths){
   const model=modelFor(reference,language);
-  if(!model||!hasEngine(model,paths)||(model==='breeze'&&!reference.refText?.trim()))return null;
+  if(!model||!hasEngine(model,paths)||(isBreeze(model)&&!reference.refText?.trim()))return null;
   return {model,...speechRunner(model,paths)};
 }
 const defaultVoice=language=>language==='zh'?defaults.ttsZh:defaults.ttsJa;
@@ -46,11 +46,13 @@ export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaul
   const route=speechRoute(reference,language);
   if(!route||signal?.aborted)throw new Error('voice missing');
   const {model,home,entry,exe}=route;
+  const breeze=isBreeze(model);
   // Only the shipped recording has voice directions tuned for it. A local
   // reference with the same display name or id still gets plain cloning.
-  const dynamicTone=breezeEmotion===true&&model==='breeze'&&reference.bundled===true&&reference.id==='whale';
+  const dynamicTone=breezeEmotion===true&&breeze&&reference.bundled===true&&reference.id==='whale';
   const child=spawn(exe,['-I','-B','-X','utf8','-u',entry,ROOT,...(accelerated===true?['--accelerated']:[])],{cwd:home,windowsHide:true,
-    env:{...workerEnv(reference),ASTRA_TTS_LANGUAGE:language,...(model==='breeze'?{ASTRA_BREEZE_HOME:home}:{}),
+    env:{...workerEnv(reference),ASTRA_TTS_LANGUAGE:language,...(breeze?{ASTRA_BREEZE_HOME:home}:{}),
+      ...(model==='breeze-int4'?{ASTRA_BREEZE_INT4:'1'}:{}),
       ...(waveGreeting?{ASTRA_WAVE_GREETING:'1'}:{})},stdio:['pipe','pipe','ignore']});
   let closed=false,warmed=false,fast=false,streaming=false,pending,queued,id=0,resolve,reject,limit;
   const ready=new Promise((r,j)=>{resolve=r;reject=j;});
@@ -73,7 +75,7 @@ export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaul
     // A valid streamed utterance can be almost 24 s long. Keep the fast
     // worker's 20 s stall limit, bounded by the normal Breeze hard deadline.
     if(item.onChunk&&fast)item.stall=setTimeout(expired,20000).unref();
-    limit=setTimeout(expired,model==='breeze'&&(!fast||item.onChunk)?55000:20000);limit.unref();
+    limit=setTimeout(expired,breeze&&(!fast||item.onChunk)?55000:20000);limit.unref();
     child.stdin.write(JSON.stringify({id:item.id,text:item.text,tone:item.tone,stream:item.onChunk?true:undefined})+'\n');
   }
   child.once('error',close);child.once('exit',close);
@@ -83,7 +85,7 @@ export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaul
     let m;try{m=JSON.parse(line);}catch{return close();}
     if(!m||m.type==='fatal')return close();
     if(m.type==='ready'&&!warmed&&audio(m)){
-      streaming=model==='breeze'&&m.streaming===true;
+      streaming=breeze&&m.streaming===true;
       warmed=true;fast=m.accelerated===true;clearTimeout(limit);resolve(shape(m));pump();return;
     }
     const last=pending;
@@ -113,7 +115,7 @@ export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaul
   });
   // Only the private child pipe carries the reference transcript. It is
   // neither a process argument nor a turn to be spoken.
-  if(model==='breeze')child.stdin.write(JSON.stringify({refText:reference.refText,emotion:dynamicTone})+'\n');
+  if(breeze)child.stdin.write(JSON.stringify({refText:reference.refText,emotion:dynamicTone})+'\n');
   limit=setTimeout(expired,75000);limit.unref();
   signal?.addEventListener('abort',close,{once:true});
   function request(text,tone,signal,onChunk){

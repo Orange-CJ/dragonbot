@@ -131,24 +131,29 @@ test('Portable Breeze can initialize the Windows torch cache without inheriting 
   copyFileSync(join(projectRoot,'src/paths.mjs'),join(root,'src/paths.mjs'));
   copyFileSync(join(projectRoot,'src/calls/live-speech.mjs'),join(calls,'live-speech.mjs'));
   writeFileSync(join(calls,'call-options.mjs'),"export const defaults={ttsZh:'whale'};");
-  writeFileSync(join(calls,'tts-models.mjs'),"export const modelsByLanguage={zh:['breeze']},modelFor=()=>'breeze';");
+  const routing=pathToFileURL(join(projectRoot,'src/calls/tts-models.mjs')).href;
+  writeFileSync(join(calls,'tts-models.mjs'),'export * from '+JSON.stringify(routing)+';');
   writeFileSync(join(calls,'voice-paths.mjs'),[
     'export const voicePaths={},hasEngine=()=>true,breezeHome=null,modelAvailability=null;',
-    "export const referenceFor=()=>({id:'whale',refText:'你好'}),speechRunner=()=>({});"
+    "export const referenceFor=id=>({id,refText:'你好',ttsModels:{zh:id==='whale'?'breeze':'breeze-int4'}});",
+    "export const speechRunner=model=>({home:model});"
   ].join('\n'));
   // Intercept only the fixture's child launch. Neither Python nor a GPU is needed.
   const probe=[
     "import cp from 'node:child_process'; import {syncBuiltinESMExports} from 'node:module';",
     "import assert from 'node:assert/strict';",
     "cp.spawn=(_exe,_args,{env})=>{assert.equal(env.USERNAME,'DragonBot');",
-    "assert.ok(!env.USER&&!env.OPENAI_API_KEY);throw Error('checked')};",
+    "assert.ok(!env.USER&&!env.OPENAI_API_KEY);",
+    "assert.equal(env.ASTRA_BREEZE_HOME,env.ASTRA_REFERENCE_ID==='whale'?'breeze':'breeze-int4');",
+    "assert.equal(env.ASTRA_BREEZE_INT4,env.ASTRA_REFERENCE_ID==='whale'?undefined:'1');throw Error('checked')};",
     'syncBuiltinESMExports();',
     "const {openSpeech}=await import('./live-speech.mjs');",
-    "assert.throws(()=>openSpeech({language:'zh'}),/^Error: checked$/);"
+    "assert.throws(()=>openSpeech({language:'zh'}),/^Error: checked$/);",
+    "assert.throws(()=>openSpeech({language:'zh',voiceId:'imported'}),/^Error: checked$/);"
   ].join('\n');
   const result=spawnSync(process.execPath,['--input-type=module','-e',probe],{
     cwd:calls,windowsHide:true,encoding:'utf8',timeout:15000,
-    env:{SystemRoot:process.env.SystemRoot??'',USERNAME:'Private',USER:'Private',OPENAI_API_KEY:'dummy'}
+    env:{SystemRoot:process.env.SystemRoot??'',USERNAME:'Private',USER:'Private',OPENAI_API_KEY:'dummy',ASTRA_BREEZE_INT4:'1'}
   });
   assert.equal(result.status,0,result.stderr);
 });

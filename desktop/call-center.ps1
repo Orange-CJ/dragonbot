@@ -49,7 +49,7 @@ function Get-VoiceModel($clip,[string]$language){
     return 'voxcpm'
 }
 function Get-VoiceModelName([string]$model){
-    switch($model){'irodori'{'Irodori'}'voxcpm'{'VoxCPM 2'}'breeze'{'Breeze TTS 2'}default{'本机配音'}}
+    switch($model){'irodori'{'Irodori'}'voxcpm'{'VoxCPM 2'}'breeze'{'Breeze TTS 2'}'breeze-int4'{'Breeze TTS 2 INT4'}default{'本机配音'}}
 }
 function Get-SelectedModel([string]$voiceId,[string]$language){
     $clip=if($voiceId -and $script:voiceClips){$script:voiceClips[$voiceId]}

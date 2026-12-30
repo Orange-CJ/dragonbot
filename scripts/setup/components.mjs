@@ -22,6 +22,7 @@ export const components={
   asr:'本地识别 · 文字模型通话，SenseVoice 约 240 MB，另需中文或日语配音',
   whale:'大肥鱼形象 · 蓝鲸女仆，约 16 MB，非商业使用（CC BY-NC-SA 4.0）',
   breeze:'中文语音 · Breeze TTS 2，内置「大肥鱼」，约 7.7 GB 权重',
+  'breeze-int4':'Breeze TTS 2 INT4 · 连接已有中文省显存版，可复用原版 Python',
   'qwen-asr':'Qwen3-ASR 0.6B INT8 · 本地识别，约 987 MB，可单独装，另需中文或日语配音'
 };
 const esbuildHash='c7bee37877d0aa6a046e52783fa0a2cf1a9ce5579d68bb3083bda99d4bff18ef';
@@ -104,6 +105,7 @@ export async function installComponent(name,values,{local,npm,repair}){
     case 'ffmpeg':return portableFfmpeg(local);
     case 'zh':case 'ja':return installTts(local,name);
     case 'breeze':return values.length?linkBreeze(local,values[0]):installTts(local,name);
+    case 'breeze-int4':return linkBreeze(local,values[0],name);
     case 'rvc': {
       const {models,indices}=linkRvc(local,values[0]);
       return models.length+' 个模型、'+indices.length+' 个索引。可在通话设置里切换';

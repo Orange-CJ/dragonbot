@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {copyFileSync,mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import {copyFileSync,mkdirSync,mkdtempSync,readFileSync,rmSync,unlinkSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {projectRoot,silverDragon} from '../../src/paths.mjs';
 import {linkBreeze} from '../../scripts/setup/breeze.mjs';
 import {openReferenceLibrary,breezeTranscripts} from '../../src/calls/voice-import.mjs';
-import {readVoicePaths,referenceFor} from '../../src/calls/voice-paths.mjs';
+import {breezeInt4Home,readVoicePaths,referenceFor} from '../../src/calls/voice-paths.mjs';
 import {acceptsCallOption} from '../../src/calls/call-options.mjs';
 import {modelFor,changedRoutes} from '../../src/calls/tts-models.mjs';
 import {modelAvailability,speechRoute,breezeHome} from '../../src/calls/live-speech.mjs';
@@ -159,7 +159,7 @@ test('实际可用性取决于选中的推理环境，缺文件不擅自切换�
   }};
   mock(paths.ttsHome,['VoxCPM/.venv/Scripts/python.exe','VoxCPM/src/voxcpm/__init__.py','models/VoxCPM2/config.json']);
   const both={ttsModels:models,refText};
-  assert.deepEqual(modelAvailability(paths),{voxcpm:true,irodori:false,breeze:false});
+  assert.deepEqual(modelAvailability(paths),{voxcpm:true,irodori:false,breeze:false,'breeze-int4':false});
   const fallback=referenceFor('whale',paths);
   assert.equal(speechRoute(fallback,'zh',paths).model,'voxcpm');
   assert.equal(speechRoute(fallback,'ja',paths),null);
@@ -188,6 +188,85 @@ test('实际可用性取决于选中的推理环境，缺文件不擅自切换�
   assert.equal(route.home,paths.breezeHome);
   assert.equal(route.entry,join(projectRoot,'voice/live-breeze.py'));
   assert.equal(speechRoute({ttsModels:{ja:'breeze'},refText},'ja',paths),null);
+});
+test('INT4 只用于中文，编辑两版 Breeze 保留逐字稿、播放方式和日语路由',t=>{
+  const {root,library,put}=setup(t);
+  const int4={...models,zh:'breeze-int4'};
+  assert.equal(put({ttsModels:{ja:'breeze-int4'},refText}).result,'model');
+  assert.equal(put({ttsModels:int4}).result,'transcript');
+  const {id}=put({ttsModels:int4,refText,breezeStreaming:false});
+  const first=library.resolve(id);
+  assert.equal(modelFor(first,'zh'),'breeze-int4');
+  assert.equal(modelFor(first,'ja'),'voxcpm');
+  const route=[{id,language:'zh'}];
+  assert.equal(change(library,first,{ttsModels:int4,refText:refText+'补充。'}).result,'ok');
+  const edited=library.resolve(id);
+  assert.deepEqual(changedRoutes([first],[edited]),route);
+  assert.equal(change(library,edited,{ttsModels:models,refText}).result,'ok');
+  const full=library.resolve(id);
+  assert.deepEqual(changedRoutes([edited],[full]),route);
+  assert.equal(full.breezeStreaming,false);
+  assert.equal(change(library,full,{ttsModels:int4,refText}).result,'ok');
+  const saved=openReferenceLibrary(root).resolve(id);
+  assert.deepEqual(saved.ttsModels,int4);
+  assert.equal(saved.refText,refText);
+  assert.equal(saved.breezeStreaming,false);
+  assert.deepEqual(changedRoutes([full],[saved]),route);
+  assert.deepEqual(changedRoutes([saved],[{...saved,breezeStreaming:true}]),[]);
+  const stock={name:'大肥鱼',id:'whale',sha256:'a'.repeat(64),language:'zh',ttsModels:{zh:'breeze'},refText};
+  assert.equal(change(library,stock,{ttsModels:{zh:int4.zh},refText},[stock]).result,'ok');
+  assert.equal(openReferenceLibrary(root).resolve(stock.id,stock).ttsModels.zh,'breeze-int4');
+  for(const name of ['voices','display']){
+    const [legacy]=JSON.parse(readFileSync(join(root,'references',name+'.json')));
+    assert.equal(legacy.ttsModels.zh,'breeze');
+    assert.equal(legacy.breezePrecision,'int4');
+  }
+  assert.equal(change(library,saved,{ttsModels:models,refText}).result,'ok');
+  assert.equal(library.resolve(id).ttsModels.zh,'breeze');
+  assert.equal(JSON.parse(readFileSync(join(root,'references','voices.json')))[0].breezePrecision,undefined);
+});
+test('独立 INT4 引擎可单独运行或共用原版 Python，缺权重时不改用户选择',t=>{
+  const {root}=setup(t);
+  const config=join(root,'config.json'),python='.venv/Scripts/python.exe';
+  const paths={ttsHome:join(root,'tts'),breezeHome:join(root,'原版')};
+  const home=join(root,'量化 引擎'),files=join(home,'models','breeze-tts-2-int4');
+  const mock=(dir,...names)=>{for(const name of names){
+    const p=join(dir,name);mkdirSync(dirname(p),{recursive:true});writeFileSync(p,'stub');
+  }};
+  assert.equal(breezeInt4Home(paths,root),join(root,'Programs','BreezeTTS-2-INT4'));
+  const local=join(paths.ttsHome,'BreezeTTS-2-INT4');
+  mkdirSync(local,{recursive:true});
+  assert.equal(breezeInt4Home(paths,root),local);
+  writeFileSync(config,JSON.stringify({breezeInt4Home:123}));
+  assert.match(readVoicePaths(root).error,/breezeInt4Home/);
+  writeFileSync(config,JSON.stringify(paths));
+  mock(join(home,'engine'),'breeze_infer/runtime.py','breeze_infer/templates.py','models/fast_streaming.py',
+    'models/int4_linear.py','models/int8_linear.py','models/quantized_checkpoint.py','models/offload.py',
+    'models/breeze.py','models/breeze_config.py','models/stream_runtime/__init__.py','models/stream_runtime/inference/__init__.py');
+  mock(files,'config.json','tokenizer.json','tokenizer_config.json','generation_config.json','quant_manifest.json',
+    'quantized.safetensors','audio_tokenizer/model.safetensors','audio_tokenizer/config.json','audio_tokenizer/preprocessor_config.json');
+  assert.throws(()=>linkBreeze(root,home,'breeze-int4'),/文件不完整/);
+  assert.deepEqual(JSON.parse(readFileSync(config)),paths);
+  mock(paths.breezeHome,python);
+  assert.match(linkBreeze(root,home,'breeze-int4'),/共用 Python/);
+  const linked=readVoicePaths(root);
+  assert.deepEqual(JSON.parse(readFileSync(config)),{...paths,breezeInt4Home:home});
+  const whale=referenceFor('whale',linked);
+  const pick=()=>speechRoute(whale,'zh',linked);
+  assert.equal(pick().model,'breeze-int4');
+  assert.equal(pick().home,home);
+  assert.equal(pick().entry,join(projectRoot,'voice/live-breeze.py'));
+  assert.equal(pick().exe,join(paths.breezeHome,python));
+  assert.equal(speechRoute({...whale,refText:' '},'zh',linked),null);
+  assert.equal(speechRoute(whale,'ja',linked),null);
+  mock(home,python);
+  assert.equal(pick().exe,join(paths.breezeHome,python));
+  unlinkSync(join(paths.breezeHome,python));
+  assert.equal(pick().exe,join(home,python));
+  assert.equal(modelAvailability(linked).breeze,false);
+  unlinkSync(join(files,'quantized.safetensors'));
+  assert.equal(pick(),null);
+  assert.equal(modelAvailability(linked)['breeze-int4'],false);
 });
 test('修改当前语言模型后重建 QQ 常驻进程，其他语言不受影响，通话中的借用持续到挂断',async()=>{
   const workers=[],sample={fmt:'wav',sound:'greeting'};

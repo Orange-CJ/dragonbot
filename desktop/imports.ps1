@@ -15,6 +15,9 @@ $script:voiceForms=@{
         streaming=$uiVoiceEditBreezeStreaming;streamingHint=$uiVoiceEditStreamingHint
         text=$uiVoiceEditRefText;warning=$uiVoiceEditModelWarning}
 }
+function Test-BreezeModel([string]$model){
+    return $model -in 'breeze','breeze-int4'
+}
 function Set-VoiceModels([string]$kind,$clip){
     $form=$script:voiceForms[$kind]
     foreach($lang in 'zh','ja'){
@@ -47,7 +50,7 @@ function Get-VoiceDraft([string]$kind){
     if($language -in 'zh','both'){$models.zh=$form.zh.SelectedItem.Tag}
     if($language -in 'ja','both'){$models.ja=$form.ja.SelectedItem.Tag}
     $draft=@{ttsModels=$models}
-    if($models.zh -eq 'breeze'){
+    if(Test-BreezeModel $models.zh){
         $draft.refText=$form.text.Text.Trim()
         $draft.breezeStreaming=[bool]$form.streaming.IsChecked
     }
@@ -59,13 +62,13 @@ function Update-VoiceModels([string]$kind){
     $models=$draft.ttsModels
     $form.zhField.Visibility=if($models.zh){'Visible'}else{'Collapsed'}
     $form.jaField.Visibility=if($models.ja){'Visible'}else{'Collapsed'}
-    $form.refField.Visibility=if($models.zh -eq 'breeze'){'Visible'}else{'Collapsed'}
+    $form.refField.Visibility=if(Test-BreezeModel $models.zh){'Visible'}else{'Collapsed'}
     $missing=@(foreach($id in $models.Values){
         if($script:speechEngines.models -and !$script:speechEngines.models.$id){Get-VoiceModelName $id}
     })
     $form.warning.Visibility=if($missing.Count){'Visible'}else{'Collapsed'}
     $form.warning.Text=if($missing.Count){(($missing | Select-Object -Unique) -join '、')+' 尚未安装。可以先保存，安装后才能合成。'}else{''}
-    return ($models.Count -gt 0 -and $null -notin $models.Values -and ($models.zh -ne 'breeze' -or [bool]$draft.refText))
+    return ($models.Count -gt 0 -and $null -notin $models.Values -and (!(Test-BreezeModel $models.zh) -or [bool]$draft.refText))
 }
 function Update-VoiceImportButtons {
     $pending=$script:importPanel
@@ -109,7 +112,7 @@ function Update-VoiceEditButtons {
     foreach($lang in $draft.ttsModels.Keys){
         if($draft.ttsModels[$lang] -cne (Get-VoiceModel $clip $lang)){$changed=$true}
     }
-    if($draft.ttsModels.zh -eq 'breeze' -and
+    if((Test-BreezeModel $draft.ttsModels.zh) -and
        ($draft.refText -cne $clip.refText -or $draft.breezeStreaming -ne ($clip.breezeStreaming -ne $false))){$changed=$true}
     $uiVoiceEditSave.IsEnabled=$canEdit -and ($edit.operation -ne 'update' -or ($name -and $language -and $valid -and $changed))
     $uiVoiceEditReset.Visibility=if($clip.originalName -and $name -cne $clip.originalName){'Visible'}else{'Collapsed'}

@@ -61,6 +61,10 @@ test('基础安装、检查与退出均不选组件，单选或多选仍可按�
   assert.throws(()=>menuChoice('3 b'));
   assert.throws(()=>menuChoice('9 S'));
   assert.deepEqual(parseArgs(['--breeze','安装目录']).selected.get('breeze'),[resolve('安装目录')]);
+  assert.throws(()=>parseArgs(['--breeze-int4']),/缺少本地路径/);
+  const int4=[['breeze-int4',[resolve('量化目录')]]];
+  assert.deepEqual([...parseArgs(['--breeze-int4','量化目录']).selected],int4);
+  assert.deepEqual([...(await answers('I','量化目录')).selected],int4);
 });
 test('菜单 1–4 与 1234 选择相同的四个模型，5–11 对应默认组件',async()=>{
   const models=['zh','ja','breeze','qwen-asr'];
