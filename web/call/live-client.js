@@ -1256,11 +1256,16 @@ function onEvent({data}){
       start_ms:Math.max(0,end-55),end_ms:end,event_id:'sub_'+(++transcriptSeq),delta};
     if(input&&delta.trim())sightJob?.hear();
   }
+  // Measure receipt here, before rendering captions or waiting for local TTS.
+  // Provider media timestamps are not on the browser's performance clock.
+  if(window.AstraTiming?.enabled&&typeof e.delta==='string'&&/[\p{L}\p{N}]/u.test(e.delta)){
+    if(e.type==='session.input_transcript.delta'&&!muted)window.AstraTiming.transcript();
+    if(e.type==='session.output_transcript.delta'&&(!hybrid||liveLocal))window.AstraTiming.reply();
+  }
   if(actor&&mode()==='active')actor.event(e,hybrid&&!converted?(liveLocal?'tts':'deep'):'native');
   if(e.type==='error')rejectLivePrompt(events,e);
   // Subtitles are optional. Topic timing must keep working with them hidden.
   if(typeof e.delta==='string'&&e.delta.trim()){
-    if(e.type==='session.input_transcript.delta'&&!muted&&/[\p{L}\p{N}]/u.test(e.delta))window.AstraTiming?.transcript();
     if(e.type==='session.input_transcript.delta'&&mode()==='active'&&!muted&&topics.hear(e))syncTopics();
     if(e.type==='session.output_transcript.delta'){
       if(!hybrid)topics.speaking();

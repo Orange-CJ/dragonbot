@@ -1622,7 +1622,7 @@
                 <Grid.ColumnDefinitions><ColumnDefinition Width="86"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <TextBlock Text="性能计时" Style="{StaticResource Label}" VerticalAlignment="Center"/>
                 <TextBlock Grid.Column="1" Name="CallTimingHint" Style="{StaticResource Small}" Margin="0,0,12,0" VerticalAlignment="Center"
-                           Text="本地识别可看分段耗时，GPT-Live 估算回复延迟。接听前可临时开关。" TextWrapping="Wrap"/>
+                           Text="本地识别可看分段耗时，GPT-Live 可看转写和出声时间。接听前可临时开关。" TextWrapping="Wrap"/>
                 <CheckBox Grid.Column="2" Name="CallTiming" Style="{StaticResource Switch}" IsChecked="False"
                           AutomationProperties.Name="性能计时" AutomationProperties.HelpText="{Binding Text, ElementName=CallTimingHint}"
                           ToolTip="为这位伙伴默认开启性能计时。通话页显示每轮耗时和平均值，计时不记录对话内容。"/>

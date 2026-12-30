@@ -10,40 +10,70 @@ window.AstraTiming=(()=>{
   const seconds=ms=>(ms/1000).toFixed(2)+' 秒';
   const labels={pause:'静音断句',asr:'语音识别',view:'等候画面',model:'模型完整回复',
     prepare:'调度与准备',tts:'配音首包',whole:'整句配音',relay:'传输与排队',play:'缓冲到出声'};
-  let enabled=false,local=false,ctx,watch,queued,callStart;
+  const liveLabels={input:'你的末段转写',reply:'她的首段转写',total:'她开始出声',gap:'转写到出声'};
+  let enabled=false,local=false,ctx,watch,queued,callStart,latestValues;
   function summary(){
     const total=rows.reduce((n,r)=>n+r.total,0);
-    el('timingSummary').textContent=rows.length?
-      rows.length+' 轮　平均 '+seconds(total/rows.length)+'　最快 '+seconds(Math.min(...rows.map(r=>r.total))):
-      enabled?'等她回答第一句…':'没有可统计的回复';
+    let text=enabled?'等她回答第一句…':'没有可统计的回复';
+    if(rows.length){
+      text=rows.length+' 轮　平均开口 '+seconds(total/rows.length)+'　最快 '+seconds(Math.min(...rows.map(r=>r.total)));
+      if(!local){
+        const matched=rows.filter(r=>r.reply!=null);
+        if(matched.length)text+='\n平均首段转写 '+seconds(matched.reduce((n,r)=>n+r.reply,0)/matched.length)+
+          '（'+matched.length+' 轮）';
+      }
+    }
+    el('timingSummary').textContent=text;
     el('timingSave').hidden=!rows.length;
   }
   function save(){
-    const keys=local?Object.keys(labels):[];
-    const header=['轮次','接通后开口时间 (ms)','回复延迟 (ms)',...keys.map(k=>labels[k]+' (ms)')];
-    const data=rows.map((r,i)=>[i+1,r.at,r.total,...keys.map(k=>r[k])].join(','));
+    const columns=local?Object.values(labels):['接通后说完时间','接通后用户末段转写到达','接通后回复首段转写到达',
+      '说完到用户末段转写','说完到回复首段转写','回复首段转写到出声'];
+    const header=['轮次','接通后开口时间 (ms)','回复延迟 (ms)',...columns.map(name=>name+' (ms)')];
+    const data=rows.map((r,i)=>{
+      const end=r.at-r.total;
+      const values=local?Object.keys(labels).map(k=>r[k]):
+        [end,end+r.input,r.reply==null?'':end+r.reply,r.input,r.reply,r.gap];
+      return [i+1,r.at,r.total,...values].join(',');
+    });
     const a=document.createElement('a');
     a.href=URL.createObjectURL(new Blob(['\ufeff'+[header.join(','),...data].join('\r\n')],{type:'text/csv;charset=utf-8'}));
     a.download='DragonBot-'+(local?'回复计时':'Live延迟估算')+'.csv';
     a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
   }
+  function liveValues(row){
+    const received='转写 '+(row.reply==null?'—':seconds(row.reply));
+    const audible='开口 '+seconds(row.total);
+    latestValues.head.textContent=received+' · '+audible;
+    const prefix=document.createElement('span');
+    prefix.textContent=received+' · ';
+    badge.textContent=audible;badge.prepend(prefix);
+    for(const key of Object.keys(liveLabels)){
+      const n=row[key];
+      latestValues[key].textContent=n==null?'—':n>=0?n+' ms':
+        (key==='gap'?'出声早于转写 ':'说完前 ')+(-n)+' ms';
+    }
+  }
   function add(row){
     rows.push(row);
-    badge.textContent='回复 '+seconds(row.total);
-    const item=document.createElement(local?'details':'div'),title=document.createElement(local?'summary':'span');
+    const item=document.createElement('details'),title=document.createElement('summary');
     title.textContent='第 '+rows.length+' 轮';
     const time=document.createElement('b');
-    time.textContent=seconds(row.total);
-    title.append(time);item.append(title);
     if(local){
-      item.open=rows.length===1||!sheet.open;
-      if(!sheet.open&&el('timingList').firstElementChild)el('timingList').firstElementChild.open=false;
-      for(const [key,name] of Object.entries(labels)){
-        if(row[key]===undefined)continue;
-        const line=document.createElement('div'),ms=document.createElement('span');
-        ms.textContent=row[key]+' ms';line.textContent=name;line.append(ms);item.append(line);
-      }
+      badge.textContent='回复 '+seconds(row.total);
+      time.textContent=seconds(row.total);
+    }else latestValues={head:time};
+    title.append(time);item.append(title);
+    item.open=rows.length===1||!sheet.open;
+    if(!sheet.open&&el('timingList').firstElementChild)el('timingList').firstElementChild.open=false;
+    for(const [key,name] of Object.entries(local?labels:liveLabels)){
+      if(local&&row[key]===undefined)continue;
+      const line=document.createElement('div'),ms=document.createElement('span');
+      if(local)ms.textContent=row[key]+' ms';
+      else latestValues[key]=ms;
+      line.textContent=name;line.append(ms);item.append(line);
     }
+    if(!local)liveValues(row);
     el('timingList').prepend(item);
     summary();
   }
@@ -56,7 +86,8 @@ window.AstraTiming=(()=>{
   function record(due,from,parts={}){
     if(!(due>=from))return;
     const row={at:Math.round(due-callStart),total:Math.round(due-from),...parts};
-    if(due<=now())return add(row);
+    if(row.reply!=null)row.gap=row.total-row.reply;
+    if(due<=now()){add(row);return row;}
     // If a clip is interrupted during its silent lead-in, it never answered.
     cancel();
     const submit=()=>{
@@ -65,6 +96,7 @@ window.AstraTiming=(()=>{
       queued=null;add(row);
     };
     queued={timer:setTimeout(submit,due-now()),row,due};
+    return row;
   }
   // Use the playback device's timeline when available. Do not add output
   // latency twice. The fallback is an estimate from the scheduled start.
@@ -119,18 +151,39 @@ window.AstraTiming=(()=>{
     record(due,p.end-p.pause,parts);
   }
 
-  // Live does not expose its internal recognition or generation boundaries.
-  // Corroborate mic activity with an input transcript, even with captions off.
+  // All Live milestones use this page's clock. The latest input delta
+  // corroborates mic activity; only the first reply delta marks text arrival.
   function liveMeter(stream,speaker){
     const mic=window.AstraLevel(ctx,stream);
     let output,remote,micHits=0,lastMic=-Infinity,heard=-Infinity,lastTick=now(),loud=false;
-    function clear(){lastMic=heard=-Infinity;micHits=0;}
+    let firstReply,late;
+    function clear(){lastMic=heard=-Infinity;micHits=0;firstReply=late=null;}
     function waiting(){
       return Number.isFinite(lastMic)&&Math.abs(heard-lastMic)<4000&&now()-lastMic<30000;
     }
+    function reply(){
+      const t=now();
+      // WebRTC audio and data travel separately. Only backfill the last
+      // answer before new speech, and never delay its display for text.
+      if(late){
+        const {row,from,due}=late;
+        late=null;
+        if(t-due>4000||(rows.at(-1)!==row&&queued?.row!==row))return;
+        row.reply=Math.round(t-from);
+        row.gap=row.total-row.reply;
+        if(rows.at(-1)===row){liveValues(row);summary();}
+      }else if(t-lastMic<30000)firstReply??=t;
+    }
     function answer(at){
-      if(waiting()&&at>=lastMic)record(at,lastMic);
+      // A short pause within the same native answer need not end the
+      // backfill window. New mic activity or a new input already ends it.
+      if(!waiting()||at<lastMic){if(!late)clear();return;}
+      const from=lastMic;
+      const parts={input:Math.round(heard-from)};
+      if(firstReply!=null)parts.reply=Math.round(firstReply-from);
+      const row=record(at,from,parts);
       clear();
+      if(row&&row.reply==null)late={row,from,due:at};
     }
     const timer=setInterval(()=>{
       const t=now();
@@ -142,11 +195,19 @@ window.AstraTiming=(()=>{
       }
       const talking=!speaker.paused&&!speaker.muted&&output?.audible();
       micHits=mic?.audible()?micHits+1:0;
+      if(micHits===2){
+        late=null;
+        // If the caller interrupts while the first clip is still rendering,
+        // neither that reply nor its preceding input belongs to the new turn.
+        if(firstReply!=null&&heard<=firstReply)heard=-Infinity;
+        firstReply=null;
+      }
       if(micHits>=2)lastMic=t;
       if(talking&&!loud)answer(t);
       loud=!!talking;
     },32);
-    return {answer,waiting,clear,heard(){heard=now();},close(){clearInterval(timer);mic?.close();output?.close();}};
+    return {answer,waiting,clear,reply,heard(){late=null;heard=now();},
+      close(){clearInterval(timer);mic?.close();output?.close();}};
   }
   function begin(audio,isLocal,stream,speaker){
     enabled=true;local=isLocal;ctx=audio;callStart=now();
@@ -156,7 +217,7 @@ window.AstraTiming=(()=>{
     badge.hidden=false;badge.textContent='性能计时';
     el('timingNote').textContent=(local?
       '从最后一段语音结束算到首个有声片段预计播放。模型计完整请求，流式配音计首包，整句配音计合成完成。调度与准备含记忆检索等，传输与排队为两端差值。':
-      'GPT-Live 只估算说完到出声的总延迟。结合转写和音量判断，抢话、噪声或后台限速可能造成漏计或误差。')+
+      'GPT-Live 从你说完起算。转写按本页收到文字计时，出声按首个有声片段估算。原声可能早于转写，— 表示未匹配。抢话、噪声或后台限速会影响精度。')+
       ' 仅在本页保留计时数据，关闭后清空。';
     summary();
   }
@@ -170,6 +231,6 @@ window.AstraTiming=(()=>{
   el('timingClose').onclick=()=>sheet.close();
   el('timingSave').onclick=save;
   return {begin,finish,boundary,arrived,scheduled,cancel,get enabled(){return enabled;},
-    transcript(){watch?.heard();},aside(){watch?.clear();},
+    transcript(){watch?.heard();},reply(){watch?.reply();},aside(){watch?.clear();},
     converted(start){if(watch?.waiting())watch.answer(playback(start));}};
 })();
