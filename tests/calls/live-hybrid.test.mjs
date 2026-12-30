@@ -423,7 +423,7 @@ test('only a fresh invitation can warm the voice, and only a connected phone can
   assert.ok((await send('end',{control:access})).ok);
   await wait(170);assert.equal(service.busy,false);assert.equal(closed,1);assert.equal(transportStopped,1);
 });
-test('encrypted PCM needs local opt-in, worker and client support; retries read a contiguous prefix',async t=>{
+test('encrypted PCM respects the off switch and needs worker and client support; retries read a contiguous prefix',async t=>{
   for(const mode of ['off','old phone','old worker','voxcpm','stream']){
     const control=token(),client=await phone(),tail=Promise.withResolvers();
     let live,push;

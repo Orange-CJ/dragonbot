@@ -41,17 +41,17 @@ test('Local voice paths have portable defaults and support an authorized referen
   const root = sandbox(t);
   const settings = join(root, 'config.json');
   assert.deepEqual(readVoicePaths(root), {
-    ttsHome: join(root, 'tts'), rvcHome: join(root, 'rvc'), rvcWeights: 'voice.pth', referenceSha256: ''
+    ttsHome: join(root, 'tts'), breezeStreaming: true, rvcHome: join(root, 'rvc'), rvcWeights: 'voice.pth', referenceSha256: ''
   });
   writeFileSync(settings, '\uFEFF' + JSON.stringify({
     ttsHome: '我的 TTS', rvcHome: join(root, 'RVC'), rvcWeights: '示例 1.pth', referenceSha256: 'A'.repeat(64)
   }));
   assert.deepEqual(readVoicePaths(root), {
-    ttsHome: join(root, '我的 TTS'), rvcHome: join(root, 'RVC'), rvcWeights: '示例 1.pth', referenceSha256: 'a'.repeat(64)
+    ttsHome: join(root, '我的 TTS'), breezeStreaming: true, rvcHome: join(root, 'RVC'), rvcWeights: '示例 1.pth', referenceSha256: 'a'.repeat(64)
   });
   const pair={rvcWeights:'[JP] 1 (test).pth',rvcIndex:'[JP] 1 (test).index',rvcIndexRate:65};
   writeFileSync(settings, JSON.stringify(pair));
-  assert.deepEqual(readVoicePaths(root),{ttsHome:join(root,'tts'),rvcHome:join(root,'rvc'),referenceSha256:'',...pair});
+  assert.deepEqual(readVoicePaths(root),{ttsHome:join(root,'tts'),breezeStreaming:true,rvcHome:join(root,'rvc'),referenceSha256:'',...pair});
   for (const option of [null, [], {ttsHome: 3}, {rvcWeights: '../other.pth'}, {rvcWeights: 'voice.exe'},
                        {rvcWeights:'PRN.pth'}, {rvcIndex:'x.cmd'}, {rvcIndex:'dir/x.index'}, {rvcIndex:'COM2.index'},
                        {rvcIndexRate:'0.5'}, {rvcIndexRate:0.5}, {rvcIndexRate:101}, {rvcIndexRate:-1},

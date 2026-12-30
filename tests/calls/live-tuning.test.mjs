@@ -127,11 +127,12 @@ test('A single-language reference cannot cross over when restoring or changing t
   assert.deepEqual(callOptions({ttsJa:'yun',ttsZh:'sora'},catalog),{...defaults,ttsZh:'iro'});
 });
 
-test('Breeze streaming requires an explicit local boolean',t=>{
+test('Breeze streams by default, honors false and rejects malformed switches',t=>{
   const root=sandbox(t);
-  for(const breezeStreaming of [undefined,false,'true',1,true]){
+  assert.equal(readVoicePaths(root).breezeStreaming,true);
+  for(const [breezeStreaming,expected] of [[false,false],['true',false],['false',false],[1,false],[null,false],[true,true],[undefined,true]]){
     writeFileSync(join(root,'config.json'),JSON.stringify({breezeStreaming}));
-    assert.equal(readVoicePaths(root).breezeStreaming===true,breezeStreaming===true);
+    assert.equal(readVoicePaths(root).breezeStreaming,expected);
   }
 });
 
