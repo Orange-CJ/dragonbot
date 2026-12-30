@@ -103,7 +103,7 @@ export const callRanges=Object.freeze({
   topicCooldown:Object.freeze({min:0,max:600})
 });
 export const defaults=Object.freeze({
-  callMinutes:15,inviteMinutes:5,topicsEnabled:true,topicIdeas:false,topicQuiet:6,topicInterval:30,topicCooldown:30,
+  callMinutes:15,inviteMinutes:5,callTiming:false,topicsEnabled:true,topicIdeas:false,topicQuiet:6,topicInterval:30,topicCooldown:30,
   sightActive:2.5,sightIdle:6,
   callSound:'ja',captionModel:'auto',ttsZh:'whale',ttsJa:'iro',
   asrModel:senseAsr,senseLanguage:defaultSenseLanguage,asrPauseMs:600
@@ -131,7 +131,7 @@ export function acceptsCallOption(name,value,voices=[]){
   if(name==='asrModel')return !!asrManifest(value);
   if(name==='senseLanguage')return validSenseLanguage(value);
   if(name==='callSound')return ['ja','zh','native','vc'].includes(value);
-  if(name==='topicsEnabled'||name==='topicIdeas')return typeof value==='boolean';
+  if(name==='callTiming'||name==='topicsEnabled'||name==='topicIdeas')return typeof value==='boolean';
   if(name==='ttsZh'||name==='ttsJa')
     return voices.some(v=>v.id===value&&supportsVoiceLanguage(v,name==='ttsJa'?'ja':'zh'));
   return false;

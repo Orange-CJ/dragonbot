@@ -54,6 +54,7 @@ const files=new Map([
   ['/phone.css',['live.css','text/css; charset=utf-8']],
   ['/phone.js',['live-client.js','text/javascript; charset=utf-8']],
   ['/local-mic.js',['local-mic.js','text/javascript; charset=utf-8']],
+  ['/timing.js',['live-timing.js','text/javascript; charset=utf-8']],
   ['/avatar.css',['live-avatar.css','text/css; charset=utf-8']],
   ['/wide.css',['live-wide.css','text/css; charset=utf-8']],
   ['/captions.js',['live-captions.js','text/javascript; charset=utf-8']],
@@ -152,7 +153,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
     return {duration,waitMs,topics:topicPolicy(prefs,duration),checked:new Map(),
       ...(relay?{sightTiming:sightPolicy(prefs)}:{}),
       rvc:rvc?{...rvc}:rvc,
-      captionModel:option('captionModel'),
+      captionModel:option('captionModel'),callTiming:option('callTiming'),
       ...(localAsr?{asrModel:option('asrModel'),senseLanguage:option('senseLanguage'),asrPauseMs:option('asrPauseMs')}:{}),
       defaultSound:relay&&prefs.callSound==='vc'?'native':option('callSound'),
       voices:{zh:prefs.ttsZh??defaults.ttsZh,ja:prefs.ttsJa??defaults.ttsJa}};
@@ -410,7 +411,7 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       const wake=c.wake&&now()<c.wakeUntil;
       c.wakeUntil=0;
       return end(res,200,{...(companionName?{companionName}:{}),remaining:c.deadline-now(),duration:c.duration,topics:c.topics,video:c.video,...(c.desktop?{desktop:true}:{}),
-        ...(wake?{wake:true}:{}),
+        ...(wake?{wake:true}:{}),...(c.callTiming?{callTiming:true}:{}),
         ...(subscription?{subscription:true}:{}),...(relay?{sightTiming:c.sightTiming}:{}),
         ...(localAsr?{localAsr:true,localService:subscription?'subscription':localService,
           asrReady:canRecognize(c.asrModel),asrPauseMs:c.asrPauseMs}:{}),
@@ -513,7 +514,8 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
           await engine.ready;
           if(!active(c))return;
           if(engine.closed)throw Error('asr unavailable');
-          c.socket=localSession({recognizer:engine,hybrid:c.hybrid,sight,remember,signal:c.abort.signal,onClosed,now});
+          c.socket=localSession({recognizer:engine,hybrid:c.hybrid,sight,remember,signal:c.abort.signal,onClosed,now,
+            timing:data.callTiming===true});
           c.listener=null; // session owns cleanup after pickup
         }catch{throw Object.assign(Error('asr unavailable'),{localAsr:true});}
       }else c.socket=await provider({key:subscription?undefined:key,sdp:data.sdp,context,remember,signal:c.abort.signal,delegate,hybrid:c.hybrid,

@@ -10,7 +10,7 @@ import {createVoiceReplies} from '../../src/chat/voice-reply.mjs';
 
 const pcm=Buffer.alloc(11520,1).toString('base64');
 const audio={fmt:'wav',sound:'A'.repeat(110),duration:400};
-function worker(t,streaming=true){
+function worker(t,streaming=true,breezeEmotion=false){
   const sent=[],child=Object.assign(new EventEmitter(),{
     stdin:new PassThrough(),stdout:new PassThrough(),kill(){this.exitCode=0;}
   });
@@ -21,14 +21,36 @@ function worker(t,streaming=true){
   const spawn=t.mock.method(cp,'spawn',()=>child);
   syncBuiltinESMExports();
   let voice;
-  try{voice=openSpeech({language:'zh'});}
+  try{voice=openSpeech({language:'zh',breezeEmotion});}
   finally{exists.mock.restore();spawn.mock.restore();syncBuiltinESMExports();}
   t.after(()=>voice.close());
-  assert.ok(sent.shift().refText);
+  const init=sent.shift();
+  assert.ok(init.refText);
+  assert.equal(init.emotion,breezeEmotion===true);
+  assert.equal(voice.dynamicTone,init.emotion);
   assert.equal(voice.stream,undefined);
   reply({type:'ready',...audio,streaming,accelerated:true});
   return {voice,reply,sent};
 }
+
+test('only the opted-in Breeze speaker advertises tone to QQ and a borrowed call',async t=>{
+  for(const option of [true,false,'true']){
+    const {voice,sent,reply}=worker(t,true,option);
+    const pool=createVoiceReplies({speech:()=>voice});
+    t.after(()=>pool.close());
+    pool.select('whale','zh');
+    assert.equal(pool.dynamicTone,option===true);
+    pool.call(true);
+    const lease=pool.borrow({language:'zh',voiceId:'whale',accelerated:true,signal:new AbortController().signal});
+    assert.equal(lease.dynamicTone,option===true);
+    const clip=lease.speak('今天能再来一碗吗？','bright');
+    assert.deepEqual(sent,[{id:1,text:'今天能再来一碗吗？',tone:'bright'}]);
+    reply({type:'reply',id:1,...audio});await clip;
+    lease.close();pool.call(false);
+    pool.select(null);
+    assert.equal(pool.dynamicTone,false);
+  }
+});
 
 test('Breeze streams before completion, cancels the lease and reuses the same worker for QQ',async t=>{
   const {voice,reply,sent}=worker(t);

@@ -124,7 +124,7 @@ def _requests(pipe, streaming):
         yield item
 
 
-def run_worker(start, greeting, *, streaming=False):
+def run_worker(start, greeting, *, streaming=False, tones=False):
     """Serve a fixed WAV greeting and local utterances on the private pipe."""
     import contextlib, json, sys, time
     pipe = sys.stdout.buffer
@@ -144,17 +144,20 @@ def run_worker(start, greeting, *, streaming=False):
             send('ready', **audio, ms=round((time.monotonic() - started) * 1000))
             for job, cancel in _requests(sys.stdin.buffer, streaming):
                 try:
+                    # Delivery belongs to one utterance, including on a worker
+                    # borrowed from QQ. The fixed greeting has no prior tone.
+                    delivery = {'tone': job.get('tone')} if tones else {}
                     if cancel is not None:
                         def emit(index, pcm):
                             send('pcm', id=job['id'], index=index, pcm=pcm)
-                        samples = synth(job.get('text'), emit=emit, cancelled=cancel.is_set)
+                        samples = synth(job.get('text'), emit=emit, cancelled=cancel.is_set, **delivery)
                         if cancel.is_set():
                             send('cancelled', id=job['id'])
                         else:
                             send('done', id=job['id'], samples=samples)
                         continue
                     started = time.monotonic()
-                    audio = synth(job.get('text'))
+                    audio = synth(job.get('text'), **delivery)
                     send('reply', id=job['id'], **audio, ms=round((time.monotonic() - started) * 1000))
                 except Exception as exc:
                     # Reject this utterance without losing the warmed model.

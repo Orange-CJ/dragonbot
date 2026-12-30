@@ -68,6 +68,7 @@ export function readVoicePaths(root = localRoot) {
     ttsHome: resolve(root, config.ttsHome ?? 'tts'),
     ...(config.breezeHome?{breezeHome:resolve(root,config.breezeHome)}:{}),
     breezeStreaming: config.breezeStreaming === undefined || config.breezeStreaming === true,
+    ...(config.breezeEmotion===true?{breezeEmotion:true}:{}),
     rvcHome: resolve(root, config.rvcHome ?? 'rvc'),
     referenceSha256: sha.toLowerCase(),
     ...(referenceVoices.length ? {referenceVoices} : {}),

@@ -10,14 +10,15 @@ function plain(text,max){
 export function voiceLine(reply,language='ja'){
   const {out,ja,tone,more}=reply;
   if(more?.length||!plain(out,90)||!/[\p{L}\p{N}]/u.test(out))return null;
+  const delivery=['quiet','warm','tease','bright','soft'].includes(tone)?tone:undefined;
   if(language==='zh'){
     // Never ask for or read a second transcript in Mandarin. Caption,
     // memory and the input to local speech all use the same original reply.
     if(reply.speak!==true||!/\p{Script=Han}/u.test(out)||/[ぁ-んァ-ヿ*_]|~~/u.test(out))return null;
-    return {text:out.trim(),tone:'warm'};
+    return {text:out.trim(),tone:delivery};
   }
   if(language!=='ja'||!plain(ja,110)||!/[ぁ-んァ-ヿ]/u.test(ja))return null;
-  return {text:ja.trim(),tone:['quiet','tease','bright','soft'].includes(tone)?tone:'warm'};
+  return {text:ja.trim(),tone:delivery??'warm'};
 }
 
 // A companion has one resident QQ speaker. Calls pause QQ synthesis, but
@@ -116,7 +117,7 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=canSpe
       return clip;
     }
     return lease={
-      model:active.model,ready:active.ready,close,get closed(){return scope.signal.aborted||active.closed;},
+      model:active.model,dynamicTone:active.dynamicTone,ready:active.ready,close,get closed(){return scope.signal.aborted||active.closed;},
       get stream(){return active.stream?speech:undefined;},
       speak(text,tone,cancel){return speech(text,tone,cancel);}
     };
@@ -189,5 +190,6 @@ export function createVoiceReplies({upload,speech=desktopSpeech,available=canSpe
     if(changed(selected,selectedLanguage))release();
   }
   return {supports,select,prepare,call,borrow,audition,cancelAudition,refresh,get phase(){return phase;},
+    get dynamicTone(){return worker?.dynamicTone===true&&!worker.closed;},
     close(){cancelAudition(false);lease?.close();select(null);}};
 }

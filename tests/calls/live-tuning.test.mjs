@@ -14,7 +14,7 @@ import {createCalls} from '../../src/calls/live.mjs';
 import {createVoiceReplies} from '../../src/chat/voice-reply.mjs';
 
 const voices=[{id:'iro'},{id:'alto'},{id:'luna'}];
-const prefs={callMinutes:37,inviteMinutes:13,sightActive:2.4,sightIdle:21.7,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,topicIdeas:true,callSound:'ja',captionModel:'gpt-6.1-terra',asrModel:'qwen3-asr-0.6b-int8',senseLanguage:'auto',asrPauseMs:780,ttsZh:'alto',ttsJa:'luna'};
+const prefs={callMinutes:37,inviteMinutes:13,callTiming:true,sightActive:2.4,sightIdle:21.7,topicQuiet:7,topicInterval:23,topicCooldown:83,topicsEnabled:false,topicIdeas:true,callSound:'ja',captionModel:'gpt-6.1-terra',asrModel:'qwen3-asr-0.6b-int8',senseLanguage:'auto',asrPauseMs:780,ttsZh:'alto',ttsJa:'luna'};
 function sandbox(t){
   const folder=mkdtempSync(join(tmpdir(),'astra-calls-'));
   t.after(()=>rmSync(folder,{recursive:true,force:true}));
@@ -51,8 +51,11 @@ test('Call times accept whole values and only sight intervals allow tenths, with
   }
   for(const name of ['__proto__','toString','constructor','voicePath','referenceSha256'])assert(!acceptsCallOption(name,'iro',voices));
   assert(!acceptsCallOption('topicsEnabled',1));
+  assert.equal(defaults.callTiming,false);
   assert.equal(defaults.topicIdeas,false);
   for(const wrong of [0,1,'true','on',null,undefined,[],{}]){
+    assert(!acceptsCallOption('callTiming',wrong));
+    assert.equal(callOptions({callTiming:wrong}).callTiming,false);
     assert.equal(acceptsCallOption('topicIdeas',wrong),false);
     assert.equal(topicPolicy({topicIdeas:wrong}).ideas,false);
   }
@@ -110,8 +113,9 @@ test('Call settings persist by owner, survive cold starts, and stay out of promp
   bot=start('a');assert.deepEqual(hooks.callTuning(),prefs);
   fail=true;assert.equal(bot.configure('callMinutes',1),'storage');bot.disconnect();
   fail=false;bot=start('a');assert.deepEqual(hooks.callTuning(),prefs);
-  assert.equal(bot.configure('topicIdeas',false),'ok');bot.disconnect();
-  bot=start('a');assert.deepEqual(hooks.callTuning(),{...prefs,topicIdeas:false});bot.disconnect();
+  assert.equal(bot.configure('topicIdeas',false),'ok');
+  assert.equal(bot.configure('callTiming',false),'ok');bot.disconnect();
+  bot=start('a');assert.deepEqual(hooks.callTuning(),{...prefs,topicIdeas:false,callTiming:false});bot.disconnect();
 });
 
 test('A single-language reference cannot cross over when restoring or changing the two TTS settings',()=>{
@@ -133,6 +137,16 @@ test('Breeze streams by default, honors false and rejects malformed switches',t=
   for(const [breezeStreaming,expected] of [[false,false],['true',false],['false',false],[1,false],[null,false],[true,true],[undefined,true]]){
     writeFileSync(join(root,'config.json'),JSON.stringify({breezeStreaming}));
     assert.equal(readVoicePaths(root).breezeStreaming,expected);
+  }
+});
+
+test('Breeze tone labels are opt-in and independent of streaming',t=>{
+  const root=sandbox(t);
+  for(const breezeEmotion of [true,false,'true','false',1,null,undefined]){
+    writeFileSync(join(root,'config.json'),JSON.stringify({breezeEmotion,breezeStreaming:false}));
+    const prefs=readVoicePaths(root);
+    assert.equal(!!prefs.breezeEmotion,breezeEmotion===true);
+    assert.equal(prefs.breezeStreaming,false);
   }
 });
 

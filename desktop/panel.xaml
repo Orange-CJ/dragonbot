@@ -1512,7 +1512,7 @@
           <Border Style="{StaticResource Card}" Padding="20,17,20,12">
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="14"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="14"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="86"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <TextBlock Text="最长通话" Style="{StaticResource Label}" VerticalAlignment="Center"/>
@@ -1549,6 +1549,15 @@
               </Grid>
               <TextBlock Grid.Row="3" Grid.ColumnSpan="3" Style="{StaticResource Small}" Margin="0,11,0,0" TextWrapping="Wrap"
                          Text="切到后台后，通话、已分享的画面和录制会继续。电脑录横屏，手机录竖屏。"/>
+              <Grid Grid.Row="4" Grid.ColumnSpan="3" Margin="0,14,0,2">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="86"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock Text="性能计时" Style="{StaticResource Label}" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Name="CallTimingHint" Style="{StaticResource Small}" Margin="0,0,12,0" VerticalAlignment="Center"
+                           Text="本地识别可看分段耗时，GPT-Live 估算回复延迟。接听前可临时开关。" TextWrapping="Wrap"/>
+                <CheckBox Grid.Column="2" Name="CallTiming" Style="{StaticResource Switch}" IsChecked="False"
+                          AutomationProperties.Name="性能计时" AutomationProperties.HelpText="{Binding Text, ElementName=CallTimingHint}"
+                          ToolTip="为这位伙伴默认开启性能计时。通话页显示每轮耗时和平均值，计时不记录对话内容。"/>
+              </Grid>
             </Grid>
           </Border>
           <Border Name="AsrSettings" Style="{StaticResource Card}" Padding="20,14" Margin="0,14,0,0" Visibility="Collapsed">

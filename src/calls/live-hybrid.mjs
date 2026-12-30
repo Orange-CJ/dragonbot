@@ -4,6 +4,7 @@ import {speechGate} from './live-interruption.mjs';
 import {sessionBudget,topicPolicy} from './call-options.mjs';
 import {maxPcm} from './local-asr.mjs';
 import {networkFailure} from '../subscription/network.mjs';
+import {measureVoiceRequests} from '../chat/provider.mjs';
 import {setTimeout as wait} from 'node:timers/promises';
 const {subtle}=webcrypto;
 const enc=new TextEncoder();
@@ -222,7 +223,7 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
     // Local recognition sends whole phrases. A pause may cancel an answer
     // without committing the question. Keep its caption until shift().
     if(sight&&!fragments.length)utterance++;
-    fragments.push({at:e.start_ms,text:e.delta.slice(0,1500)});fragments=fragments.slice(-240);
+    fragments.push({at:e.start_ms,text:e.delta.slice(0,1500),measure:sight?e.measure:null});fragments=fragments.slice(-240);
     sight?.speech('user',e.delta);
     const recent=words();
     if(capture&&(!validText(recent,1300)||recent.startsWith('/')))clearFrame();
@@ -343,13 +344,19 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
     if(++received>14||++turns>maxTurns){failTurn('pace');return;}
     let stage='thinking';
     try{
+      const measure=fragments.at(-1)?.measure;
+      const stats=measure?{seq:measure.seq,asrMs:measure.asrMs}:null;
       const safe=validText(question,1300)&&!question.startsWith('/');
       if(safe)faces?.decide('input',question,'',job.signal);
+      const waitView=stats&&safe&&camera?performance.now():null;
       const view=safe&&camera?await visual(job,true):{frame:null};
       if(!alive())return;
+      if(waitView!==null)stats.viewMs=performance.now()-waitView;
       publish({type:stage});
-      const result=safe?await delegate({question,...turnContext(),hybrid:true,language,signal:job.signal,...view,screen:!!(view.frame||view.subscriptionView)&&screen,
-        ...(!timeline&&unanswered?{opener:unanswered}:{}),alive}):{ja:'その話は、ここだけの秘密にしておこう。',out:'这件事，就当作我们之间的秘密吧。',tone:'soft'};
+      const answer=()=>delegate({question,...turnContext(),hybrid:true,language,signal:job.signal,...view,screen:!!(view.frame||view.subscriptionView)&&screen,
+        ...(!timeline&&unanswered?{opener:unanswered}:{}),alive});
+      const result=safe?await (stats?measureVoiceRequests(stats,answer):answer()):
+        {ja:'その話は、ここだけの秘密にしておこう。',out:'这件事，就当作我们之间的秘密吧。',tone:'soft'};
       if(!alive())return;
       const line=chinese?result?.out:result?.ja;
       if(!validText(line,110)||!(chinese?/[\p{L}\p{N}]/u:/[ぁ-んァ-ヿ]/u).test(line)||
@@ -361,9 +368,18 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
       const zh=chinese?spoken:result.out.trim();
       const reply={id:clip,line:spoken,pair:safe?{user:question,assistant:zh}:null,started:false};
       const header={id:clip,end:latestEnd,zh,...faceTone(result.tone)};
+      // Carry measurements on the authenticated audio header. Intermediate
+      // status updates can be coalesced by long polling. Never send clock origins.
+      const synthesis=stats?performance.now():0;
+      function markAudio(){
+        if(!stats||header.timing)return;
+        const first=performance.now();
+        header.timing={...stats,ttsMs:first-synthesis,hostMs:first-measure.at};
+      }
       if(streaming){
         await streamPcm(voice,spoken,result.tone,job.signal,header,pcm=>{
           if(!alive())return;
+          markAudio();
           staged=reply;
           reply.pcm=pcm;
           publish(pcm);
@@ -372,6 +388,7 @@ export function conversation({voice,delegate,signal,language='ja',streaming=fals
       }else{
         const sound=await voice.speak(spoken,result.tone,job.signal);
         if(!alive())return;
+        markAudio();
         staged=reply;
         publish({type:'speak',...header,...sound});
       }

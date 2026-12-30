@@ -121,6 +121,19 @@ function deepseekBody(payload,model,effort){
   if(payload.max_output_tokens)body.max_output_tokens=payload.max_output_tokens;
   return body;
 }
+// One optional measurement per spoken turn, independent of forCall's routing
+// scope. These providers return complete replies, not a first-token event.
+const voiceTiming=new AsyncLocalStorage();
+export async function measureVoiceRequests(stats,run){
+  return voiceTiming.run(stats,run);
+}
+function timeResponse(stats,send){
+  if(!stats)return send();
+  const start=performance.now();
+  return send().finally(()=>{
+    stats.modelMs=(stats.modelMs??0)+(performance.now()-start);
+  });
+}
 export function createProvider(profile,customKey='',fetcher,catalog,deepseekKey=''){
   const subscribed=profile.chatSource==='subscription';
   const override=subscribed?subscriptionBudget(profile,catalog).override:0;
@@ -130,7 +143,8 @@ export function createProvider(profile,customKey='',fetcher,catalog,deepseekKey=
   return async function request(openAIKey,payload,options={}){
     const {count=false,timeout=85000,signal}=options;
     const {role,source,model,effort}=roleFor(profile,payload,options.translator);
-    if(source==='subscription')return subscriptionProvider('',payload,options,model,effort,role==='chat'?override:0);
+    const stats=role==='voice'&&!count&&voiceTiming.getStore();
+    if(source==='subscription')return timeResponse(stats,()=>subscriptionProvider('',payload,options,model,effort,role==='chat'?override:0));
     const official=source==='api',deep=source==='deepseek',custom=source==='custom';
     if(!official&&!deep&&!custom)throw Error('provider');
     if(official&&role==='caption'&&!openAIKey)throw Error('credential');
@@ -199,7 +213,7 @@ export function createProvider(profile,customKey='',fetcher,catalog,deepseekKey=
       }
       return result;
     };
-    return send(custom&&simple);
+    return timeResponse(stats,()=>send(custom&&simple));
   };
 }
 export function subscriptionProvider(_key,payload,options={},model='',effort='low',window=0){

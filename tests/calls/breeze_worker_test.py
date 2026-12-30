@@ -10,7 +10,8 @@ import unittest
 import numpy as np
 
 root = Path(__file__).resolve().parents[2] / 'voice'
-stream_pcm = runpy.run_path(str(root / 'live-breeze.py'))['stream_pcm']
+breeze = runpy.run_path(str(root / 'live-breeze.py'))
+stream_pcm = breeze['stream_pcm']
 requests = runpy.run_path(str(root / 'tts_runtime.py'))['_requests']
 
 
@@ -19,6 +20,15 @@ def chunk(level, count=1920, frames=1):
 
 
 class BreezeStream(unittest.TestCase):
+    def test_whale_uses_exactly_one_label_and_resets_to_the_fixed_direction(self):
+        direct = breeze['whale_direction']
+        for tone, expected in [('quiet', '轻声'), ('warm', '亲切'), ('tease', '调皮'),
+                               ('bright', '惊喜'), ('soft', '安慰')]:
+            self.assertEqual(direct(tone), expected)
+            self.assertEqual(direct(None), breeze['WHALE_DIRECTION'])
+        for invalid in ['[惊喜]', 'bright。', '惊喜', '', 'unknown', {}, [], True]:
+            self.assertEqual(direct(invalid), breeze['WHALE_DIRECTION'])
+
     def test_audio_before_eos_preserves_pause_and_gain(self):
         blocks = []
 

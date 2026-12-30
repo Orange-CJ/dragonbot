@@ -1,0 +1,175 @@
+'use strict';
+
+// One report per call page. Retain only relative times, never a transcript,
+// clip, companion ID, or wall-clock timestamp. No network or storage access.
+window.AstraTiming=(()=>{
+  const el=id=>document.getElementById(id);
+  const now=()=>performance.now();
+  const rows=[],packets=new Map();
+  const sheet=el('timingSheet'),clock=el('clockBox'),badge=el('timingBadge');
+  const seconds=ms=>(ms/1000).toFixed(2)+' 秒';
+  const labels={pause:'静音断句',asr:'语音识别',view:'等候画面',model:'模型完整回复',
+    prepare:'调度与准备',tts:'配音首包',whole:'整句配音',relay:'传输与排队',play:'缓冲到出声'};
+  let enabled=false,local=false,ctx,watch,queued,callStart;
+  function summary(){
+    const total=rows.reduce((n,r)=>n+r.total,0);
+    el('timingSummary').textContent=rows.length?
+      rows.length+' 轮　平均 '+seconds(total/rows.length)+'　最快 '+seconds(Math.min(...rows.map(r=>r.total))):
+      enabled?'等她回答第一句…':'没有可统计的回复';
+    el('timingSave').hidden=!rows.length;
+  }
+  function save(){
+    const keys=local?Object.keys(labels):[];
+    const header=['轮次','接通后开口时间 (ms)','回复延迟 (ms)',...keys.map(k=>labels[k]+' (ms)')];
+    const data=rows.map((r,i)=>[i+1,r.at,r.total,...keys.map(k=>r[k])].join(','));
+    const a=document.createElement('a');
+    a.href=URL.createObjectURL(new Blob(['\ufeff'+[header.join(','),...data].join('\r\n')],{type:'text/csv;charset=utf-8'}));
+    a.download='DragonBot-'+(local?'回复计时':'Live延迟估算')+'.csv';
+    a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  }
+  function add(row){
+    rows.push(row);
+    badge.textContent='回复 '+seconds(row.total);
+    const item=document.createElement(local?'details':'div'),title=document.createElement(local?'summary':'span');
+    title.textContent='第 '+rows.length+' 轮';
+    const time=document.createElement('b');
+    time.textContent=seconds(row.total);
+    title.append(time);item.append(title);
+    if(local){
+      item.open=rows.length===1||!sheet.open;
+      if(!sheet.open&&el('timingList').firstElementChild)el('timingList').firstElementChild.open=false;
+      for(const [key,name] of Object.entries(labels)){
+        if(row[key]===undefined)continue;
+        const line=document.createElement('div'),ms=document.createElement('span');
+        ms.textContent=row[key]+' ms';line.textContent=name;line.append(ms);item.append(line);
+      }
+    }
+    el('timingList').prepend(item);
+    summary();
+  }
+  function cancel(){
+    if(!queued)return;
+    const {timer,due,row}=queued;
+    clearTimeout(timer);queued=null;
+    if(now()>=due)add(row);
+  }
+  function record(due,from,parts={}){
+    if(!(due>=from))return;
+    const row={at:Math.round(due-callStart),total:Math.round(due-from),...parts};
+    if(due<=now())return add(row);
+    // If a clip is interrupted during its silent lead-in, it never answered.
+    cancel();
+    const submit=()=>{
+      if(ctx?.state!=='running'){queued=null;return;}
+      if(now()<due){queued.timer=setTimeout(submit,Math.max(1,due-now()));return;}
+      queued=null;add(row);
+    };
+    queued={timer:setTimeout(submit,due-now()),row,due};
+  }
+  // Use the playback device's timeline when available. Do not add output
+  // latency twice. The fallback is an estimate from the scheduled start.
+  function playback(start){
+    const position=ctx.getOutputTimestamp?.();
+    const at=now(),delta=(start-ctx.currentTime)*1000;
+    if(position?.performanceTime>0&&position.contextTime>0){
+      const stamp=position.performanceTime+(start-position.contextTime)*1000;
+      if(stamp>=at-10&&stamp<at+delta+2000)return Math.max(at,stamp);
+    }
+    return at+Math.max(0,delta)+1000*((ctx.baseLatency||0)+(ctx.outputLatency||0));
+  }
+  // The first packet can contain padding or be wholly silent. Check the
+  // already-decoded buffer in 5 ms windows, and count only the first hit.
+  function onset(buffer){
+    const wave=buffer.getChannelData(0),step=Math.max(1,Math.round(buffer.sampleRate*.005));
+    for(let i=0;i<wave.length;i+=step){
+      const end=Math.min(wave.length,i+step);
+      let power=0;
+      for(let j=i;j<end;j++)power+=wave[j]*wave[j];
+      if(power>(end-i)*.00001)return i/buffer.sampleRate;
+    }
+    return null;
+  }
+  function boundary(seq,pause,end){
+    if(!enabled||!local)return;
+    packets.set(seq,{pause,end});
+    // Noise, failed requests and superseded utterances never have a clip.
+    if(packets.size>16)packets.delete(packets.keys().next().value);
+  }
+  function arrived(seq){
+    const packet=packets.get(seq);
+    if(packet)packet.received??=now();
+  }
+  function scheduled(m,start,buf){
+    if(!enabled||m.topic||m.end<0)return;
+    const stats=m.timing,p=packets.get(stats?.seq);
+    if(local?!p||p.received==null:!watch?.waiting())return;
+    const offset=onset(buf);
+    if(offset==null)return;
+    const due=playback(start+offset);
+    if(!local)return watch.answer(due);
+    packets.delete(stats.seq);
+    // Subtract elapsed intervals only. Browser and host need not share clocks.
+    const ms=n=>Math.max(0,Math.round(n));
+    const parts={pause:p.pause,asr:ms(stats.asrMs),
+      prepare:ms(stats.hostMs-stats.asrMs-(stats.viewMs??0)-(stats.modelMs??0)-stats.ttsMs),
+      [m.type==='pcm'?'tts':'whole']:ms(stats.ttsMs),
+      relay:ms(p.received-p.end-stats.hostMs),play:ms(due-p.received)};
+    if(stats.viewMs!=null)parts.view=ms(stats.viewMs);
+    if(stats.modelMs!=null)parts.model=ms(stats.modelMs);
+    record(due,p.end-p.pause,parts);
+  }
+
+  // Live does not expose its internal recognition or generation boundaries.
+  // Corroborate mic activity with an input transcript, even with captions off.
+  function liveMeter(stream,speaker){
+    const mic=window.AstraLevel(ctx,stream);
+    let output,remote,micHits=0,lastMic=-Infinity,heard=-Infinity,lastTick=now(),loud=false;
+    function clear(){lastMic=heard=-Infinity;micHits=0;}
+    function waiting(){
+      return Number.isFinite(lastMic)&&Math.abs(heard-lastMic)<4000&&now()-lastMic<30000;
+    }
+    function answer(at){
+      if(waiting()&&at>=lastMic)record(at,lastMic);
+      clear();
+    }
+    const timer=setInterval(()=>{
+      const t=now();
+      if(t-lastTick>250)clear();
+      lastTick=t;
+      if(remote!==speaker.srcObject){
+        output?.close();remote=speaker.srcObject;output=window.AstraLevel(ctx,remote);
+        loud=false;
+      }
+      const talking=!speaker.paused&&!speaker.muted&&output?.audible();
+      micHits=mic?.audible()?micHits+1:0;
+      if(micHits>=2)lastMic=t;
+      if(talking&&!loud)answer(t);
+      loud=!!talking;
+    },32);
+    return {answer,waiting,clear,heard(){heard=now();},close(){clearInterval(timer);mic?.close();output?.close();}};
+  }
+  function begin(audio,isLocal,stream,speaker){
+    enabled=true;local=isLocal;ctx=audio;callStart=now();
+    if(!local)watch=liveMeter(stream,speaker);
+    clock.disabled=false;clock.setAttribute('aria-haspopup','dialog');
+    clock.title='查看性能计时';
+    badge.hidden=false;badge.textContent='性能计时';
+    el('timingNote').textContent=(local?
+      '从最后一段语音结束算到首个有声片段预计播放。模型计完整请求，流式配音计首包，整句配音计合成完成。调度与准备含记忆检索等，传输与排队为两端差值。':
+      'GPT-Live 只估算说完到出声的总延迟。结合转写和音量判断，抢话、噪声或后台限速可能造成漏计或误差。')+
+      ' 仅在本页保留计时数据，关闭后清空。';
+    summary();
+  }
+  function finish(){
+    if(!enabled)return;
+    cancel();enabled=false;watch?.close();watch=ctx=null;packets.clear();
+    el('timingReport').hidden=false;
+    summary();
+  }
+  clock.onclick=el('timingReport').onclick=()=>sheet.showModal();
+  el('timingClose').onclick=()=>sheet.close();
+  el('timingSave').onclick=save;
+  return {begin,finish,boundary,arrived,scheduled,cancel,get enabled(){return enabled;},
+    transcript(){watch?.heard();},aside(){watch?.clear();},
+    converted(start){if(watch?.waiting())watch.answer(playback(start));}};
+})();

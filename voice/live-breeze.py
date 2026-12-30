@@ -18,6 +18,13 @@ WHALE_DIRECTION = (
     '保持参考音里说话人的音色和自然音高，像坐在身边和熟人聊天一样，轻快亲昵，带一点笑意。'
     '咬字清晰，气息平稳，语速适中，语调起伏柔和。'
 )
+WHALE_TONES = {'quiet': '轻声', 'warm': '亲切', 'tease': '调皮', 'bright': '惊喜', 'soft': '安慰'}
+
+
+def whale_direction(tone):
+    # Never concatenate model output with either the instruction or the words.
+    # The fixed greeting and missing/invalid cues retain the original D preset.
+    return WHALE_TONES.get(tone, WHALE_DIRECTION) if isinstance(tone, str) else WHALE_DIRECTION
 
 
 FADE = 120  # 5 ms at 24 kHz
@@ -103,8 +110,9 @@ def start():
     guidance = 4.0 if directed else 1.0
     if os.environ.pop('ASTRA_TTS_LANGUAGE', '') != 'zh':
         raise ValueError('language')
-    first = sys.stdin.buffer.readline(8192)
-    transcript = json.loads(first).get('refText')
+    first = json.loads(sys.stdin.buffer.readline(8192))
+    transcript = first.get('refText')
+    dynamic_tone = directed and first.get('emotion') is True
     if not isinstance(transcript, str) or not transcript.strip() or len(transcript) > 1000:
         raise ValueError('transcript')
     home = Path(os.environ.pop('ASTRA_BREEZE_HOME')).resolve()
@@ -157,14 +165,14 @@ def start():
         templates.encode_prompt_audio = lru_cache(maxsize=1)(templates.encode_prompt_audio)
 
     @torch.inference_mode()
-    def synth(text, wave_only=False, *, emit=None, cancelled=None):
+    def synth(text, wave_only=False, *, tone=None, emit=None, cancelled=None):
         if (not isinstance(text, str) or not 1 <= len(text) <= 110 or
                 re.search(r'[\x00-\x1f<>\\\[\]]|https?:', text, re.I) or not re.search(r'\w', text)):
             raise ValueError('text')
         words = re.sub(r'(?<![a-zA-Z])Astra(?![a-zA-Z])', '阿斯特拉', text, flags=re.I)
         request = dict(id='local', speaker='S0', text=words, ref_audio_path=str(reference), ref_text=transcript)
         if directed:
-            request['instruction'] = WHALE_DIRECTION
+            request['instruction'] = whale_direction(tone if dynamic_tone else None)
         seed = 827
         set_all_seeds(seed)
         inputs = templates.prepare_inputs(tokenizer, codec, model, [request], template,
@@ -191,4 +199,4 @@ def start():
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import tts_runtime
-    tts_runtime.run_worker(start, HELLO, streaming=True)
+    tts_runtime.run_worker(start, HELLO, streaming=True, tones=True)

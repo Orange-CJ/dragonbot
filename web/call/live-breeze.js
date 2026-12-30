@@ -2,7 +2,7 @@
 
 // One local utterance. The speaker, recorder and avatar all observe the same
 // bus, including when a recording begins halfway through a sentence.
-window.AstraBreeze=function({ctx,decode,targetMs,canStart,started,finished,paused,failed}){
+window.AstraBreeze=function({ctx,decode,targetMs,canStart,started,finished,paused,failed,scheduled}){
   const rate=24000,bus=ctx.createGain(),nodes=new Set(),waiting=[];
   const first=performance.now();
   let offset=0,total=0,queued=0,next=0,done=false,closed=false,drained=false;
@@ -67,6 +67,7 @@ window.AstraBreeze=function({ctx,decode,targetMs,canStart,started,finished,pause
     };
     node.start(start);nodes.add(node);next=start+buf.duration;refilling=false;
     if(opening){startedAt=performance.now();started();}
+    scheduled?.(start,buf);
   }
   function change(){
     if(closed||drained)return;

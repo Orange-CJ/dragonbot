@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {contextPolicy,deepseekEndpoint,deepseekWindow,flash,installCompanion,officialEndpoint,parseCompanion} from '../../src/companion.mjs';
-import {configureProvider,createProvider,forCall,listModels,request} from '../../src/chat/provider.mjs';
+import {configureProvider,createProvider,forCall,listModels,measureVoiceRequests,request} from '../../src/chat/provider.mjs';
 import {answer,liveCaption} from '../../src/chat/model.mjs';
 import {captionMenu} from '../../src/calls/call-options.mjs';
 import {describeFrame} from '../../src/subscription/text.mjs';
@@ -69,6 +69,50 @@ test('all 64 text combinations isolate credentials, speech, auxiliary tasks and 
       run('describe_frame',aux,'aux','low'),run('live_caption',aux,'aux','low'),run('chat_reply',chat,'chat','high')
     ]);
   }
+});
+
+test('voice timing counts only full reply requests across all local recognition routes',async t=>{
+  const provider=offlineProvider(t);
+  for(const source of sourceNames){
+    const send=provider(fixture('api',source,'api'));
+    const stats={};
+    const result=await measureVoiceRequests(stats,forCall(async()=>{
+      await Promise.all(['describe_frame','avatar_reaction','live_caption','chat_reply'].map(job=>send(credentials.api,body(job))));
+      assert.deepEqual(stats,{});
+      return send(credentials.api,body('astra_phone_reply'));
+    }));
+    assert.equal(read(result).source,source);
+    assert.deepEqual(Object.keys(stats),['modelMs']);
+    assert(Number.isFinite(stats.modelMs)&&stats.modelMs>=0);
+  }
+});
+
+test('voice timing isolates concurrent calls, includes retries and excludes counts and gaps',async t=>{
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  const pending=Promise.withResolvers();
+  const send=createProvider(fixture('api','api','api'),'',async(url,{body:payload})=>{
+    if(url.endsWith('/input_tokens')){now+=41;return Response.json({input_tokens:8});}
+    const line=JSON.parse(payload).input.at(-1).content;
+    if(line==='等待')await pending.promise;
+    if(line==='重试'){now+=7;throw Error('offline');}
+    return {ok:true,json:async()=>{now+=12;return line;}};
+  });
+  const ask=(line,options)=>send(credentials.api,{...body('astra_phone_reply'),input:[{role:'user',content:line}]},options);
+  const first={},second={};
+  const waiting=measureVoiceRequests(first,()=>ask('等待'));
+  await measureVoiceRequests(second,async()=>{
+    await ask('预估',{count:true});
+    assert.deepEqual(second,{});
+    await assert.rejects(ask('重试'),/offline/);
+    now+=23;
+    assert.equal(await ask('好啦'),'好啦');
+  });
+  pending.resolve();
+  assert.equal(await waiting,'等待');
+  await ask('关闭后');
+  assert.deepEqual(first,{modelMs:95});
+  assert.deepEqual(second,{modelMs:19});
 });
 
 test('concurrent translators override the call scope only for captions on an all-subscription profile',async t=>{

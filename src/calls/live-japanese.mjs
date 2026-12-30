@@ -16,6 +16,15 @@ const finalMark=/[。！？!?]|[.](?=\s|$)/u;
 const tone=s=>/[!！]/.test(s)?'bright':/ふふ|でしょ|だぞ|じゃん/.test(s)?'tease':
   /大丈夫|おやすみ|安心/.test(s)?'soft':'warm';
 
+// Direct Live can start a clause before a matching expression arrives.
+// Use a local reading of that clause only, without holding up the audio.
+function mandarinTone(line){
+  if(/别怕|别担心|没关系|辛苦了|抱抱|陪着你/.test(line))return 'soft';
+  if(/晚安|好梦|嘘|小声|轻一点|睡吧/.test(line))return 'quiet';
+  if(/嘿嘿|嘻嘻|哼哼|才没有|我可没|逗你的|骗你的/.test(line))return 'tease';
+  return /[!！]|太好啦|哇塞/.test(line)?'bright':'warm';
+}
+
 // Reuse the already requested Live2D decisions for this phrase. The audio
 // worker only receives one of its established styles, never a rule name,
 // visual cue, or arbitrary string from a model.
@@ -81,7 +90,8 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
   const maxSegments=sessionBudget(250,duration);
   if(!['ja','zh'].includes(language))throw new Error('unsupported language');
   const chinese=language==='zh';
-  const delivery=reactions&&!chinese&&voice.model==='irodori'?phraseDelivery():null;
+  const whale=chinese&&voice.model==='breeze'&&voice.dynamicTone===true;
+  const delivery=reactions&&(whale||!chinese&&voice.model==='irodori')?phraseDelivery():null;
   const captions=chinese?null:createCaptionContext();
   let captionTurn,observer,assessed=false;
   const feed=voiceFeed(waitMs),seen=new Set(),history=[],queue=[],gate=speechGate(language);
@@ -241,23 +251,31 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
       ...(job.aux===false?{aux:false}:{}),
       ...(job.cues.length?{cues:job.cues}:{})};
   }
+  function deliveryTone(job){
+    // Never wait for Decisions. Reuse only events already received for
+    // the words in this clip, even when rendering ahead of playback.
+    const choice=delivery?.select(job.toneIds);
+    if(choice){job.tone=choice.style;job.toneCue=choice.id;}
+    return job.tone??(whale?mandarinTone(job.line):tone(job.line));
+  }
   async function render(job){
     const {raw,signal}=job;
     if(chinese){
       // The spoken line is already its own caption. Never request a translation
       // or use the native Live audio as a second speaker.
       job.zh=job.line=mandarinLine(raw);
+      const style=deliveryTone(job);
       if(streaming){
         // Skipping one clip must not cancel the rest of this epoch.
         job.cancel=new AbortController();
         const active=AbortSignal.any([signal,job.cancel.signal]);
-        return streamPcm(voice,job.line,tone(job.line),active,header(job),clip=>{
+        return streamPcm(voice,job.line,style,active,header(job),clip=>{
           job.clip=clip;
           if(job.sent)feed.publish(clip);
           else if(queue[0]===job)pump();
         });
       }
-      const clip=await voice.speak(job.line,tone(job.line),signal);
+      const clip=await voice.speak(job.line,style,signal);
       if(!signal.aborted)job.clip=clip;
       return;
     }
@@ -284,11 +302,7 @@ export function liveConversation({voice,signal,translate,language='ja',streaming
     const line=needJapanese?job.line:raw;
     if(!line){job.failed??='translation';return;}
     job.line=line;
-    // Never hold up speech for Decisions. A sentence queued behind another
-    // clip can use decisions that arrived while the worker was occupied.
-    const choice=delivery?.select(job.toneIds);
-    if(choice){job.tone=choice.style;job.toneCue=choice.id;}
-    const clip=await voice.speak(line,job.tone??tone(line),signal);
+    const clip=await voice.speak(line,deliveryTone(job),signal);
     if(signal.aborted)return;
     // A slow subtitle should never hold up the voice indefinitely.
     if(!job.zh&&captionGrace>0)await Promise.race([translated,wait(captionGrace)]);

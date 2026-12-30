@@ -1020,6 +1020,7 @@ export function createDialogue({owner,setOwner,send,bili,voiceFactory,allowDeepC
     if(qqVoiceOn()&&voiceReady()&&!voice?.busy&&!text.startsWith('/')&&!sensitive(text)&&!web.direct){
       ctx.qqVoice=true;
       ctx.qqVoiceLanguage=voiceLanguage();
+      if(ctx.qqVoiceLanguage==='zh'&&voiceReplies.dynamicTone)ctx.qqVoiceTone=true;
     }
     ctx.multiReply=multiEnabled(data)&&!ctx.qqVoice;
     ctx.web=web;

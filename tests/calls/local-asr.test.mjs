@@ -7,6 +7,7 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {createCalls} from '../../src/calls/live.mjs';
 import {asrAvailable,asrFiles,asrManifest,localSession,maxPcm,qwenAsr,qwenAsrFiles,senseAsr,startAsr} from '../../src/calls/local-asr.mjs';
 import {speechSamples} from '../../src/calls/local-asr-gate.mjs';
+import {callTranscript} from '../../src/calls/local-asr-runtime.mjs';
 import {parseCompanion,installCompanion} from '../../src/companion.mjs';
 import {createDialogue} from '../../src/chat/dialogue.mjs';
 import {answer} from '../../src/chat/model.mjs';
@@ -31,6 +32,28 @@ test('local ASR is explicit, separate from API chat and never inferred from an o
   assert.throws(()=>createCalls({localAsr:true}));
   assert(!asrAvailable('no-test-asr-model'));
   assert.throws(()=>startAsr({dir:'no-test-asr-model'}),/unavailable/);
+});
+
+test('SenseVoice call vocabulary fixes direct greetings without rewriting ordinary mentions or Qwen',()=>{
+  for(const [heard,expected] of [
+    ['嗯，大飞鱼。','嗯，大肥鱼。'],
+    ['大飞宇，今天吃什么？','大肥鱼，今天吃什么？'],
+    ['龙粮，陪我打会儿游戏。','龙娘，陪我打会儿游戏。'],
+    ['大飞鱼帮我看一下。','大肥鱼帮我看一下。'],
+    ['你好，大贼鱼。','你好，大肥鱼。'],
+    ['嘿，龙粮，你在吗？','嘿，龙娘，你在吗？'],
+    ['龙鸟。','龙娘。'],
+    ['龙良早安！大非鱼醒醒。','龙娘早安！大肥鱼醒醒。']
+  ]){
+    const raw=' <|zh|><|NEUTRAL|><|Speech|>'+heard+' ';
+    assert.equal(callTranscript(senseAsr,raw),expected);
+    assert.equal(callTranscript(qwenAsr,raw),heard);
+    assert.equal(callTranscript(senseAsr,expected),expected);
+  }
+  for(const line of ['我刚刚看到一条大飞鱼。','大飞鱼能飞多远？','我说的是大肥鱼，它听成了大飞鱼。',
+    '中华龙鸟。','龙年快乐！','今年是龙年。','你好，大肥龙。','大肥鱼和龙娘。','']){
+    assert.equal(callTranscript(senseAsr,line),line);
+  }
 });
 
 test('local decoders share the detector but require only their own verified model files',()=>{
@@ -114,7 +137,7 @@ test('the audio worklet ignores silence and clicks, discards a muted partial wor
 
 // Test the page's enable/disable path as well as the processor running in
 // its own realm. The fallback is used by some embedded mobile browsers.
-async function browserMic(worklet,asrPauseMs){
+async function browserMic(worklet,asrPauseMs,boundary){
   const window={},packets=[];
   const channel={connect(){},disconnect(){}};
   let push;
@@ -127,7 +150,7 @@ async function browserMic(worklet,asrPauseMs){
   if(worklet){
     let Processor;
     ctx.audioWorklet={async addModule(){
-      runInNewContext(micScript,{sampleRate:ctx.sampleRate,AudioWorkletProcessor:class{port={};},
+      runInNewContext(micScript,{sampleRate:ctx.sampleRate,currentTime:1,AudioWorkletProcessor:class{port={};},
         registerProcessor(name,ctor){Processor=ctor;}});
     }};
     window.AudioWorkletNode=class{
@@ -140,10 +163,10 @@ async function browserMic(worklet,asrPauseMs){
       connect(){} disconnect(){}
     };
   }
-  runInNewContext(micScript,{window,AudioWorkletNode:window.AudioWorkletNode,AbortController});
+  runInNewContext(micScript,{window,AudioWorkletNode:window.AudioWorkletNode,AbortController,performance});
   const mic=await window.AstraLocalMic(ctx,{},(pcm,entry)=>{
     packets.push({...entry,bytes:pcm.byteLength});
-  },reason=>assert.fail(reason),asrPauseMs);
+  },reason=>assert.fail(reason),asrPauseMs,boundary);
   mic.enable(true);
   const feed=(frames,volume=0)=>push(new Float32Array(frames*320).fill(volume));
   return {mic,packets,feed};
@@ -172,12 +195,14 @@ for(const worklet of [true,false]){
 }
 
 test('a pause straddling a 14-second packet boundary is counted once and closes the same phrase',async()=>{
-  const {mic,packets,feed}=await browserMic(true,800);
+  const ends=[];
+  const {mic,packets,feed}=await browserMic(true,800,(seq,ms)=>ends.push([seq,ms]));
   feed(680,.12);feed(39);await wait(0);
   assert.equal(packets.length,1);
   assert(packets[0].more);
   feed(1);await wait(0);
   assert.deepEqual(packets.map(x=>[x.phrase,x.more]),[[1,true],[1,false]]);
+  assert.deepEqual(ends,[[2,800]]);
   assert(packets.every(x=>x.bytes>=3200&&x.bytes<=maxPcm));
   mic.close();
 });
@@ -249,6 +274,28 @@ async function fixture(t,overrides={}){
   };
   return {post,json,instance,auth,request,inputs,asked,commits,workers,words,start,seal,packet,hear,next,play,ack,reaction};
 }
+
+test('timing follows the temporary switch and returns only durations on the encrypted reply',async t=>{
+  for(const enabled of [true,false]){
+    const f=await fixture(t,{callTuning:()=>({callTiming:!enabled,topicsEnabled:false})});
+    assert.equal(!!(await f.json('check',f.auth)).callTiming,!enabled);
+    if(enabled)f.request.callTiming=true;
+    await f.start(!enabled);
+    assert.equal((await f.play()).timing,undefined);
+    f.words.push('大肥鱼，','去海边吗？');
+    await f.hear(1,1,true);await f.hear(2,1);
+    const {timing}=await f.play();
+    if(enabled){
+      assert.deepEqual(Object.keys(timing).sort(),['asrMs','hostMs','seq','ttsMs']);
+      assert.equal(timing.seq,2);
+      assert.ok(timing.hostMs>=timing.asrMs+timing.ttsMs);
+    }else assert.equal(timing,undefined);
+    assert.doesNotMatch(JSON.stringify(f.asked),/asrMs|hostMs|ttsMs|timing/);
+    f.instance.stop('ended',false);
+    assert.doesNotMatch(JSON.stringify(f.commits),/asrMs|hostMs|ttsMs|timing/);
+    assert.equal(f.commits.length,enabled?0:1);
+  }
+});
 
 test('all local ASR providers use the separate encrypted auxiliary channel. No rules enter speech, phone or memory',async t=>{
   for(const mode of ['full','reduced','hidden','disabled','zero','custom','api','subscription']){

@@ -152,6 +152,7 @@ const sceneDetector=window.AstraScene?.();
 const topics=window.AstraTopics({
   ready:canChat,makeId:()=>newControl(),
   async offer(id,{scene,unanswered}){
+    window.AstraTiming?.aside();
     const audioOnly=!livePicture();
     if(scene&&audioOnly)return false;
     if(localAsr){
@@ -631,6 +632,7 @@ async function subscriptionView(version,on,screen,{activeMs=2500,idleMs=6000}={}
 }
 
 function stopReply(){
+  window.AstraTiming?.cancel();
   actor?.phase('stop');
   if(breeze){
     lastBreeze=playingId;breeze.close();breeze=null;localAudio=null;
@@ -709,6 +711,7 @@ async function speakLocal(m){
       void action({action:'played',id:m.id});
     };
     node.start();liveCue=null;topics.speaking();subtitles.phrase(m.id,m.zh);voiceStatus('正在说话');
+    window.AstraTiming?.scheduled(m,ctx.currentTime,decoded);
     actor?.speak(m);
     const began=action({action:'began',id:m.id});
     if(wholeBreeze){
@@ -752,6 +755,7 @@ function receiveBreeze(m,own){
   try{
     breeze=window.AstraBreeze({
       ctx,decode:bytes64,targetMs:breezeBuffer,canStart,failed:skip,
+      scheduled:window.AstraTiming?.enabled?(start,buffer)=>window.AstraTiming.scheduled(m,start,buffer):null,
       paused(blocked){
         show('play',blocked);
         voiceStatus(blocked?'点一下打开声音':began?'正在说话':'');
@@ -778,6 +782,7 @@ function receiveBreeze(m,own){
   }catch{skip();}
 }
 function handleLocal(m,own){
+  if(m.timing)window.AstraTiming?.arrived(m.timing.seq);
   if(m.type==='pcm'){topicBusy=false;receiveBreeze(m,own);return;}
   if((breeze||wholeBreeze)&&m.type!=='subtitle'&&m.type!=='listening')stopReply();
   if(!m.topic)actor?.phase(m.type);
@@ -981,6 +986,7 @@ function notifyStop(){
   fetch('/api/end',{method:'POST',headers:{'Content-Type':'application/json'},body,keepalive:true}).catch(()=>{});
 }
 function release(){
+  window.AstraTiming?.finish();
   leaveFullscreen();
   pendingRecording='off';
   const recording=recorder?.end();
@@ -1167,8 +1173,9 @@ async function connectConverter(own,keys,result){
   const relay=vcStream=window.AstraVoiceStream({ctx,key,control,desktop,
     onSource:(original,busy)=>{if(own===serial&&relay===vcStream)updateOutput(original,busy);},
     subtitle:(text,id,revision)=>{if(own===serial&&relay===vcStream)subtitles.phrase(id,text,revision);},
-    activity:talking=>{
+    activity:(talking,start)=>{
       if(own!==serial||relay!==vcStream)return;
+      if(talking)window.AstraTiming?.converted(start);
       playingId=talking?'vc':'';
       if(talking){liveCue=null;topics.speaking();}else topics.finished();
       voiceStatus(talking?'正在说话':'');
@@ -1221,6 +1228,7 @@ async function startConversion(){
 }
 function activateCall(){
   if(mode()!=='dialing')return;
+  if($('callTiming').checked)window.AstraTiming?.begin(ctx,localAsr,localStream,speaker);
   micBridge?.enable(!muted);
   clearTimeout(timeout);
   started=beat=Date.now();
@@ -1252,6 +1260,7 @@ function onEvent({data}){
   if(e.type==='error')rejectLivePrompt(events,e);
   // Subtitles are optional. Topic timing must keep working with them hidden.
   if(typeof e.delta==='string'&&e.delta.trim()){
+    if(e.type==='session.input_transcript.delta'&&!muted&&/[\p{L}\p{N}]/u.test(e.delta))window.AstraTiming?.transcript();
     if(e.type==='session.input_transcript.delta'&&mode()==='active'&&!muted&&topics.hear(e))syncTopics();
     if(e.type==='session.output_transcript.delta'){
       if(!hybrid)topics.speaking();
@@ -1297,7 +1306,7 @@ async function attachMicrophone(own,stream){
     if(own!==serial)return;
     if(reason==='asr'||reason==='audio')return finish('本地识别中断','请在电脑上检查识别组件后再拨打。');
     if(valid())voiceStatus('语音片段没能送达，请再说一次');
-  },asrPauseMs);
+  },asrPauseMs,$('callTiming').checked?window.AstraTiming?.boundary:undefined);
   if(own!==serial)bridge.close();else micBridge=bridge;
 }
 async function dial(fromWake=false){
@@ -1389,6 +1398,7 @@ async function dial(fromWake=false){
     statusLine('正在接通…');
     control=newControl();
     const request={sdp,token,control,mode:selection,pub,remember:$('remember').checked};
+    if(localAsr&&window.AstraTiming&&$('callTiming').checked)request.callTiming=true;
     if(selection==='zh'&&window.AstraBreeze)request.breezeStreaming=true;
     if(localAsr)request.localAsr=true;
     if(actor?.visible)request.avatarMode=reduced?'reduced':'full';
@@ -1533,6 +1543,10 @@ async function init(){
     const result=await post('check',{token});
     subscription=result.subscription===true;
     localAsr=result.localAsr===true;
+    if(window.AstraTiming){
+      $('callTiming').checked=result.callTiming===true;
+      show('timingPreference',true);
+    }
     asrPauseMs=localAsr?result.asrPauseMs:undefined;
     sightTiming=subscription||localAsr?result.sightTiming:undefined;
     labelCompanion(result.companionName);

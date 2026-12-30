@@ -40,11 +40,15 @@ const shape=m=>({sound:m.sound,fmt:m.fmt,duration:m.duration,accelerated:m.accel
 
 // Each process owns one engine and one reference. No HTTP server, dynamic paths or
 // persistent audio files. One running inference and at most one pending job.
-export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaultVoice(language),waveGreeting=false}={}){
+export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaultVoice(language),waveGreeting=false,
+  breezeEmotion=voicePaths.breezeEmotion}={}){
   const reference=referenceFor(voiceId);
   const route=speechRoute(reference,language);
   if(!route||signal?.aborted)throw new Error('voice missing');
   const {model,home,entry,exe}=route;
+  // Only the shipped recording has voice directions tuned for it. A local
+  // reference with the same display name or id still gets plain cloning.
+  const dynamicTone=breezeEmotion===true&&model==='breeze'&&reference.bundled===true&&reference.id==='whale';
   const child=spawn(exe,['-I','-B','-X','utf8','-u',entry,ROOT,...(accelerated===true?['--accelerated']:[])],{cwd:home,windowsHide:true,
     env:{...workerEnv(reference),ASTRA_TTS_LANGUAGE:language,...(model==='breeze'?{ASTRA_BREEZE_HOME:home}:{}),
       ...(waveGreeting?{ASTRA_WAVE_GREETING:'1'}:{})},stdio:['pipe','pipe','ignore']});
@@ -109,7 +113,7 @@ export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaul
   });
   // Only the private child pipe carries the reference transcript. It is
   // neither a process argument nor a turn to be spoken.
-  if(model==='breeze')child.stdin.write(JSON.stringify({refText:reference.refText})+'\n');
+  if(model==='breeze')child.stdin.write(JSON.stringify({refText:reference.refText,emotion:dynamicTone})+'\n');
   limit=setTimeout(expired,75000);limit.unref();
   signal?.addEventListener('abort',close,{once:true});
   function request(text,tone,signal,onChunk){
@@ -140,7 +144,7 @@ export function openSpeech({signal,accelerated=true,language='ja',voiceId=defaul
     if(typeof onChunk!=='function')return Promise.reject(new Error('missing audio callback'));
     return request(text,tone,signal,onChunk);
   }
-  return {model,ready,close,get closed(){return closed;},
+  return {model,ready,close,dynamicTone,get closed(){return closed;},
     get stream(){return streaming?stream:undefined;},
     speak(text,tone,signal){return request(text,tone,signal);}
   };

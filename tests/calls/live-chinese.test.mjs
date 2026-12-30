@@ -79,9 +79,9 @@ test('Mandarin starts with a full clause, pre-renders the next and remembers onl
 });
 
 // Hold the tail until the test explicitly completes the worker request.
-function streamingCall(t,direct=true,extra={}){
+function streamingCall(t,direct=true,extra={},dynamicTone=false){
   const jobs=[];
-  const voice={model:'breeze',ready:Promise.resolve(audio),close(){},
+  const voice={model:'breeze',dynamicTone,ready:Promise.resolve(audio),close(){},
     stream(line,tone,signal,push){
       const job={line,tone,signal,push,...Promise.withResolvers()};
       jobs.push(job);
@@ -93,6 +93,46 @@ function streamingCall(t,direct=true,extra={}){
   state.c.start();
   return {...state,jobs};
 }
+
+test('Breeze uses only a timely matching Live expression for Mandarin PCM, without changing what is remembered',async t=>{
+  const {c,jobs,read}=streamingCall(t,true,{reactions:true},true);
+  const choose=(n,expression)=>{
+    const answers=Object.entries({expression,intensity:'medium',gesture:'none'})
+      .map(([name,choice])=>({type:'choice',name,choice}));
+    c.decision({type:'decision.event',source_event_id:'e'+n,source_event_type:'session.output_transcript.delta',
+      event:{type:'decision.completed',decision:{answers}}},
+      {expression:['amused','surprised','concerned'],gesture:['none']});
+  };
+  c.listen(fragment(1,'今天怎么啦？'));
+  c.output(fragment(2,'今天'));
+  choose(2,'amused');
+  c.output(fragment(3,'想吃两碗饭！'));
+  const one=await read('pcm');
+  assert.equal(one.toneCue,'e2');assert.equal(one.tone,'tease');
+  assert.equal(one.zh,'今天想吃两碗饭！');
+  assert.equal(jobs[0].tone,'tease');assert.equal(jobs[0].line,one.zh);
+  choose(3,'concerned');
+  c.output(fragment(4,'你呢？'));
+  jobs[0].resolve({duration:250});await tick();ack(c,one);
+  const two=await read('pcm');
+  assert.equal(jobs[1].tone,'warm');assert.equal(two.toneCue,undefined);
+  jobs[1].resolve({duration:250});await tick();ack(c,two);
+  assert.deepEqual(c.resume(),[{user:'今天怎么啦？',assistant:'今天想吃两碗饭！你呢？'}]);
+  assert.equal(streamingCall(t,true,{reactions:true}).c.decision,undefined);
+});
+
+test('direct Mandarin can choose an immediate local tone in whole-clip calls without reactions or memory',async t=>{
+  const got=[];
+  const {c,read}=local(t,{remember:false,voice:{model:'breeze',dynamicTone:true,close(){},
+    async speak(line,tone){got.push([line,tone]);return audio;}}});
+  c.start();assert.equal(c.decision,undefined);
+  for(const [n,[line,tone]] of [['晚安啦。','quiet'],['回来了呀。','warm'],['才没有呢！','tease'],
+    ['好耶！','bright'],['辛苦了。','soft']].entries()){
+    c.output(fragment(n+1,line));const packet=await read();
+    assert.equal(packet.zh,line);assert.deepEqual(got[n],[line,tone]);ack(c,packet);
+  }
+  assert.deepEqual(c.resume(),[]);
+});
 
 test('Mandarin PCM plays a prefix, prefetches one clip and commits each finished sentence once',async t=>{
   const {c,jobs}=streamingCall(t);
@@ -189,6 +229,7 @@ test('failed PCM cannot claim a complete reply, including in ordinary Chinese an
     c.listen(fragment(1,'什么颜色？'));
     const m=await read('pcm');
     assert.equal(m.tone,'tease');
+    assert.equal(jobs[0].tone,'tease');
     assert.ok(!c.control({action:'played',id:m.id}));
     jobs[0].resolve({duration:250});await tick();
     assert.ok(!c.control({action:'played',id:m.id}));

@@ -239,6 +239,8 @@ try{
     if($phone.asrModel -ne 'sensevoice' -or $script:slots[$third.id].menu.engines.qwenAsr -ne $false){throw 'default ASR menu'}
     if($phone.asrPauseMs -ne 600 -or $phone.senseLanguage -ne 'zh' -or
         $script:slots[$third.id].menu.ranges.asrPauseMs.unit -ne '毫秒'){throw 'ASR defaults'}
+    if($phone.callTiming -ne $false){throw 'timing should be opt-in'}
+    Send-FixtureRequest @{type='preference';name='callTiming';value=$true}
     Send-FixtureRequest @{type='preference';name='asrPauseMs';value=420}
     Send-FixtureRequest @{type='preference';name='senseLanguage';value='auto'}
     Send-FixtureRequest @{type='preference';name='asrModel';value='qwen3-asr-0.6b-int8'}
@@ -248,6 +250,7 @@ try{
     if($script:slots.astra.report.sightActive -ne 2.5 -or $script:slots.astra.report.sightIdle -ne 6){throw 'shared sight preferences'}
     if($script:slots[$third.id].report.asrModel -ne 'qwen3-asr-0.6b-int8' -or $script:slots.astra.report.asrModel -ne 'sensevoice'){throw 'ASR not isolated'}
     if($script:slots.astra.report.asrPauseMs -ne 600 -or $script:slots.astra.report.senseLanguage -ne 'zh'){throw 'shared ASR options'}
+    if(!$script:slots[$third.id].report.callTiming -or $script:slots.astra.report.callTiming -ne $false){throw 'shared timing preference'}
     Stop-CompanionWorker $third.id
     $third.chatSource='subscription'
     $third.subscriptionChatModel='fixture-chat'
@@ -264,6 +267,7 @@ try{
     if($isolated.report.sightActive -ne 1.2 -or $isolated.report.sightIdle -ne 25.7){throw 'lost sight preferences on restart'}
     if($isolated.report.asrModel -ne 'qwen3-asr-0.6b-int8'){throw 'lost ASR preference on restart'}
     if($isolated.report.asrPauseMs -ne 420 -or $isolated.report.senseLanguage -ne 'auto'){throw 'lost ASR options on restart'}
+    if(!$isolated.report.callTiming){throw 'lost timing preference on restart'}
     if($isolated.report.contextWindow -ne 272000 -or $isolated.report.contextTrigger -ne 223040){throw 'automatic subscription window'}
     if(!$isolated.report.callAvailable -or $isolated.report.webMode -ne 'off' -or
        $isolated.report.qqState -ne 'unbound' -or $isolated.report.chatModel -ne 'ChatGPT 订阅 · fixture-chat' -or
