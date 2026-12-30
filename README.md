@@ -12,7 +12,7 @@
 
 **声音形象** [语音条](#让她发-qq-语音) · [配音](#选择通话声音) · [变声](#调整-rvc-变声) · [Live2D](#换上-live2d-形象) · [桌宠和语音唤醒](#桌宠和语音唤醒)
 
-**日常管理** [用量](#后台运行和查看用量) · [隐私](#数据存在哪里) · [更新与排错](#更新和常见问题) · [指令表](docs/使用说明.md#私聊指令) · [Credits](#credits)
+**日常管理** [用量](#后台运行和查看用量) · [隐私](#数据存在哪里) · [更新与排错](#更新和常见问题) · [指令表](docs/使用说明.md#私聊指令) · [许可](#许可与使用范围) · [Credits](#credits)
 
 ## 第一次启动
 
@@ -428,6 +428,12 @@ GPT-Live API 直接传视频，GPT-Live 订阅和本地识别只在开镜头或�
 
 [完整使用说明](docs/使用说明.md) · [QQ 指令速查](docs/使用说明.md#私聊指令) · [可选组件安装](docs/可选组件.md) · [开发和测试](docs/开发指南.md) · [回到顶部](#dragonbot)
 
+## 许可与使用范围
+
+DragonBot 已确认授权的自研代码、银龙和大肥鱼的两条内置参考音、项目图标及三张界面截图采用 [MIT 许可证](LICENSE)。这些内容可以单独复用、修改、分发或用于商业项目。复制或分发全部或实质性部分时，请保留原版权和许可声明。具体文件见 [MIT 授权范围](docs/THIRD_PARTY_NOTICES.md#mit-授权范围)。
+
+角色美术、模型和第三方组件仍按各自许可使用。发布整包前，请查看[独立许可与第三方声明](docs/THIRD_PARTY_NOTICES.md)。
+
 ## Credits
 
 Astra 能在通话里转头、眨眼、跟着对话变换表情，还能用中文或日语陪你聊天，离不开这些创作者和项目。
@@ -441,6 +447,6 @@ Astra 能在通话里转头、眨眼、跟着对话变换表情，还能用中�
 
 - **[DeepSeek 娘 · 蓝鲸女仆](https://github.com/Sonata1015/aigirls-live2d-cnmodels/tree/56cfa05797a4a439d534031e1a4fbc7a56d37493/characters/deepseek)**　「溟月」原案 [上善无形](https://space.bilibili.com/4456176)，女仆造型 [ZipZipPipe](https://space.bilibili.com/4168597)，模型制作 [Sonata1015](https://github.com/Sonata1015)。DragonBot 在本机打包贴图和绑定，适配表情、口型和摇尾巴，保留原画。非官方同人，美术及其改编采用 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) 许可，分享时请注明来源和改动，仅限非商业用途，衍生美术须按相同许可共享。[角色使用说明](https://github.com/Sonata1015/aigirls-live2d-cnmodels/blob/56cfa05797a4a439d534031e1a4fbc7a56d37493/characters/deepseek/LICENSE.md)
 
-源码和 Windows 压缩包都不附带角色模型和 Studio 引擎。默认安装会从上游下载两款形象和所需引擎，本地配音和 Qwen3-ASR 权重仅在选中后下载。
+源码包不附带角色模型和 Studio 引擎，安装时按需下载。绿色版已包含这些资源，分发前请核对[随包许可](docs/THIRD_PARTY_NOTICES.md#在哪里查看随包许可)。
 
 [银龙形象](docs/可选组件.md#银龙通话形象) · [蓝鲸女仆](docs/可选组件.md#大肥鱼通话形象) · [中日语音安装指南](docs/可选组件.md#中文和日语合成)

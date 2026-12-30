@@ -44,8 +44,10 @@ def intro(full):
   若解压工具报路径过长，请将 ZIP 放在磁盘根目录附近，在该目录打开 PowerShell 执行
   tar.exe -xf .\\DragonBot-Win64-Portable{'' if full else '-Lite'}.zip
 
-  使用说明见 app\\docs\\使用说明.md。包内资源各有许可，供个人非商业体验。
-  分享时保留 app\\NOTICE.txt、app\\licenses 和各组件附带的许可及署名。
+  使用说明见 app\\docs\\使用说明.md。绿色版内置的角色美术仅限非商业使用，整包供个人非商业体验。
+  自研代码、两条内置参考音、项目图标和三张界面截图的 MIT 许可见 app\\LICENSE。
+  具体授权范围和第三方声明见 app\\docs\\THIRD_PARTY_NOTICES.md。
+  分享时请保留上述文件、app\\NOTICE.txt、app\\licenses 和各组件附带的许可及署名。
   https://github.com/Silverdragon003/dragonbot'''
 
 
@@ -56,6 +58,10 @@ def notice(stage, full):
         'licenses/installer-origins.json 记录制作时使用的安装资源、校验值和上游地址，可能含未随本版分发的组件。\n'
         '实际随包文件及校验值见 runtime/checksums.json。部分许可在 licenses，其余见对应组件目录。\n'
     ) + text[b:]
+    text = text.replace(
+        '各组件、角色美术及参考音保留各自原有权利。',
+        '第三方组件和角色美术按各自许可使用。内置参考音、项目图标和界面截图的 MIT 授权范围见 docs/THIRD_PARTY_NOTICES.md。'
+    )
     text = text.replace('包内保留所需原始文件。安装器在本机将贴图与绑定信息整理为通话形象', '构建时将上游贴图与绑定信息整理为通话形象')
     text = text.replace('安装后各形象的', 'local/avatar 内各形象的')
     text = text.replace('npm 依赖以原始 tgz 提供，详见各包和锁文件。', 'npm 依赖请查阅随包的许可证及上游项目。')

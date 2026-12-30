@@ -62,7 +62,10 @@ def public_files(repo, build, full):
                 '本绿色版双击根目录的 **启动 DragonBot.cmd** 即可使用。文件位置及版本差异见[先读我](../../先读我.txt)。')
             result['app/'+name] = manual.encode('utf-8')
         elif name == 'README.md':
-            result['app/'+name] = ('# DragonBot 绿色版\n\n[开始使用](../先读我.txt) · [功能说明](docs/使用说明.md) · [第三方许可](NOTICE.txt)\n').encode()
+            result['app/'+name] = (
+                '# DragonBot 绿色版\n\n[开始使用](../先读我.txt) · [功能说明](docs/使用说明.md)\n\n'
+                '[MIT 许可证](LICENSE) · [授权范围与第三方声明](docs/THIRD_PARTY_NOTICES.md) · [随包声明](NOTICE.txt)\n'
+            ).encode()
         else:
             result['app/'+name] = path.read_bytes()
     return result

@@ -1,6 +1,7 @@
 [
   ".gitattributes",
   ".gitignore",
+  "LICENSE",
   "README.md",
   "assets/astra.ico",
   "assets/voices/iro.wav",
@@ -21,6 +22,7 @@
   "desktop/portable.ps1",
   "desktop/shortcuts.ps1",
   "desktop/subscription-proxy.ps1",
+  "docs/THIRD_PARTY_NOTICES.md",
   "docs/images/call-desktop.jpg",
   "docs/images/call-phone.jpg",
   "docs/images/panel.png",
