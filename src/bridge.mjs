@@ -14,7 +14,7 @@ import {probeFixed} from './calls/live-tunnel.mjs';
 import {openAvatarStudio} from './calls/avatar-studio.mjs';
 import { readSilver,readFrost,readSugar } from './calls/voice-settings.mjs';
 import {nativeStudio} from './calls/native-studio.mjs';
-import {installReferenceLibrary,configuredReferences} from './calls/voice-paths.mjs';
+import {installReferenceLibrary,configuredReferences,voicePaths} from './calls/voice-paths.mjs';
 import {openReferenceLibrary,breezeTranscripts} from './calls/voice-import.mjs';
 import {rvcCatalog,rvcMenu} from './calls/rvc-settings.mjs';
 import {canConvert} from './calls/live-vc-worker.mjs';
@@ -130,7 +130,7 @@ function startProfile(login){
   // context, status.json, model instructions or the phone API.
   const captionModels=captionMenu(companion,{catalog:subscriptionCatalog,hasApi:!!key});
   emit('callMenu',{ranges:callRanges,...menu,captionModels:captionModels.map(({id,name,hint})=>({id,name,hint})),rvc:rvcMenu(rvc),
-    engines:{models:modelAvailability(),ja:hasModel('ja'),zh:hasModel('zh'),
+    engines:{models:modelAvailability(),ja:hasModel('ja'),zh:hasModel('zh'),breezeStreaming:voicePaths.breezeStreaming,
       asr:asrAvailable(),qwenAsr:asrAvailable(undefined,qwenAsr)}});
   voiceReplies=createVoiceReplies({upload:(target,clip)=>uploadQQVoice(bot,target,clip),
     onPhase:phase=>emit('qqSpeech',{phase})});
@@ -144,6 +144,7 @@ function startProfile(login){
         (payload,options)=>request(key,payload,options))),
       delegate:forCall(hooks.delegate),translate:companion.localAsr?undefined:forCall(hooks.translate),
       phoneRoute:()=>phone.route(),prewarm:true,residentSpeech:voiceReplies,
+      voiceStreaming:id=>priorVoices.find(clip=>clip.id===id)?.breezeStreaming!==false,
       companionName:companion.name,avatar:()=>loadAvatar(undefined,companion.avatar),
       ...(!companion.legacy?{artwork:()=>null}:{}),
       onStatus:(phase,url,local,expiresAt)=>{

@@ -128,7 +128,7 @@ export const cameraOn=(mode,video)=>mode==='on'||(mode==='invite'&&video===true)
 export function createCalls({key,subscription=false,readContext,callDefaults=()=>({}),recordingDefault=()=>'off',onCommit=()=>{},onStatus=()=>{},delegate,translate,
   localAsr=false,localService='',recognizer=startAsr,canRecognize=model=>asrAvailable(undefined,model),describe,judge,
   companionName,provider=subscription?connectSubscription:connectLive,expose=tunnel,verify=verifyOrigin,phoneRoute=()=>null,now=Date.now,artwork=loadArtwork,avatar=loadAvatar,desktopPort=desktopCallPort,
-  available=canSpeak,speech=openSpeech,residentSpeech,breezeStreaming=voicePaths.breezeStreaming,
+  available=canSpeak,speech=openSpeech,residentSpeech,breezeStreaming=voicePaths.breezeStreaming,voiceStreaming=()=>true,
   converterAvailable=canConvert,converter=openConverter,makeConversation=conversation,prewarm=false,
   inviteLifetime,maxDuration,callTuning=()=>defaults,conversionSettings=()=>undefined,previewVoice=()=>undefined,heartbeat=38000}){
   const relay=subscription||localAsr;
@@ -493,8 +493,9 @@ export function createCalls({key,subscription=false,readContext,callDefaults=()=
       const sight=localAsr?subscriptionSight({append:async()=>{},describe,signal:c.abort.signal,now,sightTiming:c.sightTiming}):null;
       const subscriptionPhone=localAsr&&subscription?createPhoneSession(c.abort.signal):null;
       if(language){
+        // Choose playback once at answer time, independently of any warm QQ worker.
         const streaming=breezeStreaming===true&&data.breezeStreaming===true&&language==='zh'&&
-          c.voice.model==='breeze'&&typeof c.voice.stream==='function';
+          c.voice.model==='breeze'&&typeof c.voice.stream==='function'&&voiceStreaming(c.voices.zh);
         if(converted){
           c.vcPub=data.pub;
           attachConverter(c);

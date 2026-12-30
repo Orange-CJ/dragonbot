@@ -185,6 +185,7 @@ export function openReferenceLibrary(folder,transcripts=new Map()){
     const clip={...voice,originalName:voice.name,originalLanguage,name:edit?.name??voice.name,hidden:edit?.hidden??false};
     delete clip.ttsModels;
     delete clip.refText;
+    delete clip.breezeStreaming;
     Object.assign(clip,retainTts(edit?.ttsModels?edit:voice,language));
     if(language==='both')delete clip.language;
     else clip.language=language;
@@ -238,8 +239,16 @@ export function openReferenceLibrary(folder,transcripts=new Map()){
       const name=updating?req.name:clip.name;
       const language=operation==='update'?req.language:(clip.language??'both');
       checkImport(languages.includes(language),'language');
-      const settings=operation==='update'&&(req.ttsModels!==undefined||req.refText!==undefined)
-        ?ttsSettings(req,language):retainTts(clip,language);
+      let settings=retainTts(clip,language);
+      if(operation==='update'){
+        // Older editors send the model and transcript without a playback preference.
+        if(req.ttsModels!==undefined||req.refText!==undefined){
+          const prior=req.ttsModels?.zh==='breeze'?clip.breezeStreaming:undefined;
+          settings=ttsSettings({breezeStreaming:prior,...req},language);
+        }else if(req.breezeStreaming!==undefined){
+          settings=ttsSettings({...settings,breezeStreaming:req.breezeStreaming},language);
+        }
+      }
       if(updating&&name!==clip.name){
         checkImport(label(name),'name');
         checkImport(![...rows,...sources].some(v=>v.id!==id&&key(v.name)===key(name)),'sameName');

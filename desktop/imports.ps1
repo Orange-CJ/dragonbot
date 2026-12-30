@@ -8,9 +8,11 @@ $script:importSerial=0
 $script:voiceForms=@{
     voice=@{language=$uiImportLanguages;zh=$uiImportModelZh;ja=$uiImportModelJa
         zhField=$uiImportZhField;jaField=$uiImportJaField;refField=$uiImportTranscriptField
+        streaming=$uiImportBreezeStreaming;streamingHint=$uiImportStreamingHint
         text=$uiImportRefText;warning=$uiImportModelWarning}
     voiceEdit=@{language=$uiVoiceEditLanguages;zh=$uiVoiceEditModelZh;ja=$uiVoiceEditModelJa
         zhField=$uiVoiceEditZhField;jaField=$uiVoiceEditJaField;refField=$uiVoiceEditTranscriptField
+        streaming=$uiVoiceEditBreezeStreaming;streamingHint=$uiVoiceEditStreamingHint
         text=$uiVoiceEditRefText;warning=$uiVoiceEditModelWarning}
 }
 function Set-VoiceModels([string]$kind,$clip){
@@ -33,6 +35,10 @@ function Set-VoiceModels([string]$kind,$clip){
     }
     $transcript=if($clip.refText){$clip.refText}else{$clip.suggestedText}
     Set-MemoryField $form.text ([string]$transcript)
+    $form.streaming.IsChecked=$clip.breezeStreaming -ne $false
+    $allowed=$script:speechEngines.breezeStreaming -ne $false
+    $form.streaming.IsEnabled=$allowed
+    $form.streamingHint.Text=if($allowed){'中文通话时边合成边播放，开口更快。'}else{'本机已关闭流式播放，保留声线设置。'}
 }
 function Get-VoiceDraft([string]$kind){
     $form=$script:voiceForms[$kind]
@@ -41,7 +47,10 @@ function Get-VoiceDraft([string]$kind){
     if($language -in 'zh','both'){$models.zh=$form.zh.SelectedItem.Tag}
     if($language -in 'ja','both'){$models.ja=$form.ja.SelectedItem.Tag}
     $draft=@{ttsModels=$models}
-    if($models.zh -eq 'breeze'){$draft.refText=$form.text.Text.Trim()}
+    if($models.zh -eq 'breeze'){
+        $draft.refText=$form.text.Text.Trim()
+        $draft.breezeStreaming=[bool]$form.streaming.IsChecked
+    }
     return $draft
 }
 function Update-VoiceModels([string]$kind){
@@ -72,6 +81,8 @@ foreach($box in $uiVoiceEditModelZh,$uiVoiceEditModelJa){
     $box.Add_SelectionChanged({Update-VoiceLanguageNotice})
 }
 $uiVoiceEditRefText.Add_TextChanged({Set-VoiceEditStatus '';Update-VoiceEditButtons})
+$uiVoiceEditBreezeStreaming.Add_Checked({Set-VoiceEditStatus '';Update-VoiceEditButtons})
+$uiVoiceEditBreezeStreaming.Add_Unchecked({Set-VoiceEditStatus '';Update-VoiceEditButtons})
 
 function Set-VoiceEditStatus([string]$text,[bool]$problem=$false){
     $uiVoiceEditStatus.Text=$text
@@ -98,7 +109,8 @@ function Update-VoiceEditButtons {
     foreach($lang in $draft.ttsModels.Keys){
         if($draft.ttsModels[$lang] -cne (Get-VoiceModel $clip $lang)){$changed=$true}
     }
-    if($draft.ttsModels.zh -eq 'breeze' -and $draft.refText -cne $clip.refText){$changed=$true}
+    if($draft.ttsModels.zh -eq 'breeze' -and
+       ($draft.refText -cne $clip.refText -or $draft.breezeStreaming -ne ($clip.breezeStreaming -ne $false))){$changed=$true}
     $uiVoiceEditSave.IsEnabled=$canEdit -and ($edit.operation -ne 'update' -or ($name -and $language -and $valid -and $changed))
     $uiVoiceEditReset.Visibility=if($clip.originalName -and $name -cne $clip.originalName){'Visible'}else{'Collapsed'}
 }

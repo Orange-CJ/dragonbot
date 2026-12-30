@@ -54,7 +54,32 @@ test('导入拒绝错误组合、未知模型和不完整逐字稿，仍可在�
     assert.equal(put({ttsModels:models,refText:text}).result,'transcript');
   }
   assert.equal(put({ttsModels:{zh:'voxcpm'},refText}).result,'transcript');
+  for(const breezeStreaming of ['false',0,null,{}]){
+    assert.equal(put({ttsModels:models,refText,breezeStreaming}).result,'model');
+  }
+  assert.equal(put({ttsModels:{zh:'voxcpm'},breezeStreaming:true}).result,'model');
   assert.equal(put({ttsModels:models,refText}).result,'ok');
+});
+test('流式开关按声线共享，编辑后跨伙伴生效，保留常驻配音进程',t=>{
+  const {root,library,put}=setup(t);
+  const {id}=put({ttsModels:models,refText,breezeStreaming:false});
+  const peer=openReferenceLibrary(root);
+  const initial=peer.resolve(id);
+  assert.equal(initial.breezeStreaming,false);
+  assert.equal(change(library,initial,{ttsModels:models,refText,name:'晚风'}).result,'ok');
+  assert.equal(peer.resolve(id).breezeStreaming,false);
+  const stock={name:'大肥鱼',id:'whale',sha256:'a'.repeat(64),language:'zh',ttsModels:{zh:'breeze'},refText};
+  const shared=[stock];
+  const enabled=()=>peer.menu(shared).voices.map(v=>v.breezeStreaming!==false);
+  assert.deepEqual(enabled(),[true,false]);
+  assert.equal(change(library,stock,{ttsModels:stock.ttsModels,refText,breezeStreaming:false},shared).result,'ok');
+  for(const operation of ['remove','restore'])assert.equal(change(library,stock,{operation},shared).result,'ok');
+  assert.deepEqual(enabled(),[false,false]);
+  assert.equal(change(peer,peer.resolve(id),{breezeStreaming:true},shared).result,'ok');
+  assert.deepEqual(enabled(),[false,true]);
+  assert.deepEqual(changedRoutes([initial],[library.resolve(id)]),[]);
+  assert.equal(change(peer,stock,{ttsModels:{zh:'voxcpm'}},shared).result,'ok');
+  assert.equal(openReferenceLibrary(root).resolve('whale',stock).breezeStreaming,undefined);
 });
 test('一份 WAV 两套路由，重启、改名、仅改模型和缩窄语言不改动参考音',t=>{
   const {put,root,source,file}=setup(t);

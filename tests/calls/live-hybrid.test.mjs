@@ -424,14 +424,18 @@ test('only a fresh invitation can warm the voice, and only a connected phone can
   await wait(170);assert.equal(service.busy,false);assert.equal(closed,1);assert.equal(transportStopped,1);
 });
 test('encrypted PCM respects the off switch and needs worker and client support; retries read a contiguous prefix',async t=>{
-  for(const mode of ['off','old phone','old worker','voxcpm','stream']){
+  for(const mode of ['off','voice off','old phone','old worker','voxcpm','stream']){
     const control=token(),client=await phone(),tail=Promise.withResolvers();
     let live,push;
+    const worker={model:mode==='voxcpm'?'voxcpm':'breeze',ready:Promise.resolve(audio),close(){},
+      speak:async()=>audio,stream:mode==='old worker'?undefined:(line,tone,signal,emit)=>{
+        push=emit;return tail.promise;
+      }};
     const service=createCalls({key:'unused',available:()=>true,breezeStreaming:mode!=='off',
-      speech:()=>({model:mode==='voxcpm'?'voxcpm':'breeze',ready:Promise.resolve(audio),close(){},
-        speak:async()=>audio,stream:mode==='old worker'?undefined:(line,tone,signal,emit)=>{
-          push=emit;return tail.promise;
-        }}),
+      callTuning:()=>({ttsZh:mode==='voice off'?'slow':'whale'}),
+      voiceStreaming:id=>id!=='slow',
+      residentSpeech:{call(){},borrow:({voiceId})=>voiceId==='slow'?worker:null},
+      speech:({voiceId})=>{assert.notEqual(voiceId,'slow');return worker;},
       expose:async({port})=>({origin:'http://127.0.0.1:'+port,stop(){}}),
       readContext:async()=>({}),provider:async o=>{live=o.hybrid;return {sdp:'answer',close(){}};}});
     t.after(()=>service.stop());
